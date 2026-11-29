@@ -29,6 +29,7 @@ sha2 = "0.10"
 shlex = "1"
 tempfile = "3"
 thiserror = "2"
+wait-timeout = "0.2"
 
 [profile.release]
 lto = true

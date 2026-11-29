@@ -27,6 +27,15 @@ provider or unknown mutant rejects review.
 
 Docs runs require an owner/reason exemption bound to the current tree.
 
+## Observed gate execution
+
+`semantic run` executes a gate outside the workspace lock. It requires an absent
+out-of-scope report path, captures the tree and declarations before execution,
+and records nothing unless the gate exits 0, leaves the tree and declarations
+unchanged, and writes a valid report. The event stores exact argv, exit code,
+output hash, truncation flag, timestamp, report hash and `observed` strength.
+`semantic record` remains the `attested` path.
+
 ## Review
 
 Review reports must live outside the evidence scope, for example under

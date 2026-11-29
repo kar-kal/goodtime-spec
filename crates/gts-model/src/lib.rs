@@ -89,6 +89,15 @@ pub enum EvidenceStrength {
     Attested,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SemanticRun {
+    pub argv: Vec<String>,
+    pub exit_code: i32,
+    pub output_sha256: String,
+    pub output_truncated: bool,
+    pub at: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SemanticDisposition {
@@ -219,6 +228,8 @@ pub enum EventBody {
         report_sha256: String,
         report: String,
         strength: EvidenceStrength,
+        #[serde(default)]
+        run: Option<SemanticRun>,
     },
     SemanticReviewed {
         provider: String,

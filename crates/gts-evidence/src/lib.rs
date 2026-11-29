@@ -8,7 +8,10 @@ use gts_workflow::{NodeStatus, Projection, project};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::Duration;
+use wait_timeout::ChildExt;
 
 const EXCLUDED_DIRS: &[&str] = &[
     ".git",
@@ -44,6 +47,8 @@ pub enum EvidenceError {
     TreeChanged(String),
     #[error("runner failed to start: {0}")]
     Runner(String),
+    #[error("command timed out")]
+    TimedOut,
 }
 
 pub fn capture_tree(root: &Path) -> Result<TreeSnapshot, EvidenceError> {
@@ -187,6 +192,92 @@ pub fn argv_for(test: &TestDecl) -> Result<Vec<String>, EvidenceError> {
         }
         RunnerKind::Custom => Ok(test.custom_argv.clone()),
     }
+}
+
+const MAX_COMMAND_OUTPUT_BYTES: usize = 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandOutput {
+    pub exit_code: i32,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub output_truncated: bool,
+}
+
+pub fn run_command(
+    argv: &[String],
+    root: &Path,
+    timeout: Duration,
+) -> Result<CommandOutput, EvidenceError> {
+    if argv.is_empty() {
+        return Err(EvidenceError::Runner("empty argv".into()));
+    }
+    let mut child = Command::new(&argv[0])
+        .args(&argv[1..])
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| EvidenceError::Runner(error.to_string()))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| EvidenceError::Runner("stdout pipe missing".into()))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| EvidenceError::Runner("stderr pipe missing".into()))?;
+    let stdout_thread = thread::spawn(move || read_bounded(stdout));
+    let stderr_thread = thread::spawn(move || read_bounded(stderr));
+
+    let status = match child.wait_timeout(timeout) {
+        Ok(Some(status)) => Some(status),
+        Ok(None) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stdout_thread.join();
+            let _ = stderr_thread.join();
+            return Err(EvidenceError::TimedOut);
+        }
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stdout_thread.join();
+            let _ = stderr_thread.join();
+            return Err(EvidenceError::Runner(error.to_string()));
+        }
+    }
+    .expect("wait_timeout status");
+    let (stdout, stdout_truncated) = stdout_thread.join().unwrap_or_default();
+    let (stderr, stderr_truncated) = stderr_thread.join().unwrap_or_default();
+    Ok(CommandOutput {
+        exit_code: status.code().unwrap_or(-1),
+        stdout,
+        stderr,
+        output_truncated: stdout_truncated || stderr_truncated,
+    })
+}
+
+fn read_bounded(mut reader: impl std::io::Read) -> (Vec<u8>, bool) {
+    let mut captured = Vec::new();
+    let mut buffer = [0_u8; 8192];
+    let mut truncated = false;
+    while let Ok(read) = reader.read(&mut buffer) {
+        if read == 0 {
+            break;
+        }
+        if captured.len() < MAX_COMMAND_OUTPUT_BYTES {
+            let take = read.min(MAX_COMMAND_OUTPUT_BYTES - captured.len());
+            captured.extend_from_slice(&buffer[..take]);
+            if take < read {
+                truncated = true;
+            }
+        } else {
+            truncated = true;
+        }
+    }
+    (captured, truncated)
 }
 
 pub fn run_test(

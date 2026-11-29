@@ -58,9 +58,15 @@ gts produce N-001 --actor object --actor-session object-1
 # Implement app.py, then observe the test.
 gts observe TEST-001 --actor review --actor-session review-1
 
-# Write a mutation report outside the evidence scope.
-gts semantic record --report dist/mutation.json \
+# Let the runtime execute the gate and record observed provenance.
+gts semantic run \
+  --argv '["python3","tools/mutation_gate.py","dist/mutation.json"]' \
+  --report dist/mutation.json \
   --actor review --actor-session review-1
+
+# Or attest a report produced elsewhere.
+# gts semantic record --report dist/mutation.json \
+#   --actor review --actor-session review-1
 
 # If the report contains survivors, review each one.
 gts semantic review SEM-001 --mutant "app.py:2:return" --as accepted \

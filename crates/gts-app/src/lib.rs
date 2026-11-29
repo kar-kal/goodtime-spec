@@ -1,17 +1,18 @@
 //! Application policy: every mutation crosses one validated transaction boundary.
 
 use gts_capability::{Action, CapabilityError, authorize};
-use gts_evidence::{CheckReport, argv_for, assess, capture_tree, file_hash, run_test};
+use gts_evidence::{CheckReport, argv_for, assess, capture_tree, file_hash, run_command, run_test};
 use gts_model::{
     ActorIdentity, DeliveryDefinition, Event, EventBody, EventLog, EvidenceStrength, Gate,
     ModelError, Node, ObservationData, Requirement, Run, RunGraph, RunKind, RunnerKind, Scenario,
-    SemanticDisposition, SemanticKind, TestDecl, Verdict, now,
+    SemanticDisposition, SemanticKind, SemanticRun, TestDecl, Verdict, now,
 };
 use gts_store::{Snapshot, Store, StoreError};
 use gts_workflow::{Projection, RunStatus, project};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
@@ -100,12 +101,35 @@ impl App {
         let snapshot = self.snapshot()?;
         let workflow = project(&snapshot.graph, &snapshot.events)?;
         let report = assess(&snapshot.graph, &snapshot.events, &self.root)?;
+        let semantic: Vec<_> = snapshot
+            .events
+            .events
+            .iter()
+            .filter_map(|event| match &event.body {
+                EventBody::Semantic {
+                    provider,
+                    kind,
+                    strength,
+                    tree_sha256,
+                    run,
+                    ..
+                } => Some(serde_json::json!({
+                    "provider": provider,
+                    "kind": kind,
+                    "strength": strength,
+                    "observed": run.is_some(),
+                    "tree_sha256": tree_sha256,
+                })),
+                _ => None,
+            })
+            .collect();
         Ok(serde_json::json!({
             "run": snapshot.graph.run.id,
             "kind": snapshot.graph.run.kind,
             "profile": snapshot.graph.run.profile,
             "run_status": workflow.run_status,
             "nodes": workflow.statuses,
+            "semantic": semantic,
             "delivery_ok": report.ok,
             "tree_sha256": report.tree_sha256,
             "failures": report.failures,
@@ -436,6 +460,91 @@ impl App {
                 report_sha256: gts_model::sha256_hex(&bytes),
                 report: report.into(),
                 strength: EvidenceStrength::Attested,
+                run: None,
+            },
+            true,
+        )
+    }
+
+    pub fn semantic_run(
+        &self,
+        actor: &ActorIdentity,
+        argv: Vec<String>,
+        report: &str,
+        timeout: Duration,
+    ) -> Result<Event, AppError> {
+        authorize(actor, Action::Semantic)?;
+        if argv.is_empty() || argv.iter().any(|part| part.is_empty()) {
+            return Err(reject("semantic gate argv must be non-empty strings"));
+        }
+        if timeout.is_zero() {
+            return Err(reject("semantic gate timeout must be positive"));
+        }
+        let before = self.snapshot()?;
+        if before.graph.run.kind != RunKind::Code {
+            return Err(reject("semantic run requires a code run"));
+        }
+        if !gts_evidence::evidence_excluded(report) {
+            return Err(reject(
+                "semantic report must be outside the evidence scope (for example dist/mutation.json)",
+            ));
+        }
+        if self.root.join(report).exists() {
+            return Err(reject(format!(
+                "report already exists: {report}; the gate must produce it"
+            )));
+        }
+        let before_tree = capture_tree(&self.root)?;
+        let output = match run_command(&argv, &self.root, timeout) {
+            Ok(output) => output,
+            Err(gts_evidence::EvidenceError::TimedOut) => {
+                return Err(reject("semantic gate timed out; nothing recorded"));
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let after_tree = capture_tree(&self.root)?;
+        if after_tree.tree_sha256 != before_tree.tree_sha256 {
+            return Err(reject(
+                "semantic gate changed project files; nothing recorded",
+            ));
+        }
+        let after = self.snapshot()?;
+        if after.graph != before.graph {
+            return Err(reject(
+                "run declarations changed during semantic gate; nothing recorded",
+            ));
+        }
+        if output.exit_code != 0 {
+            return Err(reject(format!(
+                "semantic gate exited {}; nothing recorded",
+                output.exit_code
+            )));
+        }
+        let bytes = read_inside(&self.root, report)?;
+        let parsed: SemanticReport = serde_json::from_slice(&bytes)
+            .map_err(|error| reject(format!("invalid semantic report: {error}")))?;
+        validate_semantic_report(&after.graph, &parsed, &self.root)?;
+        let provider = next_provider(&after.events, "SEM-")?;
+        let mut combined = Vec::new();
+        combined.extend_from_slice(&output.stdout);
+        combined.extend_from_slice(&output.stderr);
+        self.append(
+            actor,
+            EventBody::Semantic {
+                provider,
+                kind: SemanticKind::Mutation,
+                frs: parsed.frs,
+                tree_sha256: before_tree.tree_sha256,
+                report_sha256: gts_model::sha256_hex(&bytes),
+                report: report.into(),
+                strength: EvidenceStrength::Observed,
+                run: Some(SemanticRun {
+                    argv,
+                    exit_code: output.exit_code,
+                    output_sha256: gts_model::sha256_hex(&combined),
+                    output_truncated: output.output_truncated,
+                    at: now(),
+                }),
             },
             true,
         )
@@ -556,6 +665,7 @@ impl App {
                 report_sha256: gts_model::sha256_hex(&serde_json::to_vec(&report)?),
                 report: String::new(),
                 strength: EvidenceStrength::Attested,
+                run: None,
             },
             true,
         )

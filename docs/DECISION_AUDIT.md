@@ -18,6 +18,7 @@ separates what is proven now from what is merely intended.
 | Atomic optimistic store | journal roll-forward and stale-writer rejection | PASS |
 | Default evidence scope | review and dist artifacts do not invalidate code evidence | PASS |
 | Semantic survivor review | accepted/equivalent pass; test_gap/unknown/no_tests stay red; stale and unknown reviews reject | PASS |
+| Observed semantic execution | exact argv/exit/output receipt; nonzero, timeout, tree change and declaration change record nothing | PASS |
 
 ## Open risks
 
@@ -32,7 +33,7 @@ separates what is proven now from what is merely intended.
 
 ## Decisions not yet validated
 
-- External mutation producer contract beyond report attestation.
+- Mutation algorithm correctness remains outside the runtime; only execution provenance and report shape are validated.
 - Platform-neutral host protocol.
 - Generic research/operation profiles.
 

@@ -5,6 +5,7 @@ use gts_model::{
     SemanticDisposition, Verdict,
 };
 use std::path::PathBuf;
+use std::time::Duration;
 
 #[derive(Debug, Parser)]
 #[command(name = "gts", version, about = "goodtime-spec native runtime")]
@@ -234,6 +235,16 @@ enum SemanticCommand {
     Record {
         #[arg(long)]
         report: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+    Run {
+        #[arg(long)]
+        argv: String,
+        #[arg(long)]
+        report: String,
+        #[arg(long, default_value_t = 600)]
+        timeout: u64,
         #[command(flatten)]
         actor: ActorArgs,
     },
@@ -605,6 +616,25 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 app.semantic_record(&actor.identity(), report)
                     .map_err(map_app)?,
             )?,
+            SemanticCommand::Run {
+                argv,
+                report,
+                timeout,
+                actor,
+            } => {
+                let argv: Vec<String> = serde_json::from_str(argv)
+                    .map_err(|error| rejected(format!("invalid semantic argv JSON: {error}")))?;
+                emit_event(
+                    cli,
+                    app.semantic_run(
+                        &actor.identity(),
+                        argv,
+                        report,
+                        Duration::from_secs(*timeout),
+                    )
+                    .map_err(map_app)?,
+                )?;
+            }
             SemanticCommand::Exempt {
                 frs,
                 reason,
