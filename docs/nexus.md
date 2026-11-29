@@ -12,6 +12,7 @@ node id=N-001 text="Implement ..." implements=FR-001 artifact="app.py" depends_o
 test id=TEST-001 text="..." node=N-001 verifies=FR-001 scenarios=FR-001-S01 runner=unittest file="tests/test_demo.py" selector= external=false custom_argv=[]
 gate id=G-001 node=N-001 operation=deploy scope=production
 policy allow_custom_runner="false" allow_external_tests="false" require_test_file="true"
+scope include="*" exclude="" reinclude=""
 delivery final_artifacts=app.py global_acceptance="all scenarios pass" non_goals= constraints= reversibility=local
 ```
 

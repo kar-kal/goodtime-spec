@@ -1,8 +1,9 @@
 //! Workspace tree anchors, test execution, and assurance projections.
 
+use glob::Pattern;
 use gts_model::{
-    EventBody, EventLog, ObservationData, RunGraph, RunnerKind, SemanticDisposition, SemanticKind,
-    TestDecl, Verdict,
+    EventBody, EventLog, EvidenceScope, ObservationData, RunGraph, RunnerKind, SemanticDisposition,
+    SemanticKind, TestDecl, Verdict,
 };
 use gts_workflow::{NodeStatus, Projection, project};
 use serde::{Deserialize, Serialize};
@@ -13,20 +14,94 @@ use std::thread;
 use std::time::Duration;
 use wait_timeout::ChildExt;
 
-const EXCLUDED_DIRS: &[&str] = &[
-    ".git",
-    ".goodtime",
+const SAFETY_DIRS: &[&str] = &[".git", ".goodtime", "reviews"];
+const DEFAULT_EXCLUDED: &[&str] = &[
     "target",
     ".venv",
     "node_modules",
     "dist",
     "build",
-    "reviews",
     ".pytest_cache",
     ".mypy_cache",
     ".ruff_cache",
     "__pycache__",
 ];
+
+struct ScopeMatcher {
+    include: Vec<Pattern>,
+    exclude: Vec<Pattern>,
+    reinclude: Vec<Pattern>,
+}
+
+impl ScopeMatcher {
+    fn new(scope: &EvidenceScope) -> Result<Self, EvidenceError> {
+        let include = compile_patterns(&scope.include)?;
+        let mut exclude_patterns: Vec<String> =
+            DEFAULT_EXCLUDED.iter().map(|item| (*item).into()).collect();
+        exclude_patterns.extend(scope.exclude.iter().cloned());
+        let exclude = compile_patterns(&exclude_patterns)?;
+        let reinclude = compile_patterns(&scope.reinclude)?;
+        Ok(Self {
+            include,
+            exclude,
+            reinclude,
+        })
+    }
+
+    fn holds(&self, rel: &str) -> bool {
+        let rel = rel.replace('\\', "/");
+        if safety_path(&rel) {
+            return false;
+        }
+        if self.reinclude.iter().any(|pattern| pattern.matches(&rel)) {
+            return true;
+        }
+        if !self.include.iter().any(|pattern| pattern.matches(&rel)) {
+            return false;
+        }
+        !self
+            .exclude
+            .iter()
+            .any(|pattern| matches_path_or_parent(pattern, &rel))
+    }
+}
+
+fn compile_patterns(patterns: &[String]) -> Result<Vec<Pattern>, EvidenceError> {
+    patterns
+        .iter()
+        .map(|pattern| {
+            Pattern::new(pattern)
+                .map_err(|error| EvidenceError::Scope(format!("{pattern}: {error}")))
+        })
+        .collect()
+}
+
+fn matches_path_or_parent(pattern: &Pattern, rel: &str) -> bool {
+    if pattern.matches(rel) || rel.split('/').any(|part| pattern.matches(part)) {
+        return true;
+    }
+    let mut parent = String::new();
+    for part in rel
+        .split('/')
+        .take(rel.split('/').count().saturating_sub(1))
+    {
+        if !parent.is_empty() {
+            parent.push('/');
+        }
+        parent.push_str(part);
+        if pattern.matches(&parent) {
+            return true;
+        }
+    }
+    false
+}
+
+fn safety_path(rel: &str) -> bool {
+    rel == ".goodtime.lock"
+        || rel
+            .split('/')
+            .any(|part| SAFETY_DIRS.contains(&part) || part == ".goodtime.lock")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TreeSnapshot {
@@ -49,9 +124,19 @@ pub enum EvidenceError {
     Runner(String),
     #[error("command timed out")]
     TimedOut,
+    #[error("invalid evidence scope: {0}")]
+    Scope(String),
 }
 
 pub fn capture_tree(root: &Path) -> Result<TreeSnapshot, EvidenceError> {
+    capture_tree_scoped(root, &EvidenceScope::default())
+}
+
+pub fn capture_tree_scoped(
+    root: &Path,
+    scope: &EvidenceScope,
+) -> Result<TreeSnapshot, EvidenceError> {
+    let matcher = ScopeMatcher::new(scope)?;
     let root = root
         .canonicalize()
         .map_err(|error| EvidenceError::Io(error.to_string()))?;
@@ -80,7 +165,7 @@ pub fn capture_tree(root: &Path) -> Result<TreeSnapshot, EvidenceError> {
     }
     let mut files = BTreeMap::new();
     for rel in paths {
-        if excluded(&rel) {
+        if !matcher.holds(&rel) {
             continue;
         }
         let path = root.join(&rel);
@@ -291,13 +376,13 @@ pub fn run_test(
         )))
     })?;
     let argv = argv_for(test)?;
-    let before = capture_tree(root)?;
+    let before = capture_tree_scoped(root, &graph.scope)?;
     let output = Command::new(&argv[0])
         .args(&argv[1..])
         .current_dir(root)
         .output()
         .map_err(|error| EvidenceError::Runner(error.to_string()))?;
-    let after = capture_tree(root)?;
+    let after = capture_tree_scoped(root, &graph.scope)?;
     if before.tree_sha256 != after.tree_sha256 {
         return Err(EvidenceError::TreeChanged(diff(&before, &after)));
     }
@@ -365,7 +450,7 @@ pub fn assess(
 ) -> Result<CheckReport, EvidenceError> {
     graph.validate()?;
     let workflow: Projection = project(graph, events)?;
-    let tree = capture_tree(root)?;
+    let tree = capture_tree_scoped(root, &graph.scope)?;
     let mut failures = Vec::new();
     let mut warnings = Vec::new();
     let mut observations = BTreeMap::new();
@@ -690,7 +775,7 @@ fn collect_walk(
             .to_string_lossy()
             .replace('\\', "/");
         if path.is_dir() {
-            if !EXCLUDED_DIRS.contains(&entry.file_name().to_string_lossy().as_ref()) {
+            if !SAFETY_DIRS.contains(&entry.file_name().to_string_lossy().as_ref()) {
                 collect_walk(root, &path, paths)?;
             }
         } else {
@@ -700,12 +785,8 @@ fn collect_walk(
     Ok(())
 }
 
-pub fn evidence_excluded(rel: &str) -> bool {
-    rel == ".goodtime.lock" || rel.split('/').any(|part| EXCLUDED_DIRS.contains(&part))
-}
-
-fn excluded(rel: &str) -> bool {
-    evidence_excluded(rel)
+pub fn evidence_excluded(rel: &str, scope: &EvidenceScope) -> Result<bool, EvidenceError> {
+    Ok(!ScopeMatcher::new(scope)?.holds(rel))
 }
 
 fn diff(before: &TreeSnapshot, after: &TreeSnapshot) -> String {
@@ -765,5 +846,120 @@ mod tests {
         std::fs::write(dir.path().join("a.txt"), "two").unwrap();
         let second = capture_tree(dir.path()).unwrap();
         assert_ne!(first.tree_sha256, second.tree_sha256);
+    }
+
+    #[test]
+    fn include_narrows_the_effective_file_set() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("app.py"), "x=1").unwrap();
+        std::fs::write(dir.path().join("notes.txt"), "notes").unwrap();
+        let scope = EvidenceScope {
+            include: vec!["*.py".into()],
+            ..EvidenceScope::default()
+        };
+        let snapshot = capture_tree_scoped(dir.path(), &scope).unwrap();
+        assert_eq!(
+            snapshot
+                .files
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            vec!["app.py"]
+        );
+    }
+
+    #[test]
+    fn exclude_removes_code_and_changes_the_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("app.py"), "x=1").unwrap();
+        std::fs::write(dir.path().join("keep.py"), "y=2").unwrap();
+        let default = capture_tree(dir.path()).unwrap();
+        let scope = EvidenceScope {
+            exclude: vec!["app.py".into()],
+            ..EvidenceScope::default()
+        };
+        let excluded = capture_tree_scoped(dir.path(), &scope).unwrap();
+        assert!(!excluded.files.contains_key("app.py"));
+        assert!(excluded.files.contains_key("keep.py"));
+        assert_ne!(default.tree_sha256, excluded.tree_sha256);
+    }
+
+    #[test]
+    fn precise_reinclude_restores_a_generated_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("dist")).unwrap();
+        std::fs::write(dir.path().join("dist/generated.py"), "generated=True").unwrap();
+        std::fs::write(dir.path().join("app.py"), "x=1").unwrap();
+        let scope = EvidenceScope {
+            reinclude: vec!["dist/generated.py".into()],
+            ..EvidenceScope::default()
+        };
+        let snapshot = capture_tree_scoped(dir.path(), &scope).unwrap();
+        assert!(snapshot.files.contains_key("dist/generated.py"));
+        assert!(snapshot.files.contains_key("app.py"));
+    }
+
+    #[test]
+    fn safety_paths_cannot_be_reincluded() {
+        let dir = tempfile::tempdir().unwrap();
+        for path in [
+            ".git/config",
+            ".goodtime/run.nexus",
+            "reviews/N-001.md",
+            "dist/generated.py",
+        ] {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "content").unwrap();
+        }
+        let scope = EvidenceScope {
+            reinclude: vec![
+                ".git/**".into(),
+                ".goodtime/**".into(),
+                "reviews/**".into(),
+                "dist/**".into(),
+            ],
+            ..EvidenceScope::default()
+        };
+        let snapshot = capture_tree_scoped(dir.path(), &scope).unwrap();
+        assert!(!snapshot.files.keys().any(|path| path.starts_with(".git")));
+        assert!(
+            !snapshot
+                .files
+                .keys()
+                .any(|path| path.starts_with(".goodtime"))
+        );
+        assert!(
+            !snapshot
+                .files
+                .keys()
+                .any(|path| path.starts_with("reviews"))
+        );
+        assert!(snapshot.files.contains_key("dist/generated.py"));
+    }
+
+    #[test]
+    fn default_scope_excludes_cache_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("tests/__pycache__");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("test.pyc"), "cache").unwrap();
+        std::fs::write(dir.path().join("tests/test_value.py"), "pass").unwrap();
+        let snapshot = capture_tree(dir.path()).unwrap();
+        assert!(!snapshot.files.contains_key("tests/__pycache__/test.pyc"));
+        assert!(snapshot.files.contains_key("tests/test_value.py"));
+    }
+
+    #[test]
+    fn invalid_scope_pattern_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let scope = EvidenceScope {
+            include: vec!["[".into()],
+            ..EvidenceScope::default()
+        };
+        assert!(matches!(
+            capture_tree_scoped(dir.path(), &scope),
+            Err(EvidenceError::Scope(_))
+        ));
     }
 }

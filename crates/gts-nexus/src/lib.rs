@@ -1,8 +1,8 @@
 //! A small, strict Nexus declaration format for goodtime-spec runs.
 
 use gts_model::{
-    ActorRole, DeliveryDefinition, ExecutionPolicy, Gate, Node, Requirement, Run, RunGraph,
-    RunKind, RunnerKind, Scenario, TestDecl,
+    ActorRole, DeliveryDefinition, EvidenceScope, ExecutionPolicy, Gate, Node, Requirement, Run,
+    RunGraph, RunKind, RunnerKind, Scenario, TestDecl,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -32,6 +32,7 @@ pub fn parse(input: &str) -> Result<RunGraph> {
     let mut gates = Vec::new();
     let mut delivery = DeliveryDefinition::default();
     let mut policy = ExecutionPolicy::default();
+    let mut scope = EvidenceScope::default();
 
     for (index, raw) in input.lines().enumerate() {
         let line = index + 1;
@@ -146,6 +147,13 @@ pub fn parse(input: &str) -> Result<RunGraph> {
                 operation: required(&fields, "operation")?,
                 scope: required(&fields, "scope")?,
             }),
+            "scope" => {
+                scope = EvidenceScope {
+                    include: parse_list(required(&fields, "include")?),
+                    exclude: parse_list(optional(&fields, "exclude")?.unwrap_or_default()),
+                    reinclude: parse_list(optional(&fields, "reinclude")?.unwrap_or_default()),
+                };
+            }
             "policy" => {
                 policy = ExecutionPolicy {
                     allow_custom_runner: parse_bool(required(&fields, "allow_custom_runner")?)?,
@@ -189,6 +197,7 @@ pub fn parse(input: &str) -> Result<RunGraph> {
         gates,
         delivery,
         policy,
+        scope,
     };
     graph.validate()?;
     Ok(graph)
@@ -284,6 +293,14 @@ pub fn serialize(graph: &RunGraph) -> Result<String> {
             ]),
         ));
     }
+    lines.push(line(
+        "scope",
+        BTreeMap::from([
+            ("include", graph.scope.include.join(",")),
+            ("exclude", graph.scope.exclude.join(",")),
+            ("reinclude", graph.scope.reinclude.join(",")),
+        ]),
+    ));
     lines.push(line(
         "policy",
         BTreeMap::from([
@@ -489,6 +506,18 @@ delivery final_artifacts=grouping.py global_acceptance="all scenarios pass" non_
         assert!(text.contains(
             "policy allow_custom_runner=\"false\" allow_external_tests=\"false\" require_test_file=\"true\""
         ));
+    }
+
+    #[test]
+    fn custom_scope_roundtrips() {
+        let mut graph = sample();
+        graph.scope = EvidenceScope {
+            include: vec!["*.py".into(), "*.json".into()],
+            exclude: vec!["vendor/**".into()],
+            reinclude: vec!["dist/generated.py".into()],
+        };
+        let text = serialize(&graph).unwrap();
+        assert_eq!(parse(&text).unwrap(), graph);
     }
 
     #[test]

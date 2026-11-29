@@ -127,6 +127,23 @@ pub struct DeliveryDefinition {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvidenceScope {
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+    pub reinclude: Vec<String>,
+}
+
+impl Default for EvidenceScope {
+    fn default() -> Self {
+        Self {
+            include: vec!["*".into()],
+            exclude: Vec::new(),
+            reinclude: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExecutionPolicy {
     pub allow_custom_runner: bool,
     pub allow_external_tests: bool,
@@ -203,6 +220,7 @@ pub struct RunGraph {
     pub gates: Vec<Gate>,
     pub delivery: DeliveryDefinition,
     pub policy: ExecutionPolicy,
+    pub scope: EvidenceScope,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -388,6 +406,7 @@ impl RunGraph {
             gates: Vec::new(),
             delivery: DeliveryDefinition::default(),
             policy: ExecutionPolicy::default(),
+            scope: EvidenceScope::default(),
         }
     }
 
@@ -405,6 +424,21 @@ impl RunGraph {
         }
         if !is_timestamp(&self.run.created) {
             return Err(ModelError::Invalid("run.created must be RFC3339".into()));
+        }
+        if self.scope.include.is_empty()
+            || self
+                .scope
+                .include
+                .iter()
+                .any(|pattern| pattern.trim().is_empty())
+            || [&self.scope.exclude, &self.scope.reinclude]
+                .iter()
+                .flat_map(|patterns| patterns.iter())
+                .any(|pattern| pattern.trim().is_empty())
+        {
+            return Err(ModelError::Invalid(
+                "evidence scope patterns must be non-empty strings".into(),
+            ));
         }
 
         let mut requirement_ids = BTreeSet::new();

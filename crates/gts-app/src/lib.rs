@@ -1,9 +1,11 @@
 //! Application policy: every mutation crosses one validated transaction boundary.
 
 use gts_capability::{Action, CapabilityError, authorize};
-use gts_evidence::{CheckReport, argv_for, assess, capture_tree, file_hash, run_command, run_test};
+use gts_evidence::{
+    CheckReport, argv_for, assess, capture_tree_scoped, file_hash, run_command, run_test,
+};
 use gts_model::{
-    ActorIdentity, DeliveryDefinition, Event, EventBody, EventLog, EvidenceStrength,
+    ActorIdentity, DeliveryDefinition, Event, EventBody, EventLog, EvidenceScope, EvidenceStrength,
     ExecutionPolicy, Gate, ModelError, Node, ObservationData, Requirement, Run, RunGraph, RunKind,
     RunnerKind, Scenario, SemanticDisposition, SemanticKind, SemanticRun, TestDecl, Verdict, now,
 };
@@ -135,6 +137,7 @@ impl App {
             "kind": snapshot.graph.run.kind,
             "profile": snapshot.graph.run.profile,
             "policy": snapshot.graph.policy,
+            "scope": snapshot.graph.scope,
             "run_status": workflow.run_status,
             "nodes": workflow.statuses,
             "semantic": semantic,
@@ -142,6 +145,28 @@ impl App {
             "tree_sha256": report.tree_sha256,
             "failures": report.failures,
         }))
+    }
+
+    pub fn update_scope(
+        &self,
+        actor: &ActorIdentity,
+        include: Option<Vec<String>>,
+        exclude: Option<Vec<String>>,
+        reinclude: Option<Vec<String>>,
+    ) -> Result<EvidenceScope, AppError> {
+        authorize(actor, Action::MutateDeclarations)?;
+        self.mutate_graph(actor, move |graph| {
+            if let Some(include) = include {
+                graph.scope.include = include;
+            }
+            if let Some(exclude) = exclude {
+                graph.scope.exclude = exclude;
+            }
+            if let Some(reinclude) = reinclude {
+                graph.scope.reinclude = reinclude;
+            }
+            Ok(graph.scope.clone())
+        })
     }
 
     pub fn set_policy(
@@ -374,12 +399,12 @@ impl App {
         report: &str,
     ) -> Result<Event, AppError> {
         authorize(actor, Action::Review)?;
-        if !gts_evidence::evidence_excluded(report) {
+        let snapshot = self.snapshot()?;
+        if !gts_evidence::evidence_excluded(report, &snapshot.graph.scope)? {
             return Err(reject(
                 "review report must be outside the evidence scope (for example reviews/N-001.md)",
             ));
         }
-        let snapshot = self.snapshot()?;
         let workflow = project(&snapshot.graph, &snapshot.events)?;
         let round = workflow.rounds.get(node).copied().unwrap_or(0);
         let report_hash = read_report_hash(&self.root, report)?;
@@ -464,7 +489,7 @@ impl App {
         if snapshot.graph.run.kind != RunKind::Code {
             return Err(reject("semantic record requires a code run"));
         }
-        if !gts_evidence::evidence_excluded(report) {
+        if !gts_evidence::evidence_excluded(report, &snapshot.graph.scope)? {
             return Err(reject(
                 "semantic report must be outside the evidence scope (for example dist/mutation.json)",
             ));
@@ -473,7 +498,7 @@ impl App {
         let parsed: SemanticReport = serde_json::from_slice(&bytes)
             .map_err(|error| reject(format!("invalid semantic report: {error}")))?;
         validate_semantic_report(&snapshot.graph, &parsed, &self.root)?;
-        let tree = capture_tree(&self.root)?;
+        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
         let provider = next_provider(&snapshot.events, "SEM-")?;
         self.append(
             actor,
@@ -509,7 +534,7 @@ impl App {
         if before.graph.run.kind != RunKind::Code {
             return Err(reject("semantic run requires a code run"));
         }
-        if !gts_evidence::evidence_excluded(report) {
+        if !gts_evidence::evidence_excluded(report, &before.graph.scope)? {
             return Err(reject(
                 "semantic report must be outside the evidence scope (for example dist/mutation.json)",
             ));
@@ -519,7 +544,7 @@ impl App {
                 "report already exists: {report}; the gate must produce it"
             )));
         }
-        let before_tree = capture_tree(&self.root)?;
+        let before_tree = capture_tree_scoped(&self.root, &before.graph.scope)?;
         let output = match run_command(&argv, &self.root, timeout) {
             Ok(output) => output,
             Err(gts_evidence::EvidenceError::TimedOut) => {
@@ -527,7 +552,7 @@ impl App {
             }
             Err(error) => return Err(error.into()),
         };
-        let after_tree = capture_tree(&self.root)?;
+        let after_tree = capture_tree_scoped(&self.root, &before.graph.scope)?;
         if after_tree.tree_sha256 != before_tree.tree_sha256 {
             return Err(reject(
                 "semantic gate changed project files; nothing recorded",
@@ -592,7 +617,7 @@ impl App {
             return Err(reject("reviewed-by must match the actor session"));
         }
         let snapshot = self.snapshot()?;
-        let tree = capture_tree(&self.root)?;
+        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
         let event = snapshot.events.events.iter().rev().find(|event| {
             matches!(&event.body, EventBody::Semantic { provider: id, .. } if id == provider)
         }).ok_or_else(|| reject(format!("unknown semantic provider {provider}")))?;
@@ -672,7 +697,7 @@ impl App {
                 return Err(reject(format!("unknown requirement {fr}")));
             }
         }
-        let tree = capture_tree(&self.root)?;
+        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
         let provider = next_provider(&snapshot.events, "SEM-")?;
         let report = serde_json::json!({ "frs": frs, "reason": reason, "owner": owner });
         self.append(

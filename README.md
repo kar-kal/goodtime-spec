@@ -117,6 +117,19 @@ gts policy set require-test-file false \
 Disabling a permission while existing bindings rely on it rejects the change
 atomically.
 
+## Evidence scope
+
+Projects can narrow or extend evidence scope without overriding safety paths:
+
+```bash
+gts scope set --include '*.py,*.json' --exclude 'vendor/**' \
+  --reinclude 'dist/generated.py' \
+  --actor meta --actor-session meta-1
+```
+
+`.git`, `.goodtime`, lock files, and `reviews/` are always excluded. Changing
+the effective file set makes existing evidence stale.
+
 ## State and evidence
 
 - `.goodtime/run.nexus` is the declaration graph.

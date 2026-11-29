@@ -56,6 +56,10 @@ enum Command {
         #[command(subcommand)]
         command: PolicyCommand,
     },
+    Scope {
+        #[command(subcommand)]
+        command: ScopeCommand,
+    },
     Start {
         node: String,
         #[command(flatten)]
@@ -229,6 +233,20 @@ enum DeliveryCommand {
         constraints: Option<String>,
         #[arg(long)]
         reversibility: Option<String>,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ScopeCommand {
+    Set {
+        #[arg(long)]
+        include: Option<String>,
+        #[arg(long)]
+        exclude: Option<String>,
+        #[arg(long)]
+        reinclude: Option<String>,
         #[command(flatten)]
         actor: ActorArgs,
     },
@@ -591,6 +609,24 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 app.set_delivery(&actor.identity(), delivery)
                     .map_err(map_app)?;
                 emit(cli.json, &serde_json::json!({"delivery": "updated"}))?;
+            }
+        },
+        Command::Scope { command } => match command {
+            ScopeCommand::Set {
+                include,
+                exclude,
+                reinclude,
+                actor,
+            } => {
+                let scope = app
+                    .update_scope(
+                        &actor.identity(),
+                        include.as_ref().map(|value| split(value)),
+                        exclude.as_ref().map(|value| split(value)),
+                        reinclude.as_ref().map(|value| split(value)),
+                    )
+                    .map_err(map_app)?;
+                emit(cli.json, &scope)?;
             }
         },
         Command::Policy { command } => match command {

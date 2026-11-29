@@ -20,6 +20,7 @@ separates what is proven now from what is merely intended.
 | Semantic survivor review | accepted/equivalent pass; test_gap/unknown/no_tests stay red; stale and unknown reviews reject | PASS |
 | Observed semantic execution | exact argv/exit/output receipt; nonzero, timeout, tree change and declaration change record nothing | PASS |
 | Execution policy | custom/external default deny; trusted policy changes; conflicting downgrade rejects atomically | PASS |
+| Evidence scope | include/exclude/reinclude work; safety paths cannot be restored; effective-set change stales evidence | PASS |
 
 ## Open risks
 
@@ -27,7 +28,7 @@ separates what is proven now from what is merely intended.
 |---|---|---|
 | Capabilities are role-only | Replay and cross-scope authorization are not yet enforceable | single-use typed capability registry and negative tests |
 | Policy changes are declaration rewrites | Compliance history is not yet first-class | policy-change events if audit requirements demand them |
-| Evidence scope is hardcoded | Monorepos and generated dependencies may be mis-scoped | configurable include/exclude with safety defaults |
+| Broad reinclude patterns can reintroduce noise | Users may weaken freshness accidentally | presets or warnings for broad reincludes |
 | Crash recovery is simulated, not process-killed | Real fsync/rename failure windows remain uncertain | crash matrix and fault injection |
 | Runners have no timeout/cancellation contract | A hung test can block the runtime | bounded execution and cancellation tests |
 | No migration system | Schema evolution can strand existing runs | registered migrations and roundtrip tests |

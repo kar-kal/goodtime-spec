@@ -14,9 +14,11 @@ policy, and a downgrade that conflicts with existing bindings is rejected.
 ## Freshness
 
 The tree digest covers tracked and untracked-not-ignored files in a git worktree,
-or a deterministic walk outside git. Runtime state, review reports, build output,
-and common caches are excluded. Any included content change makes observations
-and semantic evidence stale.
+or a deterministic walk outside git. The run scope supports include, exclude, and
+precise reinclude globs. Conventional build/cache paths are excluded by default.
+Safety paths (`.git`, `.goodtime`, lock files, and `reviews`) can never be
+re-included. Any effective file-set or content change makes observations and
+semantic evidence stale.
 
 ## Semantic evidence
 
