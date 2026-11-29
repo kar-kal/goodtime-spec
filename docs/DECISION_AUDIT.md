@@ -17,12 +17,12 @@ separates what is proven now from what is merely intended.
 | Tree freshness | content change invalidates observations and semantic evidence | PASS |
 | Atomic optimistic store | journal roll-forward and stale-writer rejection | PASS |
 | Default evidence scope | review and dist artifacts do not invalidate code evidence | PASS |
+| Semantic survivor review | accepted/equivalent pass; test_gap/unknown/no_tests stay red; stale and unknown reviews reject | PASS |
 
 ## Open risks
 
 | Risk | Impact | Required evidence before closure |
 |---|---|---|
-| Semantic survivors have no disposition model | A red measurement can only be replaced, not reviewed | disposition schema, review retention and adversarial tests |
 | Capabilities are role-only | Replay and cross-scope authorization are not yet enforceable | single-use typed capability registry and negative tests |
 | Custom runner is trusted local input | Untrusted repositories can execute arbitrary commands | constitution gate and execution policy |
 | Evidence scope is hardcoded | Monorepos and generated dependencies may be mis-scoped | configurable include/exclude with safety defaults |

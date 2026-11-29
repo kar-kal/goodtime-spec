@@ -169,6 +169,7 @@ pub fn project(
             EventBody::Observation(_)
             | EventBody::RedObservation(_)
             | EventBody::Semantic { .. }
+            | EventBody::SemanticReviewed { .. }
             | EventBody::Approved { .. } => {}
         }
     }

@@ -44,7 +44,7 @@ outside the core and recorded as evidence with tree and report hashes. Future
 | V-1 | Built-in runner executes bound test | Code vertical slice | unittest observation | PASS |
 | V-2 | Mutation report is tree- and hash-bound | Semantic stale tests | integration suite | PASS |
 | V-3 | Observed gate execution is recorded | semantic run contract | not implemented | OPEN |
-| V-4 | Survivors require human disposition | review model | not implemented | OPEN |
+| V-4 | Survivors require human disposition | review model | ADR-0011 integration tests | PASS |
 
 ## Revisit triggers
 

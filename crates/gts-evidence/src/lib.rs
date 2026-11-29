@@ -1,7 +1,8 @@
 //! Workspace tree anchors, test execution, and assurance projections.
 
 use gts_model::{
-    EventBody, EventLog, ObservationData, RunGraph, RunnerKind, SemanticKind, TestDecl, Verdict,
+    EventBody, EventLog, ObservationData, RunGraph, RunnerKind, SemanticDisposition, SemanticKind,
+    TestDecl, Verdict,
 };
 use gts_workflow::{NodeStatus, Projection, project};
 use serde::{Deserialize, Serialize};
@@ -279,6 +280,8 @@ pub fn assess(
     let mut observations = BTreeMap::new();
     let mut reds = BTreeMap::new();
     let mut reviews = BTreeMap::new();
+    let mut dispositions: BTreeMap<(String, String), (SemanticDisposition, String)> =
+        BTreeMap::new();
     let mut approvals = BTreeSet::new();
 
     for event in &events.events {
@@ -297,6 +300,18 @@ pub fn assess(
                 ..
             } => {
                 reviews.insert(node.clone(), (verdict, report, report_sha256));
+            }
+            EventBody::SemanticReviewed {
+                provider,
+                mutant,
+                tree_sha256,
+                disposition,
+                ..
+            } => {
+                dispositions.insert(
+                    (provider.clone(), mutant.clone()),
+                    (*disposition, tree_sha256.clone()),
+                );
             }
             EventBody::Approved { gate, .. } => {
                 approvals.insert(gate.clone());
@@ -424,6 +439,7 @@ pub fn assess(
             continue;
         };
         let EventBody::Semantic {
+            provider,
             kind,
             frs,
             tree_sha256,
@@ -453,18 +469,47 @@ pub fn assess(
                     Ok(parsed) if parsed.frs != *frs => {
                         failures.push(rule("R16", "semantic report requirements changed"));
                     }
-                    Ok(parsed)
-                        if parsed
-                            .mutants
-                            .iter()
-                            .any(|mutant| mutant.status != "killed") =>
-                    {
-                        failures.push(rule(
-                            "R16",
-                            "semantic report has unreviewed survivors or no-tests mutants",
-                        ));
+                    Ok(parsed) => {
+                        for mutant in &parsed.mutants {
+                            match mutant.status.as_str() {
+                                "killed" => {}
+                                "survived" => {
+                                    let review = dispositions
+                                        .get(&(provider.clone(), mutant.mutant.clone()));
+                                    match review {
+                                        Some((disposition, review_tree))
+                                            if matches!(
+                                                disposition,
+                                                SemanticDisposition::Equivalent
+                                                    | SemanticDisposition::Accepted
+                                            ) && review_tree == tree_sha256 => {}
+                                        Some(_) => failures.push(rule(
+                                            "R16",
+                                            format!(
+                                                "{} has a blocking survivor disposition",
+                                                mutant.mutant
+                                            ),
+                                        )),
+                                        None => failures.push(rule(
+                                            "R16",
+                                            format!(
+                                                "{} has no survivor disposition",
+                                                mutant.mutant
+                                            ),
+                                        )),
+                                    }
+                                }
+                                "no_tests" | "other" => failures.push(rule(
+                                    "R16",
+                                    format!("{} cannot be reviewed away", mutant.mutant),
+                                )),
+                                _ => failures.push(rule(
+                                    "R16",
+                                    format!("{} has invalid status", mutant.mutant),
+                                )),
+                            }
+                        }
                     }
-                    Ok(_) => {}
                 },
             }
         }
@@ -502,6 +547,7 @@ struct SemanticReportFile {
 
 #[derive(Debug, Deserialize)]
 struct SemanticMutant {
+    mutant: String,
     status: String,
 }
 

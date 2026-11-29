@@ -89,6 +89,15 @@ pub enum EvidenceStrength {
     Attested,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SemanticDisposition {
+    Equivalent,
+    Accepted,
+    TestGap,
+    Unknown,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
     pub id: String,
@@ -210,6 +219,14 @@ pub enum EventBody {
         report_sha256: String,
         report: String,
         strength: EvidenceStrength,
+    },
+    SemanticReviewed {
+        provider: String,
+        mutant: String,
+        tree_sha256: String,
+        disposition: SemanticDisposition,
+        reason: String,
+        reviewed_by: String,
     },
     Approved {
         gate: String,

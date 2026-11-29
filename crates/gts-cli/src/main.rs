@@ -1,7 +1,8 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use gts_app::{App, AppError, NewTest};
 use gts_model::{
-    ActorIdentity, ActorRole, DeliveryDefinition, Event, Profile, RunKind, RunnerKind, Verdict,
+    ActorIdentity, ActorRole, DeliveryDefinition, Event, Profile, RunKind, RunnerKind,
+    SemanticDisposition, Verdict,
 };
 use std::path::PathBuf;
 
@@ -246,6 +247,19 @@ enum SemanticCommand {
         #[command(flatten)]
         actor: ActorArgs,
     },
+    Review {
+        provider: String,
+        #[arg(long)]
+        mutant: String,
+        #[arg(long = "as")]
+        disposition: DispositionArg,
+        #[arg(long)]
+        reason: String,
+        #[arg(long)]
+        reviewed_by: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -329,6 +343,25 @@ impl From<RunnerArg> for RunnerKind {
             RunnerArg::Go => Self::Go,
             RunnerArg::Node => Self::Node,
             RunnerArg::Custom => Self::Custom,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum DispositionArg {
+    Equivalent,
+    Accepted,
+    TestGap,
+    Unknown,
+}
+
+impl From<DispositionArg> for SemanticDisposition {
+    fn from(value: DispositionArg) -> Self {
+        match value {
+            DispositionArg::Equivalent => Self::Equivalent,
+            DispositionArg::Accepted => Self::Accepted,
+            DispositionArg::TestGap => Self::TestGap,
+            DispositionArg::Unknown => Self::Unknown,
         }
     }
 }
@@ -581,6 +614,25 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 cli,
                 app.semantic_exempt(&actor.identity(), split(frs), reason, owner)
                     .map_err(map_app)?,
+            )?,
+            SemanticCommand::Review {
+                provider,
+                mutant,
+                disposition,
+                reason,
+                reviewed_by,
+                actor,
+            } => emit_event(
+                cli,
+                app.semantic_review(
+                    &actor.identity(),
+                    provider,
+                    mutant,
+                    (*disposition).into(),
+                    reason,
+                    reviewed_by,
+                )
+                .map_err(map_app)?,
             )?,
         },
         Command::Approve {

@@ -10,6 +10,7 @@ pub enum Action {
     Review,
     Observe,
     Semantic,
+    SemanticReview,
     Approve,
     Deliver,
     Reopen,
@@ -40,6 +41,7 @@ pub fn authorize(
                 ActorRole::Review | ActorRole::Operator | ActorRole::Meta
             )
         }
+        Action::SemanticReview => actor.role == ActorRole::Review,
         Action::Approve => matches!(actor.role, ActorRole::Operator | ActorRole::Meta),
     };
     if allowed {
@@ -72,5 +74,13 @@ mod tests {
     #[test]
     fn review_cannot_mutate_declarations() {
         assert!(authorize(&actor(ActorRole::Review), Action::MutateDeclarations).is_err());
+    }
+
+    #[test]
+    fn only_review_actors_can_dispose_survivors() {
+        assert!(authorize(&actor(ActorRole::Review), Action::SemanticReview).is_ok());
+        assert!(authorize(&actor(ActorRole::Object), Action::SemanticReview).is_err());
+        assert!(authorize(&actor(ActorRole::Meta), Action::SemanticReview).is_err());
+        assert!(authorize(&actor(ActorRole::Operator), Action::SemanticReview).is_err());
     }
 }

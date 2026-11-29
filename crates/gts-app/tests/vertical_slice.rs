@@ -1,6 +1,7 @@
 use gts_app::{App, NewTest};
 use gts_model::{
-    ActorIdentity, ActorRole, DeliveryDefinition, Profile, RunKind, RunnerKind, Verdict,
+    ActorIdentity, ActorRole, DeliveryDefinition, Profile, RunKind, RunnerKind,
+    SemanticDisposition, Verdict,
 };
 use std::fs;
 
@@ -94,13 +95,13 @@ class GroupingTest(unittest.TestCase):
 
     fs::write(
         root.join("dist/mutation.json"),
-        r#"{"frs":["FR-001"],"mutants":[{"file":"app.py","line":2,"status":"killed"}]}"#,
+        r#"{"frs":["FR-001"],"mutants":[{"mutant":"app.py:2:return","file":"app.py","line":2,"status":"killed"}]}"#,
     )
     .unwrap();
     app.semantic_record(&review, "dist/mutation.json").unwrap();
     fs::write(
         root.join("dist/mutation-red.json"),
-        r#"{"frs":["FR-001"],"mutants":[{"file":"app.py","line":2,"status":"survived"}]}"#,
+        r#"{"frs":["FR-001"],"mutants":[{"mutant":"app.py:2:return","file":"app.py","line":2,"status":"survived"}]}"#,
     )
     .unwrap();
     app.semantic_record(&review, "dist/mutation-red.json")
@@ -111,11 +112,124 @@ class GroupingTest(unittest.TestCase):
         red_semantic
             .failures
             .iter()
-            .any(|item| { item.rule == "R16" && item.detail.contains("unreviewed survivors") })
+            .any(|item| { item.rule == "R16" && item.detail.contains("no survivor disposition") })
     );
+    assert!(
+        app.semantic_review(
+            &review,
+            "SEM-002",
+            "missing-mutant",
+            SemanticDisposition::Accepted,
+            "not a real mutant",
+            "review-1",
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("unknown mutant")
+    );
+    app.semantic_review(
+        &review,
+        "SEM-002",
+        "app.py:2:return",
+        SemanticDisposition::TestGap,
+        "known missing assertion",
+        "review-1",
+    )
+    .unwrap();
+    assert!(app.check().unwrap().failures.iter().any(|item| {
+        item.rule == "R16" && item.detail.contains("blocking survivor disposition")
+    }));
+    app.semantic_review(
+        &review,
+        "SEM-002",
+        "app.py:2:return",
+        SemanticDisposition::Unknown,
+        "not enough information",
+        "review-1",
+    )
+    .unwrap();
+    assert!(app.check().unwrap().failures.iter().any(|item| {
+        item.rule == "R16" && item.detail.contains("blocking survivor disposition")
+    }));
+    app.semantic_review(
+        &review,
+        "SEM-002",
+        "app.py:2:return",
+        SemanticDisposition::Accepted,
+        "equivalent ordering for unique dates",
+        "review-1",
+    )
+    .unwrap();
+    assert!(
+        !app.check()
+            .unwrap()
+            .failures
+            .iter()
+            .any(|item| item.rule == "R16")
+    );
+
+    fs::write(
+        root.join("dist/mutation-second.json"),
+        r#"{"frs":["FR-001"],"mutants":[{"mutant":"app.py:2:return","file":"app.py","line":2,"status":"survived"}]}"#,
+    )
+    .unwrap();
+    app.semantic_record(&review, "dist/mutation-second.json")
+        .unwrap();
+    assert!(
+        app.check()
+            .unwrap()
+            .failures
+            .iter()
+            .any(|item| { item.rule == "R16" && item.detail.contains("no survivor disposition") })
+    );
+    app.semantic_review(
+        &review,
+        "SEM-003",
+        "app.py:2:return",
+        SemanticDisposition::Equivalent,
+        "same mutant and unchanged file",
+        "review-1",
+    )
+    .unwrap();
+    assert!(
+        !app.check()
+            .unwrap()
+            .failures
+            .iter()
+            .any(|item| item.rule == "R16")
+    );
+
+    fs::write(
+        root.join("dist/mutation-no-tests.json"),
+        r#"{"frs":["FR-001"],"mutants":[{"mutant":"app.py:2:return","file":"app.py","line":2,"status":"no_tests"}]}"#,
+    )
+    .unwrap();
+    app.semantic_record(&review, "dist/mutation-no-tests.json")
+        .unwrap();
+    assert!(
+        app.semantic_review(
+            &review,
+            "SEM-004",
+            "app.py:2:return",
+            SemanticDisposition::Accepted,
+            "cannot waive missing tests",
+            "review-1",
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("cannot be reviewed away")
+    );
+    assert!(
+        app.check()
+            .unwrap()
+            .failures
+            .iter()
+            .any(|item| { item.rule == "R16" && item.detail.contains("cannot be reviewed away") })
+    );
+
     fs::write(
         root.join("dist/mutation-green.json"),
-        r#"{"frs":["FR-001"],"mutants":[{"file":"app.py","line":2,"status":"killed"}]}"#,
+        r#"{"frs":["FR-001"],"mutants":[{"mutant":"app.py:2:return","file":"app.py","line":2,"status":"killed"}]}"#,
     )
     .unwrap();
     app.semantic_record(&review, "dist/mutation-green.json")
@@ -144,12 +258,25 @@ class GroupingTest(unittest.TestCase):
     assert!(!stale.ok);
     assert!(stale.failures.iter().any(|item| item.rule == "R14"));
     assert!(stale.failures.iter().any(|item| item.rule == "R16"));
+    assert!(
+        app.semantic_review(
+            &review,
+            "SEM-002",
+            "app.py:2:return",
+            SemanticDisposition::Accepted,
+            "must not attach to stale evidence",
+            "review-1",
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("stale")
+    );
 
     let (_, refreshed) = app.observe(&review, "TEST-001").unwrap();
     assert_eq!(refreshed.exit_code, 0);
     fs::write(
         root.join("dist/mutation-2.json"),
-        r#"{"frs":["FR-001"],"mutants":[{"file":"app.py","line":2,"status":"killed"}]}"#,
+        r#"{"frs":["FR-001"],"mutants":[{"mutant":"app.py:2:return","file":"app.py","line":2,"status":"killed"}]}"#,
     )
     .unwrap();
     app.semantic_record(&review, "dist/mutation-2.json")
@@ -228,7 +355,7 @@ fn semantic_report_inside_evidence_scope_is_rejected() {
     app.init("demo", RunKind::Code, Profile::Standard).unwrap();
     fs::write(
         dir.path().join("mutation.json"),
-        r#"{"frs":["FR-001"],"mutants":[{"file":"app.py","line":1,"status":"killed"}]}"#,
+        r#"{"frs":["FR-001"],"mutants":[{"mutant":"app.py:1:module","file":"app.py","line":1,"status":"killed"}]}"#,
     )
     .unwrap();
     let error = app

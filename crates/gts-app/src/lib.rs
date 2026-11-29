@@ -5,7 +5,7 @@ use gts_evidence::{CheckReport, argv_for, assess, capture_tree, file_hash, run_t
 use gts_model::{
     ActorIdentity, DeliveryDefinition, Event, EventBody, EventLog, EvidenceStrength, Gate,
     ModelError, Node, ObservationData, Requirement, Run, RunGraph, RunKind, RunnerKind, Scenario,
-    SemanticKind, TestDecl, Verdict, now,
+    SemanticDisposition, SemanticKind, TestDecl, Verdict, now,
 };
 use gts_store::{Snapshot, Store, StoreError};
 use gts_workflow::{Projection, RunStatus, project};
@@ -441,6 +441,83 @@ impl App {
         )
     }
 
+    pub fn semantic_review(
+        &self,
+        actor: &ActorIdentity,
+        provider: &str,
+        mutant: &str,
+        disposition: SemanticDisposition,
+        reason: &str,
+        reviewed_by: &str,
+    ) -> Result<Event, AppError> {
+        authorize(actor, Action::SemanticReview)?;
+        if reason.trim().is_empty() || reviewed_by.trim().is_empty() {
+            return Err(reject("semantic review needs a reason and reviewer"));
+        }
+        if actor.session != reviewed_by {
+            return Err(reject("reviewed-by must match the actor session"));
+        }
+        let snapshot = self.snapshot()?;
+        let tree = capture_tree(&self.root)?;
+        let event = snapshot.events.events.iter().rev().find(|event| {
+            matches!(&event.body, EventBody::Semantic { provider: id, .. } if id == provider)
+        }).ok_or_else(|| reject(format!("unknown semantic provider {provider}")))?;
+        let EventBody::Semantic {
+            kind,
+            tree_sha256,
+            report_sha256,
+            report,
+            ..
+        } = &event.body
+        else {
+            return Err(reject("provider is not semantic evidence"));
+        };
+        if *kind != SemanticKind::Mutation {
+            return Err(reject("only mutation evidence can have survivor reviews"));
+        }
+        if *tree_sha256 != tree.tree_sha256 {
+            return Err(reject(
+                "semantic measurement is stale; record a new measurement first",
+            ));
+        }
+        let bytes = read_inside(&self.root, report)?;
+        if gts_model::sha256_hex(&bytes) != *report_sha256 {
+            return Err(reject("semantic report hash drifted"));
+        }
+        let parsed: SemanticReport = serde_json::from_slice(&bytes)
+            .map_err(|error| reject(format!("invalid semantic report: {error}")))?;
+        validate_semantic_report(&snapshot.graph, &parsed, &self.root)?;
+        let target = parsed
+            .mutants
+            .iter()
+            .find(|item| item.mutant == mutant)
+            .ok_or_else(|| reject(format!("unknown mutant {mutant} in {provider}")))?;
+        match target.status.as_str() {
+            "survived" => {}
+            "killed" => {
+                return Err(reject(format!(
+                    "{mutant} was killed; no disposition is needed"
+                )));
+            }
+            "no_tests" | "other" => {
+                return Err(reject(format!("{mutant} cannot be reviewed away")));
+            }
+            _ => return Err(reject("mutant status is invalid")),
+        }
+        self.append(
+            actor,
+            EventBody::SemanticReviewed {
+                provider: provider.into(),
+                mutant: mutant.into(),
+                tree_sha256: tree.tree_sha256,
+                disposition,
+                reason: reason.into(),
+                reviewed_by: reviewed_by.into(),
+            },
+            true,
+        )
+    }
+
     pub fn semantic_exempt(
         &self,
         actor: &ActorIdentity,
@@ -679,6 +756,7 @@ struct SemanticReport {
 
 #[derive(Debug, Deserialize)]
 struct Mutant {
+    mutant: String,
     file: String,
     line: usize,
     status: String,
@@ -702,7 +780,11 @@ fn validate_semantic_report(
             return Err(reject(format!("unknown requirement {fr}")));
         }
     }
+    let mut mutant_ids = BTreeSet::new();
     for mutant in &report.mutants {
+        if mutant.mutant.trim().is_empty() || !mutant_ids.insert(mutant.mutant.clone()) {
+            return Err(reject("mutant ids must be non-empty and unique"));
+        }
         if mutant.line == 0
             || !matches!(
                 mutant.status.as_str(),

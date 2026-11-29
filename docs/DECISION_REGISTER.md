@@ -12,3 +12,4 @@
 | ADR-0008 | External test and mutation evidence producers | accepted | OPEN | unittest observation; mutation report attestation | Provider contract cannot express required evidence |
 | ADR-0009 | Role and capability authorization boundary | accepted | OPEN | object self-review rejection; role tests | Role-only checks cannot prevent replay or scope forgery |
 | ADR-0010 | Default evidence scope excludes runtime and review artifacts | accepted | PASS | Code vertical slice; tree scope tests | Projects need safe configurable scope overrides |
+| ADR-0011 | Semantic survivor dispositions are events | accepted | PASS | semantic review integration and negative tests | Stable mutant ids or replay model fails |

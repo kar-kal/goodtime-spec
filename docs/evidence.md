@@ -19,9 +19,11 @@ and semantic evidence stale.
 ## Semantic evidence
 
 Code runs require a mutation report whose requirements match the event and whose
-mutants are all killed in the current milestone. Reports with survivors,
-no-tests mutants, malformed locations, or drifted hashes block delivery. Review
-dispositions are a planned next step.
+mutant ids are unique. Killed mutants pass directly. Surviving mutants need a
+latest `equivalent` or `accepted` review event; `test_gap` and `unknown` keep
+R16 red. `no_tests` and `other` cannot be reviewed away. Reviews are append-only
+events bound to provider, mutant, tree digest, reason, and reviewer. A stale
+provider or unknown mutant rejects review.
 
 Docs runs require an owner/reason exemption bound to the current tree.
 

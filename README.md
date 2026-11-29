@@ -62,6 +62,11 @@ gts observe TEST-001 --actor review --actor-session review-1
 gts semantic record --report dist/mutation.json \
   --actor review --actor-session review-1
 
+# If the report contains survivors, review each one.
+gts semantic review SEM-001 --mutant "app.py:2:return" --as accepted \
+  --reason "equivalent for unique dates" --reviewed-by review-1 \
+  --actor review --actor-session review-1
+
 # Write reviews/N-001.md with an independent PASS review.
 gts review N-001 --verdict pass --report reviews/N-001.md \
   --actor review --actor-session review-1

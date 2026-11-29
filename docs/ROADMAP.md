@@ -14,7 +14,7 @@ Exit evidence: `./tools/verify.sh`, release build, integration tests.
 
 ## Gate 1 — Evidence law (next)
 
-- Semantic survivor dispositions and review retention.
+- Semantic survivor dispositions and review retention (implemented; new-measurement inheritance remains deferred).
 - Observed versus attested provenance.
 - Custom/external runner constitution.
 - Evidence scope configuration.
