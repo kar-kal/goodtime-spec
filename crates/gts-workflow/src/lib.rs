@@ -150,9 +150,9 @@ pub fn project(
                 run_status = RunStatus::Reopened;
             }
             EventBody::Delivered => {
-                if run_status != RunStatus::Active {
+                if !matches!(run_status, RunStatus::Active | RunStatus::Reopened) {
                     return Err(WorkflowError::Run {
-                        message: "run is not active".into(),
+                        message: "run is not active or reopened".into(),
                     });
                 }
                 if graph.nodes.is_empty()

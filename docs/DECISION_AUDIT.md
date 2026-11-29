@@ -21,6 +21,7 @@ separates what is proven now from what is merely intended.
 | Observed semantic execution | exact argv/exit/output receipt; nonzero, timeout, tree change and declaration change record nothing | PASS |
 | Execution policy | custom/external default deny; trusted policy changes; conflicting downgrade rejects atomically | PASS |
 | Evidence scope | include/exclude/reinclude work; safety paths cannot be restored; effective-set change stales evidence | PASS |
+| Diagnostics | report/next/doctor share one assessment; next cannot recommend invalid delivery; doctor separates structure from gates | PASS |
 
 ## Open risks
 

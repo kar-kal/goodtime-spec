@@ -2,8 +2,8 @@
 
 use glob::Pattern;
 use gts_model::{
-    EventBody, EventLog, EvidenceScope, ObservationData, RunGraph, RunnerKind, SemanticDisposition,
-    SemanticKind, TestDecl, Verdict,
+    EventBody, EventLog, EvidenceScope, EvidenceStrength, ObservationData, RunGraph, RunnerKind,
+    SemanticDisposition, SemanticKind, TestDecl, Verdict,
 };
 use gts_workflow::{NodeStatus, Projection, project};
 use serde::{Deserialize, Serialize};
@@ -434,11 +434,47 @@ pub struct RuleVerdict {
     pub detail: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestState {
+    Current,
+    Stale,
+    Failing,
+    Untested,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TestAssessment {
+    pub test: String,
+    pub state: TestState,
+    pub exit_code: Option<i32>,
+    pub tree_sha256: Option<String>,
+    pub verifier: Vec<String>,
+    pub red_current: bool,
+    pub stale_reasons: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SemanticAssessment {
+    pub provider: String,
+    pub kind: SemanticKind,
+    pub strength: EvidenceStrength,
+    pub observed: bool,
+    pub frs: Vec<String>,
+    pub current: bool,
+    pub survivors: usize,
+    pub unresolved: usize,
+    pub problems: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CheckReport {
     pub ok: bool,
     pub run_status: String,
     pub tree_sha256: String,
+    pub nodes: BTreeMap<String, NodeStatus>,
+    pub tests: Vec<TestAssessment>,
+    pub semantics: Vec<SemanticAssessment>,
     pub failures: Vec<RuleVerdict>,
     pub warnings: Vec<RuleVerdict>,
 }
@@ -453,6 +489,12 @@ pub fn assess(
     let tree = capture_tree_scoped(root, &graph.scope)?;
     let mut failures = Vec::new();
     let mut warnings = Vec::new();
+    if graph.requirements.is_empty() {
+        failures.push(rule("R3", "feature has no requirements"));
+    }
+    if graph.nodes.is_empty() {
+        failures.push(rule("R10", "feature has no nodes"));
+    }
     let mut observations = BTreeMap::new();
     let mut reds = BTreeMap::new();
     let mut reviews = BTreeMap::new();
@@ -691,6 +733,22 @@ pub fn assess(
         }
     }
 
+    let test_assessments = graph
+        .tests
+        .iter()
+        .map(|test| {
+            test_assessment(
+                graph,
+                test,
+                observations.get(&test.id),
+                reds.get(&test.id),
+                &tree,
+                root,
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let semantic_assessments = semantic_assessments(graph, events, root, &tree, &dispositions)?;
+
     for gate in &graph.gates {
         if !approvals.contains(&gate.id) {
             failures.push(rule("R12", format!("{} is not approved", gate.id)));
@@ -710,9 +768,181 @@ pub fn assess(
         ok,
         run_status: format!("{:?}", workflow.run_status).to_ascii_lowercase(),
         tree_sha256: tree.tree_sha256,
+        nodes: workflow.statuses,
+        tests: test_assessments,
+        semantics: semantic_assessments,
         failures,
         warnings,
     })
+}
+
+fn test_assessment(
+    _graph: &RunGraph,
+    test: &TestDecl,
+    observation: Option<&&ObservationData>,
+    red: Option<&&ObservationData>,
+    tree: &TreeSnapshot,
+    root: &Path,
+) -> Result<TestAssessment, EvidenceError> {
+    let argv = argv_for(test)?;
+    let current_file = test
+        .file
+        .as_ref()
+        .map(|file| file_hash(root, file))
+        .transpose()?;
+    let red_current = red.is_some_and(|entry| {
+        entry.exit_code != 0 && entry.argv == argv && entry.file_sha256 == current_file
+    });
+    let mut stale_reasons = Vec::new();
+    let (state, exit_code, tree_sha256) = match observation {
+        None => (TestState::Untested, None, None),
+        Some(entry) => {
+            if entry.tree_sha256 != tree.tree_sha256 {
+                stale_reasons.push("project tree changed".into());
+            }
+            if entry.argv != argv {
+                stale_reasons.push("verifier changed".into());
+            }
+            if let Some(file) = &test.file {
+                if entry.file_sha256.as_deref() != Some(file_hash(root, file)?.as_str()) {
+                    stale_reasons.push("test file changed".into());
+                }
+            }
+            let state = if entry.exit_code != 0 {
+                TestState::Failing
+            } else if stale_reasons.is_empty() {
+                TestState::Current
+            } else {
+                TestState::Stale
+            };
+            (
+                state,
+                Some(entry.exit_code),
+                Some(entry.tree_sha256.clone()),
+            )
+        }
+    };
+    Ok(TestAssessment {
+        test: test.id.clone(),
+        state,
+        exit_code,
+        tree_sha256,
+        verifier: argv,
+        red_current,
+        stale_reasons,
+    })
+}
+
+fn semantic_assessments(
+    graph: &RunGraph,
+    events: &EventLog,
+    root: &Path,
+    tree: &TreeSnapshot,
+    dispositions: &BTreeMap<(String, String), (SemanticDisposition, String)>,
+) -> Result<Vec<SemanticAssessment>, EvidenceError> {
+    let mut latest: BTreeMap<String, &EventBody> = BTreeMap::new();
+    for event in &events.events {
+        if let EventBody::Semantic { provider, .. } = &event.body {
+            latest.insert(provider.clone(), &event.body);
+        }
+    }
+    let required_kind = match graph.run.kind {
+        gts_model::RunKind::Code => SemanticKind::Mutation,
+        gts_model::RunKind::Docs => SemanticKind::Exemption,
+    };
+    let mut out = Vec::new();
+    for (provider, body) in latest {
+        let EventBody::Semantic {
+            kind,
+            frs,
+            tree_sha256,
+            report_sha256,
+            report,
+            strength,
+            run,
+            ..
+        } = body
+        else {
+            continue;
+        };
+        let mut problems = Vec::new();
+        let mut current = *kind == required_kind && *tree_sha256 == tree.tree_sha256;
+        if *kind != required_kind {
+            problems.push("semantic kind does not match run".into());
+        }
+        if *tree_sha256 != tree.tree_sha256 {
+            problems.push("semantic evidence is stale".into());
+        }
+        let mut survivors = 0;
+        let mut unresolved = 0;
+        if *kind == SemanticKind::Mutation {
+            match read_workspace_file(root, report) {
+                Err(error) => problems.push(format!("report unreadable: {error}")),
+                Ok(bytes) if gts_model::sha256_hex(&bytes) != *report_sha256 => {
+                    problems.push("report hash drifted".into());
+                }
+                Ok(bytes) => match serde_json::from_slice::<SemanticReportFile>(&bytes) {
+                    Err(error) => problems.push(format!("report malformed: {error}")),
+                    Ok(parsed) if parsed.frs != *frs => {
+                        problems.push("report requirements changed".into());
+                    }
+                    Ok(parsed) => {
+                        for mutant in &parsed.mutants {
+                            match mutant.status.as_str() {
+                                "killed" => {}
+                                "survived" => {
+                                    survivors += 1;
+                                    let review = dispositions
+                                        .get(&(provider.clone(), mutant.mutant.clone()));
+                                    let accepted = matches!(
+                                        review,
+                                        Some((disposition, review_tree))
+                                            if matches!(
+                                                disposition,
+                                                SemanticDisposition::Equivalent
+                                                    | SemanticDisposition::Accepted
+                                            ) && review_tree == tree_sha256
+                                    );
+                                    if !accepted {
+                                        unresolved += 1;
+                                        problems.push(format!(
+                                            "{} has no accepting survivor review",
+                                            mutant.mutant
+                                        ));
+                                    }
+                                }
+                                "no_tests" | "other" => {
+                                    survivors += 1;
+                                    unresolved += 1;
+                                    problems
+                                        .push(format!("{} cannot be reviewed away", mutant.mutant));
+                                }
+                                _ => {
+                                    unresolved += 1;
+                                    problems.push(format!("{} has invalid status", mutant.mutant));
+                                }
+                            }
+                        }
+                    }
+                },
+            }
+        }
+        if !problems.is_empty() {
+            current = false;
+        }
+        out.push(SemanticAssessment {
+            provider,
+            kind: *kind,
+            strength: *strength,
+            observed: run.is_some(),
+            frs: frs.clone(),
+            current,
+            survivors,
+            unresolved,
+            problems,
+        });
+    }
+    Ok(out)
 }
 
 #[derive(Debug, Deserialize)]

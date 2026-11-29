@@ -16,3 +16,4 @@
 | ADR-0012 | Two-phase observed semantic gate execution | accepted | PASS | semantic run success and failure tests; status provenance | Process control or conflict model proves unreliable |
 | ADR-0013 | Execution policy is a versioned run declaration | accepted | PASS | policy integration tests; Nexus default-deny roundtrip | Policy audit or typed capabilities require a new owner |
 | ADR-0014 | Configurable evidence scope with safety paths | accepted | PASS | scope unit/integration tests; Nexus roundtrip | Pattern semantics or traversal cost proves unworkable |
+| ADR-0015 | One read-only assessment powers diagnostics | accepted | PASS | app and CLI diagnostics tests | Assessment cost or surface semantics diverge |

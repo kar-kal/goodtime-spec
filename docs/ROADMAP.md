@@ -18,7 +18,7 @@ Exit evidence: `./tools/verify.sh`, release build, integration tests.
 - Observed versus attested provenance (implemented).
 - Custom/external runner constitution (implemented).
 - Evidence scope configuration (implemented).
-- Report/next/doctor diagnostics.
+- Report/next/doctor diagnostics (implemented).
 - Schema migration contract.
 
 Exit evidence: adversarial evidence tests, migration roundtrips, provenance

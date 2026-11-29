@@ -142,6 +142,15 @@ the effective file set makes existing evidence stale.
 - Delivered runs can refresh observations, semantic evidence and review without
   reopening. Declaration changes require `gts reopen --reason ...`.
 
+## Diagnostics
+
+```bash
+gts report --json   # detailed evidence assessment; always exit 0
+gts next --json     # next actions from the same assessment; always exit 0
+gts doctor --json   # structural diagnosis; gate failures are warnings
+gts check --json    # gate authority; exit 1 when blocked
+```
+
 ## Exit codes
 
 | Code | Meaning |

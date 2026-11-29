@@ -40,6 +40,13 @@ unchanged, and writes a valid report. The event stores exact argv, exit code,
 output hash, truncation flag, timestamp, report hash and `observed` strength.
 `semantic record` remains the `attested` path.
 
+## Diagnostic projection
+
+The assessment derives per-node workflow state, per-test
+current/stale/failing/untested state, and per-semantic provider freshness,
+strength, survivor count, and unresolved findings. `report`, `next`, and
+`doctor` consume this same projection; none stores a second result.
+
 ## Review
 
 Review reports must live outside the evidence scope, for example under

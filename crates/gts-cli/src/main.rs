@@ -113,6 +113,9 @@ enum Command {
         actor: ActorArgs,
     },
     Check,
+    Report,
+    Next,
+    Doctor,
     Status,
     DeliveryCheck,
     Deliver {
@@ -756,6 +759,18 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
         )?,
         Command::Check | Command::DeliveryCheck => {
             let report = app.check().map_err(map_app)?;
+            emit(cli.json, &report)?;
+            if !report.ok {
+                return Err(CliError {
+                    code: 1,
+                    message: String::new(),
+                });
+            }
+        }
+        Command::Report => emit(cli.json, &app.report().map_err(map_app)?)?,
+        Command::Next => emit(cli.json, &app.next().map_err(map_app)?)?,
+        Command::Doctor => {
+            let report = app.doctor().map_err(map_app)?;
             emit(cli.json, &report)?;
             if !report.ok {
                 return Err(CliError {

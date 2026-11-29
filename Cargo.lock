@@ -299,6 +299,7 @@ dependencies = [
  "gts-model",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
