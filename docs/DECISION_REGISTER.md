@@ -26,3 +26,5 @@
 | ADR-0022 | Merkle snapshots and independent bundles | accepted | PASS | bundle export, tamper and independence tests | Signing, streaming, or compression is required |
 | ADR-0023 | Versioned deterministic projections and replay | accepted | PASS | determinism and version rejection tests | Configurable projections or historical binaries are required |
 | ADR-0024 | Real process-crash fault injection | accepted | PASS | child-process crash matrix | Power-loss or platform-specific fault injection is required |
+| ADR-0025 | Hexagonal core with optional host broker | accepted | PASS | port, broker and fake-platform contract tests | Ports leak or broker overhead dominates |
+| ADR-0026 | Versioned NDJSON JSON-RPC host protocol | accepted | PASS | protocol framing and plugin-host process tests | Remote transport or adversarial plugins are required |

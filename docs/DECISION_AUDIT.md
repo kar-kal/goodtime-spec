@@ -31,6 +31,9 @@ separates what is proven now from what is merely intended.
 | Merkle bundles | deterministic root, independent replay, workspace/event/artifact tamper rejection | PASS |
 | Projection replay | deterministic reports, explicit version, unsupported-version rejection | PASS |
 | Crash injection | real child-process exit after journal/run/event/remove recovers committed state | PASS |
+| Host ports | lifecycle, approval, evidence, attestation, clock and notification contracts | PASS |
+| Host protocol | bounded NDJSON JSON-RPC, duplicate-key rejection, version/capability fail-closed | PASS |
+| Broker | fake platform lifecycle, exact actor checks, operation replay, plugin-host EOF | PASS |
 
 ## Open risks
 
@@ -56,6 +59,6 @@ These remain OPEN and must not be presented as existing capabilities.
 
 ## Next gate
 
-Gate 3 is complete. Gate 4 starts with platform neutrality: a versioned host
-protocol and broker, an OpenCode reference adapter, replaceable execution
-backends, and third-party assurance providers.
+Gate 4A is complete. Gate 4B starts with the OpenCode reference adapter: a thin
+plugin over the existing broker, real child-session lifecycle, permissions,
+approval, report attestation, evidence callbacks, and live conformance.

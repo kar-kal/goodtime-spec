@@ -13,6 +13,9 @@
 - `gts-migration`: explicit schema planning and evidence-preserving upgrades.
 - `gts-artifact`: content-addressed evidence storage.
 - `gts-proof`: Merkle snapshots and bundle manifests.
+- `gts-port`: platform-neutral capability contracts.
+- `gts-host-protocol`: versioned stdio JSON-RPC DTOs and framing.
+- `gts-broker`: policy delegation, capability negotiation and idempotency.
 - `gts-app`: use cases and policy; the only workflow authority.
 - `gts-cli`: argument translation and exit-code mapping.
 

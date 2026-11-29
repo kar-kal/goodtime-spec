@@ -906,6 +906,36 @@ impl App {
         Ok(added.remove(1))
     }
 
+    pub fn spawn_session(
+        &self,
+        actor: &ActorIdentity,
+        node: &str,
+        session: &str,
+        parent: &str,
+    ) -> Result<Event, AppError> {
+        authorize(actor, Action::MutateDeclarations)?;
+        let snapshot = self.snapshot()?;
+        let workflow = project(&snapshot.graph, &snapshot.events)?;
+        ensure_active(&workflow)?;
+        if snapshot.graph.node(node).is_none() {
+            return Err(reject(format!("unknown node {node}")));
+        }
+        if session.trim().is_empty() || parent.trim().is_empty() {
+            return Err(reject("session and parent must not be empty"));
+        }
+        let round = workflow.rounds.get(node).copied().unwrap_or(0) + 1;
+        self.append(
+            actor,
+            EventBody::SessionStarted {
+                session: session.into(),
+                node: node.into(),
+                round,
+                parent: parent.into(),
+            },
+            false,
+        )
+    }
+
     pub fn session_wait(&self, session: &str) -> Result<gts_workflow::SessionState, AppError> {
         let snapshot = self.snapshot()?;
         let workflow = project(&snapshot.graph, &snapshot.events)?;

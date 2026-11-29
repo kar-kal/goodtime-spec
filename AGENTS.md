@@ -26,6 +26,12 @@
 18. Delivery bundles bind graph, events, tree, Merkle root, and artifacts.
 19. Durability claims are limited to tested process-crash behavior until power-loss
     evidence exists.
+20. Platform adapters may provide capabilities only; they never own workflow,
+    evidence, approval, or delivery policy.
+21. The broker is optional. The local CLI and embedded Rust ports must remain
+    first-class without a plugin.
+22. Host protocol frames are bounded, versioned, capability-negotiated, and
+    idempotent; malformed or unsupported requests fail closed.
 
 ## Verification
 

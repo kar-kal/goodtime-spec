@@ -179,6 +179,19 @@ gts cycle close --reason complete --actor operator --actor-session operator-1
 Strict runs require two distinct passing reviewers. Use `--operation-id` for
 retryable mutations; identical replays return the original events.
 
+## Host plugins
+
+The core remains usable without plugins. External platforms can attach through
+the optional stdio broker:
+
+```bash
+gts plugin-host
+```
+
+Protocol: `goodtime-spec.host/v1`, newline-delimited JSON-RPC 2.0. Plugins
+negotiate capabilities such as `host.sessions`, `host.notifications`, and
+`host.approvals`. The broker delegates all policy to the Rust application core.
+
 ## Independent proof bundles
 
 ```bash

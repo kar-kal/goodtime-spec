@@ -36,6 +36,7 @@ enum Command {
         #[arg(long)]
         backup: bool,
     },
+    PluginHost,
     Export {
         #[arg(long)]
         output: PathBuf,
@@ -573,6 +574,9 @@ fn main() -> std::process::ExitCode {
 }
 
 fn dispatch(cli: &Cli) -> Result<(), CliError> {
+    if matches!(cli.command, Command::PluginHost) {
+        return run_plugin_host(&cli.root);
+    }
     let app = App::open(&cli.root);
     app.set_operation_id(cli.operation_id.clone());
     match &cli.command {
@@ -1028,7 +1032,65 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
             app.reopen_with_capability(&actor.identity(), actor.capability(), reason)
                 .map_err(map_app)?,
         )?,
+        Command::PluginHost => unreachable!("handled before application composition"),
     }
+    Ok(())
+}
+
+fn run_plugin_host(root: &PathBuf) -> Result<(), CliError> {
+    use gts_broker::Broker;
+    use gts_host_protocol::{MAX_FRAME_BYTES, Request, decode_frame, encode_response};
+    use std::io::{BufRead, BufWriter, Write};
+
+    let mut broker = Broker::new(App::open(root));
+    let stdin = std::io::stdin();
+    let mut reader = stdin.lock();
+    let stdout = std::io::stdout();
+    let mut writer = BufWriter::new(stdout.lock());
+    let mut bytes = Vec::new();
+    loop {
+        bytes.clear();
+        let read = reader
+            .read_until(b'\n', &mut bytes)
+            .map_err(|error| CliError {
+                code: 3,
+                message: format!("ERROR: plugin-host stdin: {error}"),
+            })?;
+        if read == 0 {
+            break;
+        }
+        if bytes.len() > MAX_FRAME_BYTES {
+            return Err(CliError {
+                code: 1,
+                message: "FAIL: plugin-host frame too large".into(),
+            });
+        }
+        let value = decode_frame(&bytes).map_err(|error| CliError {
+            code: 1,
+            message: format!("FAIL: plugin-host protocol: {error}"),
+        })?;
+        let request: Request = serde_json::from_value(value).map_err(|error| CliError {
+            code: 1,
+            message: format!("FAIL: plugin-host request: {error}"),
+        })?;
+        let response = broker.handle(request);
+        let frame = encode_response(&response).map_err(|error| CliError {
+            code: 3,
+            message: format!("ERROR: plugin-host response: {error}"),
+        })?;
+        writer.write_all(&frame).map_err(|error| CliError {
+            code: 3,
+            message: format!("ERROR: plugin-host stdout: {error}"),
+        })?;
+        writer.flush().map_err(|error| CliError {
+            code: 3,
+            message: format!("ERROR: plugin-host flush: {error}"),
+        })?;
+    }
+    writer.flush().map_err(|error| CliError {
+        code: 3,
+        message: format!("ERROR: plugin-host flush: {error}"),
+    })?;
     Ok(())
 }
 

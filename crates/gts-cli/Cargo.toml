@@ -11,6 +11,8 @@ path = "src/main.rs"
 
 [dependencies]
 gts-app = { path = "../gts-app" }
+gts-broker = { path = "../gts-broker" }
+gts-host-protocol = { path = "../gts-host-protocol" }
 gts-evidence = { path = "../gts-evidence" }
 gts-model = { path = "../gts-model" }
 anyhow.workspace = true

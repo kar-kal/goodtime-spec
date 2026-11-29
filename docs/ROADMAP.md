@@ -52,12 +52,27 @@ facts; crash matrix leaves recoverable or explicitly terminal states.
 
 No-go: verification requires trusting the same process that produced the claim.
 
-## Gate 4 — Platform neutrality (next)
+## Gate 4 — Platform neutrality (in progress)
 
-- Versioned host protocol and broker.
-- OpenCode reference adapter.
-- Sandboxed or replaceable execution backends.
-- Third-party assurance providers.
+### Gate 4A — Protocol and broker (passed)
+
+- Platform-neutral ports (implemented).
+- Versioned stdio host protocol and broker (implemented).
+- Capability negotiation, idempotency, session lifecycle and approval bridge (implemented).
+- Fake platform and plugin-host process contract tests (implemented).
+
+### Gate 4B — OpenCode reference adapter (next)
+
+- Thin TypeScript plugin.
+- Real child session spawn/wait/cancel.
+- Permission, approval, report attestation and evidence callbacks.
+- Live OpenCode conformance suite.
+
+### Gate 4C — Execution backends and assurance providers
+
+- Replaceable local/remote execution.
+- Third-party evidence providers.
+- Sandbox or signing if required by the threat model.
 
 Exit evidence: two platforms execute the same policy without policy duplication;
 live conformance suite passes.
