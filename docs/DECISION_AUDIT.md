@@ -19,13 +19,14 @@ separates what is proven now from what is merely intended.
 | Default evidence scope | review and dist artifacts do not invalidate code evidence | PASS |
 | Semantic survivor review | accepted/equivalent pass; test_gap/unknown/no_tests stay red; stale and unknown reviews reject | PASS |
 | Observed semantic execution | exact argv/exit/output receipt; nonzero, timeout, tree change and declaration change record nothing | PASS |
+| Execution policy | custom/external default deny; trusted policy changes; conflicting downgrade rejects atomically | PASS |
 
 ## Open risks
 
 | Risk | Impact | Required evidence before closure |
 |---|---|---|
 | Capabilities are role-only | Replay and cross-scope authorization are not yet enforceable | single-use typed capability registry and negative tests |
-| Custom runner is trusted local input | Untrusted repositories can execute arbitrary commands | constitution gate and execution policy |
+| Policy changes are declaration rewrites | Compliance history is not yet first-class | policy-change events if audit requirements demand them |
 | Evidence scope is hardcoded | Monorepos and generated dependencies may be mis-scoped | configurable include/exclude with safety defaults |
 | Crash recovery is simulated, not process-killed | Real fsync/rename failure windows remain uncertain | crash matrix and fault injection |
 | Runners have no timeout/cancellation contract | A hung test can block the runtime | bounded execution and cancellation tests |

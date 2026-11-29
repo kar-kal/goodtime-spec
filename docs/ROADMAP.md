@@ -16,7 +16,7 @@ Exit evidence: `./tools/verify.sh`, release build, integration tests.
 
 - Semantic survivor dispositions and review retention (implemented; new-measurement inheritance remains deferred).
 - Observed versus attested provenance (implemented).
-- Custom/external runner constitution.
+- Custom/external runner constitution (implemented).
 - Evidence scope configuration.
 - Report/next/doctor diagnostics.
 - Schema migration contract.

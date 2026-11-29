@@ -3,9 +3,9 @@
 use gts_capability::{Action, CapabilityError, authorize};
 use gts_evidence::{CheckReport, argv_for, assess, capture_tree, file_hash, run_command, run_test};
 use gts_model::{
-    ActorIdentity, DeliveryDefinition, Event, EventBody, EventLog, EvidenceStrength, Gate,
-    ModelError, Node, ObservationData, Requirement, Run, RunGraph, RunKind, RunnerKind, Scenario,
-    SemanticDisposition, SemanticKind, SemanticRun, TestDecl, Verdict, now,
+    ActorIdentity, DeliveryDefinition, Event, EventBody, EventLog, EvidenceStrength,
+    ExecutionPolicy, Gate, ModelError, Node, ObservationData, Requirement, Run, RunGraph, RunKind,
+    RunnerKind, Scenario, SemanticDisposition, SemanticKind, SemanticRun, TestDecl, Verdict, now,
 };
 use gts_store::{Snapshot, Store, StoreError};
 use gts_workflow::{Projection, RunStatus, project};
@@ -55,6 +55,13 @@ pub struct NewTest {
     pub selector: Option<String>,
     pub external: bool,
     pub custom_argv: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PolicyKey {
+    AllowCustomRunner,
+    AllowExternalTests,
+    RequireTestFile,
 }
 
 pub struct App {
@@ -127,6 +134,7 @@ impl App {
             "run": snapshot.graph.run.id,
             "kind": snapshot.graph.run.kind,
             "profile": snapshot.graph.run.profile,
+            "policy": snapshot.graph.policy,
             "run_status": workflow.run_status,
             "nodes": workflow.statuses,
             "semantic": semantic,
@@ -134,6 +142,23 @@ impl App {
             "tree_sha256": report.tree_sha256,
             "failures": report.failures,
         }))
+    }
+
+    pub fn set_policy(
+        &self,
+        actor: &ActorIdentity,
+        key: PolicyKey,
+        value: bool,
+    ) -> Result<ExecutionPolicy, AppError> {
+        authorize(actor, Action::MutateDeclarations)?;
+        self.mutate_graph(actor, move |graph| {
+            match key {
+                PolicyKey::AllowCustomRunner => graph.policy.allow_custom_runner = value,
+                PolicyKey::AllowExternalTests => graph.policy.allow_external_tests = value,
+                PolicyKey::RequireTestFile => graph.policy.require_test_file = value,
+            }
+            Ok(graph.policy.clone())
+        })
     }
 
     pub fn add_requirement(

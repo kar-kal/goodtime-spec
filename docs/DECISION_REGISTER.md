@@ -14,3 +14,4 @@
 | ADR-0010 | Default evidence scope excludes runtime and review artifacts | accepted | PASS | Code vertical slice; tree scope tests | Projects need safe configurable scope overrides |
 | ADR-0011 | Semantic survivor dispositions are events | accepted | PASS | semantic review integration and negative tests | Stable mutant ids or replay model fails |
 | ADR-0012 | Two-phase observed semantic gate execution | accepted | PASS | semantic run success and failure tests; status provenance | Process control or conflict model proves unreliable |
+| ADR-0013 | Execution policy is a versioned run declaration | accepted | PASS | policy integration tests; Nexus default-deny roundtrip | Policy audit or typed capabilities require a new owner |

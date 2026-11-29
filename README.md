@@ -100,6 +100,23 @@ gts check
 gts deliver --actor operator --actor-session operator-1
 ```
 
+## Execution policy
+
+Custom runners and external tests are default-deny. Trusted meta/operator actors
+can enable them per run:
+
+```bash
+gts policy set allow-custom-runner true \
+  --actor meta --actor-session meta-1
+gts policy set allow-external-tests true \
+  --actor meta --actor-session meta-1
+gts policy set require-test-file false \
+  --actor meta --actor-session meta-1
+```
+
+Disabling a permission while existing bindings rely on it rejects the change
+atomically.
+
 ## State and evidence
 
 - `.goodtime/run.nexus` is the declaration graph.

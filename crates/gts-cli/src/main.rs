@@ -1,5 +1,5 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use gts_app::{App, AppError, NewTest};
+use gts_app::{App, AppError, NewTest, PolicyKey};
 use gts_model::{
     ActorIdentity, ActorRole, DeliveryDefinition, Event, Profile, RunKind, RunnerKind,
     SemanticDisposition, Verdict,
@@ -51,6 +51,10 @@ enum Command {
     Delivery {
         #[command(subcommand)]
         command: DeliveryCommand,
+    },
+    Policy {
+        #[command(subcommand)]
+        command: PolicyCommand,
     },
     Start {
         node: String,
@@ -228,6 +232,33 @@ enum DeliveryCommand {
         #[command(flatten)]
         actor: ActorArgs,
     },
+}
+
+#[derive(Debug, Subcommand)]
+enum PolicyCommand {
+    Set {
+        key: PolicyKeyArg,
+        value: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum PolicyKeyArg {
+    AllowCustomRunner,
+    AllowExternalTests,
+    RequireTestFile,
+}
+
+impl From<PolicyKeyArg> for PolicyKey {
+    fn from(value: PolicyKeyArg) -> Self {
+        match value {
+            PolicyKeyArg::AllowCustomRunner => Self::AllowCustomRunner,
+            PolicyKeyArg::AllowExternalTests => Self::AllowExternalTests,
+            PolicyKeyArg::RequireTestFile => Self::RequireTestFile,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -560,6 +591,19 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 app.set_delivery(&actor.identity(), delivery)
                     .map_err(map_app)?;
                 emit(cli.json, &serde_json::json!({"delivery": "updated"}))?;
+            }
+        },
+        Command::Policy { command } => match command {
+            PolicyCommand::Set { key, value, actor } => {
+                let value = match value.as_str() {
+                    "true" => true,
+                    "false" => false,
+                    _ => return Err(rejected("policy value must be true or false")),
+                };
+                let policy = app
+                    .set_policy(&actor.identity(), (*key).into(), value)
+                    .map_err(map_app)?;
+                emit(cli.json, &policy)?;
             }
         },
         Command::Start { node, actor } => {

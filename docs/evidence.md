@@ -7,7 +7,9 @@ file hash, scenario hash, commit and workspace tree digest. Only review,
 operator, or meta actors may write observations.
 
 Red evidence is mandatory before a code node starts. It must match the current
-verifier and test file.
+verifier and test file. Custom runners and external tests are denied unless the
+run policy explicitly enables them. Only meta/operator actors may change that
+policy, and a downgrade that conflicts with existing bindings is rejected.
 
 ## Freshness
 

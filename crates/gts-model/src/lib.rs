@@ -127,6 +127,23 @@ pub struct DeliveryDefinition {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExecutionPolicy {
+    pub allow_custom_runner: bool,
+    pub allow_external_tests: bool,
+    pub require_test_file: bool,
+}
+
+impl Default for ExecutionPolicy {
+    fn default() -> Self {
+        Self {
+            allow_custom_runner: false,
+            allow_external_tests: false,
+            require_test_file: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scenario {
     pub id: String,
     pub requirement: String,
@@ -185,6 +202,7 @@ pub struct RunGraph {
     pub tests: Vec<TestDecl>,
     pub gates: Vec<Gate>,
     pub delivery: DeliveryDefinition,
+    pub policy: ExecutionPolicy,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -369,6 +387,7 @@ impl RunGraph {
             tests: Vec::new(),
             gates: Vec::new(),
             delivery: DeliveryDefinition::default(),
+            policy: ExecutionPolicy::default(),
         }
     }
 
@@ -521,9 +540,21 @@ impl RunGraph {
                     )));
                 }
             }
-            if !test.external && test.file.is_none() && test.runner != RunnerKind::Custom {
+            if test.runner == RunnerKind::Custom && !self.policy.allow_custom_runner {
                 return Err(ModelError::Invalid(format!(
-                    "{} needs a test file unless external",
+                    "{} custom runner is not allowed by policy",
+                    test.id
+                )));
+            }
+            if test.external && !self.policy.allow_external_tests {
+                return Err(ModelError::Invalid(format!(
+                    "{} external test is not allowed by policy",
+                    test.id
+                )));
+            }
+            if self.policy.require_test_file && !test.external && test.file.is_none() {
+                return Err(ModelError::Invalid(format!(
+                    "{} needs a test file while require_test_file is true",
                     test.id
                 )));
             }
