@@ -1,0 +1,14 @@
+# Decision register
+
+| ID | Decision | Status | Validation | Evidence | Revisit trigger |
+|---|---|---|---|---|---|
+| ADR-0001 | Native runtime, no external workflow CLI | accepted | PASS | architecture boundary test; workspace dependencies | External CLI becomes unavoidable or policy duplication appears |
+| ADR-0002 | Nexus declarations plus hash-chained event log | accepted | PASS | Nexus roundtrip; chain tamper; journal recovery | Replay or conflict semantics cannot scale |
+| ADR-0003 | Code + Docs vertical slice first | accepted | PASS | Code and Docs integration tests | Generic profile exposes a missing core abstraction |
+| ADR-0004 | Rust, from-scratch implementation | accepted | PASS | release build; Clippy; full suite | Runtime or ecosystem cost blocks delivery |
+| ADR-0005 | Separate workflow and assurance projections | accepted | PASS | stale refresh without reopen; state-machine tests | Projection divergence cannot be detected |
+| ADR-0006 | Tree-bound evidence freshness | accepted | PASS | tree digest test; stale delivery test | Hashing cost or scope errors dominate runtime |
+| ADR-0007 | Journaled atomic store with optimistic concurrency | accepted | PASS | recovery test; stale-writer conflict test | Real crash testing exposes unrecoverable states |
+| ADR-0008 | External test and mutation evidence producers | accepted | OPEN | unittest observation; mutation report attestation | Provider contract cannot express required evidence |
+| ADR-0009 | Role and capability authorization boundary | accepted | OPEN | object self-review rejection; role tests | Role-only checks cannot prevent replay or scope forgery |
+| ADR-0010 | Default evidence scope excludes runtime and review artifacts | accepted | PASS | Code vertical slice; tree scope tests | Projects need safe configurable scope overrides |

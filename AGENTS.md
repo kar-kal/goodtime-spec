@@ -12,6 +12,10 @@
 8. High-impact actions require exact actor-bound approval.
 9. Validation fails closed. A broken post-check never permits a commit.
 10. Markdown is a view or review artifact, never workflow state.
+11. Every architecture decision has an ADR with alternatives, assumptions,
+    validation evidence, revisit triggers, and a rollback path.
+12. A stage cannot advance while a decision-owned check is FAIL. OPEN risks must
+    be explicit in the decision register and stage gate.
 
 ## Verification
 

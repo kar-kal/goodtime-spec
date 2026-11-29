@@ -222,6 +222,22 @@ fn docs_vertical_slice_uses_tree_bound_exemption() {
 }
 
 #[test]
+fn semantic_report_inside_evidence_scope_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::open(dir.path());
+    app.init("demo", RunKind::Code, Profile::Standard).unwrap();
+    fs::write(
+        dir.path().join("mutation.json"),
+        r#"{"frs":["FR-001"],"mutants":[{"file":"app.py","line":1,"status":"killed"}]}"#,
+    )
+    .unwrap();
+    let error = app
+        .semantic_record(&actor(ActorRole::Review, "review-1"), "mutation.json")
+        .unwrap_err();
+    assert!(error.to_string().contains("outside the evidence scope"));
+}
+
+#[test]
 fn object_cannot_self_review() {
     let dir = tempfile::tempdir().unwrap();
     let app = App::open(dir.path());

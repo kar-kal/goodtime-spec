@@ -1,0 +1,45 @@
+# Decision audit — 2026-11-29
+
+## Scope
+
+This audit covers the decisions that shaped the initial native runtime. It
+separates what is proven now from what is merely intended.
+
+## Verified now
+
+| Decision | Evidence | Result |
+|---|---|---|
+| Native runtime | No external workflow CLI dependency; architecture boundary test | PASS |
+| Nexus + event log | Deterministic roundtrip; tamper detection; recovery | PASS |
+| Code + Docs first | Both vertical slices execute end to end | PASS |
+| Rust foundation | fmt, Clippy, tests and release build | PASS |
+| Dual projections | stale evidence blocks delivery; refresh preserves delivered history | PASS |
+| Tree freshness | content change invalidates observations and semantic evidence | PASS |
+| Atomic optimistic store | journal roll-forward and stale-writer rejection | PASS |
+| Default evidence scope | review and dist artifacts do not invalidate code evidence | PASS |
+
+## Open risks
+
+| Risk | Impact | Required evidence before closure |
+|---|---|---|
+| Semantic survivors have no disposition model | A red measurement can only be replaced, not reviewed | disposition schema, review retention and adversarial tests |
+| Capabilities are role-only | Replay and cross-scope authorization are not yet enforceable | single-use typed capability registry and negative tests |
+| Custom runner is trusted local input | Untrusted repositories can execute arbitrary commands | constitution gate and execution policy |
+| Evidence scope is hardcoded | Monorepos and generated dependencies may be mis-scoped | configurable include/exclude with safety defaults |
+| Crash recovery is simulated, not process-killed | Real fsync/rename failure windows remain uncertain | crash matrix and fault injection |
+| Runners have no timeout/cancellation contract | A hung test can block the runtime | bounded execution and cancellation tests |
+| No migration system | Schema evolution can strand existing runs | registered migrations and roundtrip tests |
+
+## Decisions not yet validated
+
+- External mutation producer contract beyond report attestation.
+- Platform-neutral host protocol.
+- Generic research/operation profiles.
+
+These remain OPEN and must not be presented as existing capabilities.
+
+## Next gate
+
+Gate 1 starts with evidence law. The first implementation decision must be
+whether survivor dispositions live as events or mutable records. The default is
+events, because reviews are historical facts and must be replayable.

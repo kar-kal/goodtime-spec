@@ -116,7 +116,15 @@ gts deliver --actor operator --actor-session operator-1
 ./tools/verify.sh
 ```
 
-This runs formatting, Clippy with warnings denied, and the full workspace suite.
+This validates decision contracts, formatting, Clippy with warnings denied, and
+the full workspace suite.
+
+## Decision governance
+
+Architecture choices are recorded as falsifiable ADRs under `docs/adr/`. Each
+ADR includes alternatives, assumptions, validation evidence, revisit triggers,
+and a rollback path. The current index is `docs/DECISION_REGISTER.md`; stage
+gates are defined in `docs/ROADMAP.md`.
 
 ## License
 
