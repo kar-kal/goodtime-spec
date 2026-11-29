@@ -155,6 +155,30 @@ gts migrate --backup
 Migration preserves event rows and hash chains. Backups are written under
 `.goodtime/backups/` and can be restored manually.
 
+## Authority and lifecycle
+
+Sensitive local commands auto-issue and consume a single-use capability in the
+same process. Embedded adapters use the application API to request exact
+challenges and pass `--capability` plus `--details`; explicit tokens are
+process-local and are not shell credentials.
+
+```bash
+gts approve G-001 --approved-by operator-1 --actor operator --actor-session operator-1
+
+gts session cancel object-1 --reason cancelled --actor meta --actor-session meta-1
+gts session timeout object-1 --reason late --actor meta --actor-session meta-1
+
+gts escalate N-001 --reason blocked --impact delay --options retry,descope \
+  --actor meta --actor-session meta-1
+gts escalation resolve ESC-001 --decision retry --actor operator --actor-session operator-1
+gts plan revise --reason retry --summary "retry N-001" --actor meta --actor-session meta-1
+
+gts cycle close --reason complete --actor operator --actor-session operator-1
+```
+
+Strict runs require two distinct passing reviewers. Use `--operation-id` for
+retryable mutations; identical replays return the original events.
+
 ## Diagnostics
 
 ```bash

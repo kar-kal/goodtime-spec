@@ -18,3 +18,7 @@
 | ADR-0014 | Configurable evidence scope with safety paths | accepted | PASS | scope unit/integration tests; Nexus roundtrip | Pattern semantics or traversal cost proves unworkable |
 | ADR-0015 | One read-only assessment powers diagnostics | accepted | PASS | app and CLI diagnostics tests | Assessment cost or surface semantics diverge |
 | ADR-0016 | Explicit evidence-preserving schema migration | accepted | PASS | migration unit/integration tests; event-row preservation | Event transformations or rollback requirements exceed container migrations |
+| ADR-0017 | Typed single-use capabilities and exact approval | accepted | PASS | capability and approval tests | Durable cross-process grants become required |
+| ADR-0018 | Derived review aggregation and strict dual review | accepted | PASS | strict workflow and current-tree review tests | Reviewer identity or quorum requirements change |
+| ADR-0019 | Event-sourced lifecycle and cycle close | accepted | PASS | session, escalation, plan and cycle tests | Real process control or multi-run renewal is required |
+| ADR-0020 | Operation ids for idempotent event mutations | accepted | PASS | idempotency and hash-chain tests | Result replay or external queues require more |

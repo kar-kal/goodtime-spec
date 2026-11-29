@@ -1,7 +1,7 @@
 # Schema migration
 
 Normal reads accept only the current run schema (`goodtime-spec/run/v1`) and
-event container schema (`goodtime-spec/events/v1`). The event file begins with a
+event container schema (`goodtime-spec/events/v2`). The event file begins with a
 JSON header containing schema and run id; subsequent lines are hash-chained event
 rows.
 

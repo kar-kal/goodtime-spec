@@ -1,8 +1,8 @@
 //! Workflow state is projected from the append-only event log.
 
-use gts_model::{EventBody, EventLog, ModelError, RunGraph, Verdict};
+use gts_model::{EventBody, EventLog, ModelError, RunGraph, SessionOutcome, Verdict};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -21,12 +21,39 @@ pub enum RunStatus {
     Active,
     Delivered,
     Reopened,
+    Closed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionStatus {
+    Active,
+    Completed,
+    Cancelled,
+    TimedOut,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionState {
+    pub node: String,
+    pub round: u32,
+    pub parent: String,
+    pub status: SessionStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EscalationState {
+    pub node: String,
+    pub status: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Projection {
     pub statuses: BTreeMap<String, NodeStatus>,
     pub rounds: BTreeMap<String, u32>,
+    pub sessions: BTreeMap<String, SessionState>,
+    pub escalations: BTreeMap<String, EscalationState>,
+    pub plan_revisions: u32,
     pub run_status: RunStatus,
 }
 
@@ -52,6 +79,11 @@ pub fn project(
         rounds.insert(node.id.clone(), 0);
     }
     let mut run_status = RunStatus::Active;
+    let mut review_passes: BTreeMap<(String, u32), BTreeSet<String>> = BTreeMap::new();
+    let mut review_fails: BTreeSet<(String, u32)> = BTreeSet::new();
+    let mut sessions: BTreeMap<String, SessionState> = BTreeMap::new();
+    let mut escalations: BTreeMap<String, EscalationState> = BTreeMap::new();
+    let mut plan_revisions = 0;
 
     for event in &events.events {
         match &event.body {
@@ -98,18 +130,26 @@ pub fn project(
                         NodeStatus::Reviewing
                     }
                     EventBody::Review { verdict, .. } => {
-                        if current == NodeStatus::Passed {
-                            match verdict {
-                                Verdict::Pass => NodeStatus::Passed,
-                                Verdict::Fail => NodeStatus::Reviewing,
-                            }
+                        if !matches!(current, NodeStatus::Reviewing | NodeStatus::Passed) {
+                            return Err(invalid(node, "review", current));
+                        }
+                        let key = (node.clone(), *round);
+                        if *verdict == Verdict::Fail {
+                            review_fails.insert(key.clone());
+                            NodeStatus::Reviewing
                         } else {
-                            if current != NodeStatus::Reviewing {
-                                return Err(invalid(node, "review", current));
-                            }
-                            match verdict {
-                                Verdict::Pass => NodeStatus::Passed,
-                                Verdict::Fail => NodeStatus::Reviewing,
+                            review_passes
+                                .entry(key.clone())
+                                .or_default()
+                                .insert(event.actor.session.clone());
+                            if review_fails.contains(&key) {
+                                NodeStatus::Reviewing
+                            } else if review_passes[&key].len()
+                                >= required_reviews(graph.run.profile)
+                            {
+                                NodeStatus::Passed
+                            } else {
+                                NodeStatus::Reviewing
                             }
                         }
                     }
@@ -166,19 +206,125 @@ pub fn project(
                 }
                 run_status = RunStatus::Delivered;
             }
+            EventBody::SessionStarted {
+                session,
+                node,
+                round,
+                parent,
+            } => {
+                if !statuses.contains_key(node) {
+                    return Err(WorkflowError::Transition {
+                        node: node.clone(),
+                        message: "unknown node".into(),
+                    });
+                }
+                if sessions
+                    .get(session)
+                    .is_some_and(|state| state.status == SessionStatus::Active)
+                {
+                    return Err(WorkflowError::Transition {
+                        node: node.clone(),
+                        message: "session already active".into(),
+                    });
+                }
+                sessions.insert(
+                    session.clone(),
+                    SessionState {
+                        node: node.clone(),
+                        round: *round,
+                        parent: parent.clone(),
+                        status: SessionStatus::Active,
+                    },
+                );
+            }
+            EventBody::SessionFinished {
+                session,
+                node,
+                round,
+                outcome,
+                ..
+            } => {
+                let state = sessions
+                    .get_mut(session)
+                    .ok_or_else(|| WorkflowError::Transition {
+                        node: node.clone(),
+                        message: "unknown session".into(),
+                    })?;
+                if state.status != SessionStatus::Active
+                    || state.node != *node
+                    || state.round != *round
+                {
+                    return Err(WorkflowError::Transition {
+                        node: node.clone(),
+                        message: "session binding is not active".into(),
+                    });
+                }
+                state.status = match outcome {
+                    SessionOutcome::Completed => SessionStatus::Completed,
+                    SessionOutcome::Cancelled => SessionStatus::Cancelled,
+                    SessionOutcome::TimedOut => SessionStatus::TimedOut,
+                };
+                if !matches!(outcome, SessionOutcome::Completed) {
+                    statuses.insert(node.clone(), NodeStatus::Blocked);
+                }
+            }
+            EventBody::Escalated { id, node, .. } => {
+                if !statuses.contains_key(node) {
+                    return Err(WorkflowError::Transition {
+                        node: node.clone(),
+                        message: "unknown node".into(),
+                    });
+                }
+                statuses.insert(node.clone(), NodeStatus::Unmet);
+                escalations.insert(
+                    id.clone(),
+                    EscalationState {
+                        node: node.clone(),
+                        status: "pending".into(),
+                    },
+                );
+            }
+            EventBody::EscalationResolved { id, node, .. } => {
+                let state = escalations
+                    .get_mut(id)
+                    .ok_or_else(|| WorkflowError::Transition {
+                        node: node.clone(),
+                        message: "unknown escalation".into(),
+                    })?;
+                if state.node != *node || state.status != "pending" {
+                    return Err(WorkflowError::Transition {
+                        node: node.clone(),
+                        message: "escalation is not pending".into(),
+                    });
+                }
+                state.status = "decided".into();
+            }
+            EventBody::PlanRevised { .. } => plan_revisions += 1,
+            EventBody::CycleClosed { .. } => run_status = RunStatus::Closed,
             EventBody::Observation(_)
             | EventBody::RedObservation(_)
             | EventBody::Semantic { .. }
             | EventBody::SemanticReviewed { .. }
-            | EventBody::Approved { .. } => {}
+            | EventBody::Approved { .. }
+            | EventBody::DeclarationMutated { .. } => {}
         }
     }
 
     Ok(Projection {
         statuses,
         rounds,
+        sessions,
+        escalations,
+        plan_revisions,
         run_status,
     })
+}
+
+pub fn required_reviews(profile: gts_model::Profile) -> usize {
+    match profile {
+        gts_model::Profile::Strict => 2,
+        gts_model::Profile::Light | gts_model::Profile::Standard => 1,
+    }
 }
 
 fn invalid(node: &str, event: &str, status: NodeStatus) -> WorkflowError {

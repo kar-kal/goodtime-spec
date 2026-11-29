@@ -66,10 +66,22 @@ pub fn plan(root: &Path) -> Result<MigrationPlan, MigrationError> {
         .filter(|value| value.get("schema").is_some() && value.get("run_id").is_some());
     let migrated_events = if let Some(header) = header {
         let schema = header["schema"].as_str().unwrap_or_default();
-        if schema != EVENT_SCHEMA {
+        if schema == EVENT_SCHEMA {
+            original_events.clone()
+        } else if schema == "goodtime-spec/events/v1" {
+            labels.push(format!(
+                "goodtime-spec/events/v1 -> {EVENT_SCHEMA}: updated container header; event rows unchanged"
+            ));
+            let header = serde_json::json!({"schema": EVENT_SCHEMA, "run_id": graph.run.id});
+            let rows = original_events
+                .lines()
+                .skip(1)
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!("{header}\n{rows}")
+        } else {
             return Err(MigrationError::UnsupportedEvent(schema.into()));
         }
-        original_events.clone()
     } else {
         labels.push(format!(
             "goodtime-spec/events/v0 -> {EVENT_SCHEMA}: prepended schema/run header; event rows unchanged"

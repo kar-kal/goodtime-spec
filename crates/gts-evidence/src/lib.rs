@@ -495,12 +495,18 @@ pub fn assess(
     if graph.nodes.is_empty() {
         failures.push(rule("R10", "feature has no nodes"));
     }
+    if workflow.run_status == gts_workflow::RunStatus::Closed {
+        failures.push(rule("R10", "run is closed"));
+    }
     let mut observations = BTreeMap::new();
     let mut reds = BTreeMap::new();
     let mut reviews = BTreeMap::new();
+    let mut current_review_passes: BTreeMap<(String, u32), BTreeSet<String>> = BTreeMap::new();
+    let mut current_review_fails: BTreeSet<(String, u32)> = BTreeSet::new();
     let mut dispositions: BTreeMap<(String, String), (SemanticDisposition, String)> =
         BTreeMap::new();
     let mut approvals = BTreeSet::new();
+    let mut needs_plan_revision = false;
 
     for event in &events.events {
         match &event.body {
@@ -512,12 +518,25 @@ pub fn assess(
             }
             EventBody::Review {
                 node,
+                round,
                 verdict,
                 report,
                 report_sha256,
+                tree_sha256,
                 ..
             } => {
-                reviews.insert(node.clone(), (verdict, report, report_sha256));
+                reviews.insert(node.clone(), (verdict, report, report_sha256, tree_sha256));
+                if *tree_sha256 == tree.tree_sha256 {
+                    let key = (node.clone(), *round);
+                    if *verdict == Verdict::Pass {
+                        current_review_passes
+                            .entry(key)
+                            .or_default()
+                            .insert(event.actor.session.clone());
+                    } else {
+                        current_review_fails.insert(key);
+                    }
+                }
             }
             EventBody::SemanticReviewed {
                 provider,
@@ -534,8 +553,17 @@ pub fn assess(
             EventBody::Approved { gate, .. } => {
                 approvals.insert(gate.clone());
             }
+            EventBody::EscalationResolved { .. } => needs_plan_revision = true,
+            EventBody::PlanRevised { .. } => needs_plan_revision = false,
             _ => {}
         }
+    }
+
+    if needs_plan_revision {
+        failures.push(rule(
+            "R12",
+            "resolved escalation requires a later plan revision",
+        ));
     }
 
     for requirement in &graph.requirements {
@@ -572,13 +600,30 @@ pub fn assess(
         if workflow.status(&node.id) != Some(NodeStatus::Passed) {
             failures.push(rule("R10", format!("{} has not passed", node.id)));
         }
-        let Some((verdict, report, hash)) = reviews.get(&node.id) else {
+        let Some((verdict, report, hash, review_tree)) = reviews.get(&node.id) else {
             failures.push(rule("R8", format!("{} has no passing review", node.id)));
             continue;
         };
         if **verdict != Verdict::Pass {
             failures.push(rule("R8", format!("{} latest review failed", node.id)));
             continue;
+        }
+        if **review_tree != tree.tree_sha256 {
+            failures.push(rule("R8", format!("{} review is stale", node.id)));
+        }
+        let round = workflow.rounds.get(&node.id).copied().unwrap_or(0);
+        let review_key = (node.id.clone(), round);
+        let passing = current_review_passes
+            .get(&review_key)
+            .map(BTreeSet::len)
+            .unwrap_or(0);
+        if current_review_fails.contains(&review_key)
+            || passing < gts_workflow::required_reviews(graph.run.profile)
+        {
+            failures.push(rule(
+                "R8",
+                format!("{} lacks enough current-tree passing reviews", node.id),
+            ));
         }
         match read_workspace_file(root, report) {
             Ok(bytes) if gts_model::sha256_hex(&bytes) == **hash => {}

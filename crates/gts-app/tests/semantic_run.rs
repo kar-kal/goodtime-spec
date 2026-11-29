@@ -39,6 +39,16 @@ fn setup() -> (tempfile::TempDir, App) {
     (dir, app)
 }
 
+fn semantic_count(app: &App) -> usize {
+    app.snapshot()
+        .unwrap()
+        .events
+        .events
+        .iter()
+        .filter(|event| matches!(&event.body, gts_model::EventBody::Semantic { .. }))
+        .count()
+}
+
 fn report_script() -> &'static str {
     r#"import json
 json.dump({"frs":["FR-001"],"mutants":[{"mutant":"app.py:2:return","file":"app.py","line":2,"status":"killed"}]}, open("dist/report.json","w"))
@@ -138,7 +148,7 @@ fn nonzero_gate_records_nothing() {
         )
         .unwrap_err();
     assert!(error.to_string().contains("exited 2"));
-    assert!(app.snapshot().unwrap().events.events.is_empty());
+    assert_eq!(semantic_count(&app), 0);
 }
 
 #[test]
@@ -166,7 +176,7 @@ json.dump({"frs":["FR-001"],"mutants":[{"mutant":"app.py:2:return","file":"app.p
         error.to_string().contains("changed project files"),
         "{error}"
     );
-    assert!(app.snapshot().unwrap().events.events.is_empty());
+    assert_eq!(semantic_count(&app), 0);
 }
 
 #[test]
@@ -188,7 +198,7 @@ fn timeout_terminates_gate_and_records_nothing() {
         )
         .unwrap_err();
     assert!(error.to_string().contains("timed out"));
-    assert!(app.snapshot().unwrap().events.events.is_empty());
+    assert_eq!(semantic_count(&app), 0);
 }
 
 #[test]
@@ -207,7 +217,7 @@ fn existing_report_is_rejected_before_execution() {
         )
         .unwrap_err();
     assert!(error.to_string().contains("already exists"));
-    assert!(app.snapshot().unwrap().events.events.is_empty());
+    assert_eq!(semantic_count(&app), 0);
 }
 
 #[test]
@@ -231,7 +241,7 @@ json.dump({"frs":["FR-001"],"mutants":[{"mutant":"app.py:2:return","file":"app.p
         )
         .unwrap_err();
     assert!(error.to_string().contains("declarations changed"));
-    assert!(app.snapshot().unwrap().events.events.is_empty());
+    assert_eq!(semantic_count(&app), 0);
 }
 
 #[test]
@@ -246,5 +256,5 @@ fn in_scope_report_is_rejected_before_execution() {
         )
         .unwrap_err();
     assert!(error.to_string().contains("outside the evidence scope"));
-    assert!(app.snapshot().unwrap().events.events.is_empty());
+    assert_eq!(semantic_count(&app), 0);
 }

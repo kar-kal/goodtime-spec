@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 pub const RUN_SCHEMA: &str = "goodtime-spec/run/v1";
-pub const EVENT_SCHEMA: &str = "goodtime-spec/events/v1";
+pub const EVENT_SCHEMA: &str = "goodtime-spec/events/v2";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {
@@ -80,6 +80,14 @@ pub enum RunnerKind {
 pub enum SemanticKind {
     Mutation,
     Exemption,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionOutcome {
+    Completed,
+    Cancelled,
+    TimedOut,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -253,6 +261,7 @@ pub enum EventBody {
         verdict: Verdict,
         report: String,
         report_sha256: String,
+        tree_sha256: String,
     },
     Observation(ObservationData),
     RedObservation(ObservationData),
@@ -290,6 +299,45 @@ pub enum EventBody {
     Reopened {
         reason: String,
     },
+    SessionStarted {
+        session: String,
+        node: String,
+        round: u32,
+        parent: String,
+    },
+    SessionFinished {
+        session: String,
+        node: String,
+        round: u32,
+        outcome: SessionOutcome,
+        reason: String,
+    },
+    Escalated {
+        id: String,
+        node: String,
+        reason: String,
+        impact: String,
+        options: Vec<String>,
+    },
+    EscalationResolved {
+        id: String,
+        node: String,
+        decision: String,
+        approved_by: String,
+    },
+    PlanRevised {
+        id: String,
+        reason: String,
+        summary: String,
+    },
+    CycleClosed {
+        run_id: String,
+        reason: String,
+        archive: String,
+    },
+    DeclarationMutated {
+        summary: String,
+    },
     Delivered,
 }
 
@@ -299,6 +347,8 @@ pub struct Event {
     pub at: String,
     pub actor: ActorIdentity,
     pub body: EventBody,
+    #[serde(default)]
+    pub operation_id: Option<String>,
     pub hash: String,
 }
 
@@ -319,6 +369,15 @@ impl EventLog {
     }
 
     pub fn append(&mut self, actor: ActorIdentity, body: EventBody) -> Result<Event> {
+        self.append_with_operation(actor, body, None)
+    }
+
+    pub fn append_with_operation(
+        &mut self,
+        actor: ActorIdentity,
+        body: EventBody,
+        operation_id: Option<String>,
+    ) -> Result<Event> {
         actor.validate()?;
         let seq = self.events.len() as u64 + 1;
         let prev = self
@@ -332,6 +391,7 @@ impl EventLog {
             at,
             actor,
             body,
+            operation_id,
             hash: String::new(),
         };
         event.hash = event.compute_hash(prev);
@@ -382,6 +442,7 @@ impl Event {
             at: &'a str,
             actor: &'a ActorIdentity,
             body: &'a EventBody,
+            operation_id: &'a Option<String>,
         }
         let chain = Chain {
             prev,
@@ -389,6 +450,7 @@ impl Event {
             at: &self.at,
             actor: &self.actor,
             body: &self.body,
+            operation_id: &self.operation_id,
         };
         let bytes = serde_json::to_vec(&chain).expect("event serialization cannot fail");
         format!("{:x}", Sha256::digest(bytes))

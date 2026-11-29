@@ -6,7 +6,7 @@
 
 - `gts-model`: declarations, typed events, hash-chain primitives, graph validation.
 - `gts-nexus`: strict parser and deterministic serializer for `run.nexus`.
-- `gts-capability`: role/action authorization at the execution boundary.
+- `gts-capability`: role/action authorization plus typed single-use capability reservations.
 - `gts-workflow`: event replay and node/run status projections.
 - `gts-evidence`: tree snapshots, test execution, freshness and assurance checks.
 - `gts-store`: advisory locking, optimistic concurrency, journaling and atomic IO.

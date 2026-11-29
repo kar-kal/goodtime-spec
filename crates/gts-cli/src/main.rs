@@ -14,6 +14,8 @@ struct Cli {
     root: PathBuf,
     #[arg(long, global = true)]
     json: bool,
+    #[arg(long, global = true)]
+    operation_id: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -66,6 +68,33 @@ enum Command {
         #[command(subcommand)]
         command: ScopeCommand,
     },
+    Session {
+        #[command(subcommand)]
+        command: SessionCommand,
+    },
+    Escalate {
+        node: String,
+        #[arg(long)]
+        reason: String,
+        #[arg(long)]
+        impact: String,
+        #[arg(long)]
+        options: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+    Escalation {
+        #[command(subcommand)]
+        command: EscalationCommand,
+    },
+    Plan {
+        #[command(subcommand)]
+        command: PlanCommand,
+    },
+    Cycle {
+        #[command(subcommand)]
+        command: CycleCommand,
+    },
     Start {
         node: String,
         #[command(flatten)]
@@ -115,6 +144,8 @@ enum Command {
         gate: String,
         #[arg(long)]
         approved_by: String,
+        #[arg(long)]
+        details: Option<String>,
         #[command(flatten)]
         actor: ActorArgs,
     },
@@ -248,6 +279,66 @@ enum DeliveryCommand {
 }
 
 #[derive(Debug, Subcommand)]
+enum SessionCommand {
+    Wait {
+        session: String,
+    },
+    Cancel {
+        session: String,
+        #[arg(long)]
+        reason: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+    Timeout {
+        session: String,
+        #[arg(long)]
+        reason: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum EscalationCommand {
+    Resolve {
+        id: String,
+        #[arg(long)]
+        decision: String,
+        #[arg(long)]
+        details: Option<String>,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum PlanCommand {
+    Revise {
+        #[arg(long)]
+        reason: String,
+        #[arg(long)]
+        summary: String,
+        #[arg(long)]
+        details: Option<String>,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum CycleCommand {
+    Close {
+        #[arg(long)]
+        reason: String,
+        #[arg(long)]
+        details: Option<String>,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum ScopeCommand {
     Set {
         #[arg(long)]
@@ -337,6 +428,8 @@ struct ActorArgs {
     actor: RoleArg,
     #[arg(long)]
     actor_session: String,
+    #[arg(long)]
+    capability: Option<String>,
 }
 
 impl ActorArgs {
@@ -345,6 +438,10 @@ impl ActorArgs {
             role: self.actor.into(),
             session: self.actor_session.clone(),
         }
+    }
+
+    fn capability(&self) -> Option<&str> {
+        self.capability.as_deref()
     }
 }
 
@@ -470,6 +567,7 @@ fn main() -> std::process::ExitCode {
 
 fn dispatch(cli: &Cli) -> Result<(), CliError> {
     let app = App::open(&cli.root);
+    app.set_operation_id(cli.operation_id.clone());
     match &cli.command {
         Command::Init {
             name,
@@ -654,6 +752,92 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 emit(cli.json, &policy)?;
             }
         },
+        Command::Session { command } => match command {
+            SessionCommand::Wait { session } => {
+                emit(cli.json, &app.session_wait(session).map_err(map_app)?)?
+            }
+            SessionCommand::Cancel {
+                session,
+                reason,
+                actor,
+            } => emit_event(
+                cli,
+                app.cancel_session(&actor.identity(), session, reason)
+                    .map_err(map_app)?,
+            )?,
+            SessionCommand::Timeout {
+                session,
+                reason,
+                actor,
+            } => emit_event(
+                cli,
+                app.timeout_session(&actor.identity(), session, reason)
+                    .map_err(map_app)?,
+            )?,
+        },
+        Command::Escalate {
+            node,
+            reason,
+            impact,
+            options,
+            actor,
+        } => emit_event(
+            cli,
+            app.escalate(&actor.identity(), node, reason, impact, split(options))
+                .map_err(map_app)?,
+        )?,
+        Command::Escalation { command } => match command {
+            EscalationCommand::Resolve {
+                id,
+                decision,
+                details,
+                actor,
+            } => emit_event(
+                cli,
+                app.resolve_escalation_with_capability(
+                    &actor.identity(),
+                    actor.capability(),
+                    details.as_deref().unwrap_or(""),
+                    id,
+                    decision,
+                )
+                .map_err(map_app)?,
+            )?,
+        },
+        Command::Plan { command } => match command {
+            PlanCommand::Revise {
+                reason,
+                summary,
+                details,
+                actor,
+            } => emit_event(
+                cli,
+                app.revise_plan_with_capability(
+                    &actor.identity(),
+                    actor.capability(),
+                    details.as_deref().unwrap_or(""),
+                    reason,
+                    summary,
+                )
+                .map_err(map_app)?,
+            )?,
+        },
+        Command::Cycle { command } => match command {
+            CycleCommand::Close {
+                reason,
+                details,
+                actor,
+            } => emit_event(
+                cli,
+                app.cycle_close_with_capability(
+                    &actor.identity(),
+                    actor.capability(),
+                    details.as_deref().unwrap_or(""),
+                    reason,
+                )
+                .map_err(map_app)?,
+            )?,
+        },
         Command::Start { node, actor } => {
             emit_event(cli, app.start(&actor.identity(), node).map_err(map_app)?)?
         }
@@ -667,8 +851,14 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
             actor,
         } => emit_event(
             cli,
-            app.review(&actor.identity(), node, (*verdict).into(), report)
-                .map_err(map_app)?,
+            app.review_with_capability(
+                &actor.identity(),
+                actor.capability(),
+                node,
+                (*verdict).into(),
+                report,
+            )
+            .map_err(map_app)?,
         )?,
         Command::Block {
             node,
@@ -683,14 +873,18 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
             emit_event(cli, app.retry(&actor.identity(), node).map_err(map_app)?)?
         }
         Command::Red { test, actor } => {
-            let (_event, data) = app.red(&actor.identity(), test).map_err(map_app)?;
+            let (_event, data) = app
+                .red_with_capability(&actor.identity(), actor.capability(), test)
+                .map_err(map_app)?;
             emit(
                 cli.json,
                 &serde_json::json!({"test": test, "exit_code": data.exit_code, "red": true}),
             )?;
         }
         Command::Observe { test, actor } => {
-            let (_event, data) = app.observe(&actor.identity(), test).map_err(map_app)?;
+            let (_event, data) = app
+                .observe_with_capability(&actor.identity(), actor.capability(), test)
+                .map_err(map_app)?;
             emit(
                 cli.json,
                 &serde_json::json!({"test": test, "exit_code": data.exit_code, "green": data.exit_code == 0, "tree_sha256": data.tree_sha256}),
@@ -705,7 +899,7 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
         Command::Semantic { command } => match command {
             SemanticCommand::Record { report, actor } => emit_event(
                 cli,
-                app.semantic_record(&actor.identity(), report)
+                app.semantic_record_with_capability(&actor.identity(), actor.capability(), report)
                     .map_err(map_app)?,
             )?,
             SemanticCommand::Run {
@@ -718,8 +912,9 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                     .map_err(|error| rejected(format!("invalid semantic argv JSON: {error}")))?;
                 emit_event(
                     cli,
-                    app.semantic_run(
+                    app.semantic_run_with_capability(
                         &actor.identity(),
+                        actor.capability(),
                         argv,
                         report,
                         Duration::from_secs(*timeout),
@@ -734,8 +929,14 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 actor,
             } => emit_event(
                 cli,
-                app.semantic_exempt(&actor.identity(), split(frs), reason, owner)
-                    .map_err(map_app)?,
+                app.semantic_exempt_with_capability(
+                    &actor.identity(),
+                    actor.capability(),
+                    split(frs),
+                    reason,
+                    owner,
+                )
+                .map_err(map_app)?,
             )?,
             SemanticCommand::Review {
                 provider,
@@ -746,8 +947,9 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 actor,
             } => emit_event(
                 cli,
-                app.semantic_review(
+                app.semantic_review_with_capability(
                     &actor.identity(),
+                    actor.capability(),
                     provider,
                     mutant,
                     (*disposition).into(),
@@ -760,11 +962,18 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
         Command::Approve {
             gate,
             approved_by,
+            details,
             actor,
         } => emit_event(
             cli,
-            app.approve(&actor.identity(), gate, approved_by)
-                .map_err(map_app)?,
+            app.approve_with_capability(
+                &actor.identity(),
+                actor.capability(),
+                details.as_deref().unwrap_or(""),
+                gate,
+                approved_by,
+            )
+            .map_err(map_app)?,
         )?,
         Command::Check | Command::DeliveryCheck => {
             let report = app.check().map_err(map_app)?;
@@ -789,12 +998,16 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
             }
         }
         Command::Status => emit(cli.json, &app.status().map_err(map_app)?)?,
-        Command::Deliver { actor } => {
-            emit_event(cli, app.deliver(&actor.identity()).map_err(map_app)?)?
-        }
-        Command::Reopen { reason, actor } => {
-            emit_event(cli, app.reopen(&actor.identity(), reason).map_err(map_app)?)?
-        }
+        Command::Deliver { actor } => emit_event(
+            cli,
+            app.deliver_with_capability(&actor.identity(), actor.capability())
+                .map_err(map_app)?,
+        )?,
+        Command::Reopen { reason, actor } => emit_event(
+            cli,
+            app.reopen_with_capability(&actor.identity(), actor.capability(), reason)
+                .map_err(map_app)?,
+        )?,
     }
     Ok(())
 }

@@ -16,6 +16,10 @@
     validation evidence, revisit triggers, and a rollback path.
 12. A stage cannot advance while a decision-owned check is FAIL. OPEN risks must
     be explicit in the decision register and stage gate.
+13. Sensitive actions use exact, single-use capabilities; failed commits restore
+    reservations through RAII.
+14. Review aggregation, session lifecycle, and delivery are projected from events.
+15. Retryable mutations carry operation ids; replay must not duplicate facts.
 
 ## Verification
 

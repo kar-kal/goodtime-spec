@@ -1,19 +1,24 @@
 //! Application policy: every mutation crosses one validated transaction boundary.
 
-use gts_capability::{Action, CapabilityError, authorize};
+use gts_capability::{
+    Action, CapabilityError, CapabilityKind, CapabilityRegistry, CapabilityRequest,
+    CapabilityReservation, authorize,
+};
 use gts_evidence::{
     CheckReport, argv_for, assess, capture_tree_scoped, file_hash, run_command, run_test,
 };
 use gts_model::{
     ActorIdentity, DeliveryDefinition, Event, EventBody, EventLog, EvidenceScope, EvidenceStrength,
     ExecutionPolicy, Gate, ModelError, Node, ObservationData, Requirement, Run, RunGraph, RunKind,
-    RunnerKind, Scenario, SemanticDisposition, SemanticKind, SemanticRun, TestDecl, Verdict, now,
+    RunnerKind, Scenario, SemanticDisposition, SemanticKind, SemanticRun, SessionOutcome, TestDecl,
+    Verdict, now,
 };
 use gts_store::{Snapshot, Store, StoreError};
 use gts_workflow::{Projection, RunStatus, project};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Debug, thiserror::Error)]
@@ -36,6 +41,8 @@ pub enum AppError {
     Json(#[from] serde_json::Error),
     #[error("{0}")]
     Migration(#[from] gts_migration::MigrationError),
+    #[error("{0}")]
+    Nexus(#[from] gts_nexus::NexusError),
     #[error("workspace changed during operation; retry")]
     Conflict,
 }
@@ -75,6 +82,20 @@ pub struct NextReport {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct LifecycleChallenge {
+    pub token: String,
+    pub details: String,
+    pub tree_sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ApprovalChallenge {
+    pub token: String,
+    pub details: String,
+    pub tree_sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct MigrationReport {
     pub changed: bool,
     pub dry_run: bool,
@@ -100,6 +121,8 @@ pub enum PolicyKey {
 pub struct App {
     pub root: PathBuf,
     pub store: Store,
+    capabilities: Arc<CapabilityRegistry>,
+    operation_id: Mutex<Option<String>>,
 }
 
 impl App {
@@ -108,6 +131,8 @@ impl App {
         Self {
             store: Store::new(&root),
             root,
+            capabilities: Arc::new(CapabilityRegistry::default()),
+            operation_id: Mutex::new(None),
         }
     }
 
@@ -215,6 +240,8 @@ impl App {
             "scope": snapshot.graph.scope,
             "run_status": workflow.run_status,
             "nodes": workflow.statuses,
+            "sessions": workflow.sessions,
+            "escalations": workflow.escalations,
             "semantic": semantic,
             "delivery_ok": report.ok,
             "tree_sha256": report.tree_sha256,
@@ -419,6 +446,15 @@ impl App {
         let snapshot = self.snapshot()?;
         let workflow = project(&snapshot.graph, &snapshot.events)?;
         ensure_active(&workflow)?;
+        if let Some(id) = self.current_operation_id() {
+            if let Some(event) = snapshot.events.events.iter().find(|event| {
+                event.operation_id.as_deref() == Some(&id)
+                    && event.actor == *actor
+                    && matches!(&event.body, EventBody::Started { node: started, .. } if started == node)
+            }) {
+                return Ok(event.clone());
+            }
+        }
         let declaration = snapshot
             .graph
             .node(node)
@@ -440,14 +476,23 @@ impl App {
             }
         }
         let round = workflow.rounds.get(node).copied().unwrap_or(0) + 1;
-        self.append(
+        let mut added = self.append_many(
             actor,
-            EventBody::Started {
-                node: node.into(),
-                round,
-            },
+            vec![
+                EventBody::SessionStarted {
+                    session: actor.session.clone(),
+                    node: node.into(),
+                    round,
+                    parent: "local-cli".into(),
+                },
+                EventBody::Started {
+                    node: node.into(),
+                    round,
+                },
+            ],
             false,
-        )
+        )?;
+        Ok(added.remove(1))
     }
 
     pub fn produce(&self, actor: &ActorIdentity, node: &str) -> Result<Event, AppError> {
@@ -455,20 +500,50 @@ impl App {
         let snapshot = self.snapshot()?;
         let workflow = project(&snapshot.graph, &snapshot.events)?;
         ensure_active(&workflow)?;
+        if let Some(id) = self.current_operation_id() {
+            if let Some(event) = snapshot.events.events.iter().find(|event| {
+                event.operation_id.as_deref() == Some(&id)
+                    && event.actor == *actor
+                    && matches!(&event.body, EventBody::Produced { node: produced, .. } if produced == node)
+            }) {
+                return Ok(event.clone());
+            }
+        }
         let round = workflow.rounds.get(node).copied().unwrap_or(0);
-        self.append(
+        let mut added = self.append_many(
             actor,
-            EventBody::Produced {
-                node: node.into(),
-                round,
-            },
+            vec![
+                EventBody::SessionFinished {
+                    session: actor.session.clone(),
+                    node: node.into(),
+                    round,
+                    outcome: SessionOutcome::Completed,
+                    reason: String::new(),
+                },
+                EventBody::Produced {
+                    node: node.into(),
+                    round,
+                },
+            ],
             false,
-        )
+        )?;
+        Ok(added.remove(1))
     }
 
     pub fn review(
         &self,
         actor: &ActorIdentity,
+        node: &str,
+        verdict: Verdict,
+        report: &str,
+    ) -> Result<Event, AppError> {
+        self.review_with_capability(actor, None, node, verdict, report)
+    }
+
+    pub fn review_with_capability(
+        &self,
+        actor: &ActorIdentity,
+        token: Option<&str>,
         node: &str,
         verdict: Verdict,
         report: &str,
@@ -482,8 +557,20 @@ impl App {
         }
         let workflow = project(&snapshot.graph, &snapshot.events)?;
         let round = workflow.rounds.get(node).copied().unwrap_or(0);
+        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
         let report_hash = read_report_hash(&self.root, report)?;
-        self.append(
+        let reservation = self.reserve_capability(
+            actor,
+            token,
+            CapabilityKind::Review,
+            Some(node),
+            Some(round),
+            Some(&tree.tree_sha256),
+            Some(report),
+            "review",
+            node,
+        )?;
+        let event = self.append(
             actor,
             EventBody::Review {
                 node: node.into(),
@@ -491,9 +578,12 @@ impl App {
                 verdict,
                 report: report.into(),
                 report_sha256: report_hash,
+                tree_sha256: tree.tree_sha256,
             },
             true,
-        )
+        )?;
+        reservation.commit();
+        Ok(event)
     }
 
     pub fn block(
@@ -518,15 +608,101 @@ impl App {
         let snapshot = self.snapshot()?;
         let workflow = project(&snapshot.graph, &snapshot.events)?;
         ensure_active(&workflow)?;
+        if let Some(id) = self.current_operation_id() {
+            if let Some(event) = snapshot.events.events.iter().find(|event| {
+                event.operation_id.as_deref() == Some(&id)
+                    && event.actor == *actor
+                    && matches!(&event.body, EventBody::Retried { node: retried, .. } if retried == node)
+            }) {
+                return Ok(event.clone());
+            }
+        }
         let round = workflow.rounds.get(node).copied().unwrap_or(0) + 1;
-        self.append(
+        let mut added = self.append_many(
             actor,
-            EventBody::Retried {
-                node: node.into(),
-                round,
-            },
+            vec![
+                EventBody::SessionStarted {
+                    session: actor.session.clone(),
+                    node: node.into(),
+                    round,
+                    parent: "local-cli".into(),
+                },
+                EventBody::Retried {
+                    node: node.into(),
+                    round,
+                },
+            ],
             false,
-        )
+        )?;
+        Ok(added.remove(1))
+    }
+
+    pub fn session_wait(&self, session: &str) -> Result<gts_workflow::SessionState, AppError> {
+        let snapshot = self.snapshot()?;
+        let workflow = project(&snapshot.graph, &snapshot.events)?;
+        workflow
+            .sessions
+            .get(session)
+            .cloned()
+            .ok_or_else(|| reject(format!("unknown session {session}")))
+    }
+
+    pub fn cancel_session(
+        &self,
+        actor: &ActorIdentity,
+        session: &str,
+        reason: &str,
+    ) -> Result<Event, AppError> {
+        self.finish_session(actor, session, SessionOutcome::Cancelled, reason)
+    }
+
+    pub fn timeout_session(
+        &self,
+        actor: &ActorIdentity,
+        session: &str,
+        reason: &str,
+    ) -> Result<Event, AppError> {
+        self.finish_session(actor, session, SessionOutcome::TimedOut, reason)
+    }
+
+    fn finish_session(
+        &self,
+        actor: &ActorIdentity,
+        session: &str,
+        outcome: SessionOutcome,
+        reason: &str,
+    ) -> Result<Event, AppError> {
+        authorize(actor, Action::MutateDeclarations)?;
+        let snapshot = self.snapshot()?;
+        let workflow = project(&snapshot.graph, &snapshot.events)?;
+        ensure_active(&workflow)?;
+        let state = workflow
+            .sessions
+            .get(session)
+            .ok_or_else(|| reject(format!("unknown session {session}")))?;
+        if state.status != gts_workflow::SessionStatus::Active {
+            return Err(reject("session is not active"));
+        }
+        let node = state.node.clone();
+        let round = state.round;
+        let mut added = self.append_many(
+            actor,
+            vec![
+                EventBody::SessionFinished {
+                    session: session.into(),
+                    node: node.clone(),
+                    round,
+                    outcome,
+                    reason: reason.into(),
+                },
+                EventBody::Blocked {
+                    node,
+                    reason: reason.into(),
+                },
+            ],
+            false,
+        )?;
+        Ok(added.remove(1))
     }
 
     pub fn observe(
@@ -534,16 +710,46 @@ impl App {
         actor: &ActorIdentity,
         test: &str,
     ) -> Result<(Event, ObservationData), AppError> {
+        self.observe_with_capability(actor, None, test)
+    }
+
+    pub fn observe_with_capability(
+        &self,
+        actor: &ActorIdentity,
+        token: Option<&str>,
+        test: &str,
+    ) -> Result<(Event, ObservationData), AppError> {
         authorize(actor, Action::Observe)?;
         let snapshot = self.snapshot()?;
         let data = run_test(&self.root, &snapshot.graph, test)?;
+        let reservation = self.reserve_capability(
+            actor,
+            token,
+            CapabilityKind::Observe,
+            None,
+            None,
+            Some(&data.tree_sha256),
+            Some(test),
+            "observe",
+            test,
+        )?;
         let event = self.append(actor, EventBody::Observation(data.clone()), true)?;
+        reservation.commit();
         Ok((event, data))
     }
 
     pub fn red(
         &self,
         actor: &ActorIdentity,
+        test: &str,
+    ) -> Result<(Event, ObservationData), AppError> {
+        self.red_with_capability(actor, None, test)
+    }
+
+    pub fn red_with_capability(
+        &self,
+        actor: &ActorIdentity,
+        token: Option<&str>,
         test: &str,
     ) -> Result<(Event, ObservationData), AppError> {
         authorize(actor, Action::Observe)?;
@@ -554,11 +760,32 @@ impl App {
                 "{test} is green; red evidence requires a failing run"
             )));
         }
+        let reservation = self.reserve_capability(
+            actor,
+            token,
+            CapabilityKind::Observe,
+            None,
+            None,
+            Some(&data.tree_sha256),
+            Some(test),
+            "red",
+            test,
+        )?;
         let event = self.append(actor, EventBody::RedObservation(data.clone()), true)?;
+        reservation.commit();
         Ok((event, data))
     }
 
     pub fn semantic_record(&self, actor: &ActorIdentity, report: &str) -> Result<Event, AppError> {
+        self.semantic_record_with_capability(actor, None, report)
+    }
+
+    pub fn semantic_record_with_capability(
+        &self,
+        actor: &ActorIdentity,
+        token: Option<&str>,
+        report: &str,
+    ) -> Result<Event, AppError> {
         authorize(actor, Action::Semantic)?;
         let snapshot = self.snapshot()?;
         if snapshot.graph.run.kind != RunKind::Code {
@@ -575,7 +802,18 @@ impl App {
         validate_semantic_report(&snapshot.graph, &parsed, &self.root)?;
         let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
         let provider = next_provider(&snapshot.events, "SEM-")?;
-        self.append(
+        let reservation = self.reserve_capability(
+            actor,
+            token,
+            CapabilityKind::Semantic,
+            None,
+            None,
+            Some(&tree.tree_sha256),
+            Some(report),
+            "semantic record",
+            report,
+        )?;
+        let event = self.append(
             actor,
             EventBody::Semantic {
                 provider,
@@ -588,12 +826,25 @@ impl App {
                 run: None,
             },
             true,
-        )
+        )?;
+        reservation.commit();
+        Ok(event)
     }
 
     pub fn semantic_run(
         &self,
         actor: &ActorIdentity,
+        argv: Vec<String>,
+        report: &str,
+        timeout: Duration,
+    ) -> Result<Event, AppError> {
+        self.semantic_run_with_capability(actor, None, argv, report, timeout)
+    }
+
+    pub fn semantic_run_with_capability(
+        &self,
+        actor: &ActorIdentity,
+        token: Option<&str>,
         argv: Vec<String>,
         report: &str,
         timeout: Duration,
@@ -653,7 +904,18 @@ impl App {
         let mut combined = Vec::new();
         combined.extend_from_slice(&output.stdout);
         combined.extend_from_slice(&output.stderr);
-        self.append(
+        let reservation = self.reserve_capability(
+            actor,
+            token,
+            CapabilityKind::Semantic,
+            None,
+            None,
+            Some(&before_tree.tree_sha256),
+            Some(report),
+            "semantic run",
+            report,
+        )?;
+        let event = self.append(
             actor,
             EventBody::Semantic {
                 provider,
@@ -672,12 +934,36 @@ impl App {
                 }),
             },
             true,
-        )
+        )?;
+        reservation.commit();
+        Ok(event)
     }
 
     pub fn semantic_review(
         &self,
         actor: &ActorIdentity,
+        provider: &str,
+        mutant: &str,
+        disposition: SemanticDisposition,
+        reason: &str,
+        reviewed_by: &str,
+    ) -> Result<Event, AppError> {
+        self.semantic_review_with_capability(
+            actor,
+            None,
+            provider,
+            mutant,
+            disposition,
+            reason,
+            reviewed_by,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn semantic_review_with_capability(
+        &self,
+        actor: &ActorIdentity,
+        token: Option<&str>,
         provider: &str,
         mutant: &str,
         disposition: SemanticDisposition,
@@ -738,7 +1024,18 @@ impl App {
             }
             _ => return Err(reject("mutant status is invalid")),
         }
-        self.append(
+        let reservation = self.reserve_capability(
+            actor,
+            token,
+            CapabilityKind::SemanticReview,
+            None,
+            None,
+            Some(&tree.tree_sha256),
+            Some(provider),
+            "semantic review",
+            mutant,
+        )?;
+        let event = self.append(
             actor,
             EventBody::SemanticReviewed {
                 provider: provider.into(),
@@ -749,12 +1046,25 @@ impl App {
                 reviewed_by: reviewed_by.into(),
             },
             true,
-        )
+        )?;
+        reservation.commit();
+        Ok(event)
     }
 
     pub fn semantic_exempt(
         &self,
         actor: &ActorIdentity,
+        frs: Vec<String>,
+        reason: &str,
+        owner: &str,
+    ) -> Result<Event, AppError> {
+        self.semantic_exempt_with_capability(actor, None, frs, reason, owner)
+    }
+
+    pub fn semantic_exempt_with_capability(
+        &self,
+        actor: &ActorIdentity,
+        token: Option<&str>,
         frs: Vec<String>,
         reason: &str,
         owner: &str,
@@ -775,7 +1085,18 @@ impl App {
         let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
         let provider = next_provider(&snapshot.events, "SEM-")?;
         let report = serde_json::json!({ "frs": frs, "reason": reason, "owner": owner });
-        self.append(
+        let reservation = self.reserve_capability(
+            actor,
+            token,
+            CapabilityKind::Semantic,
+            None,
+            None,
+            Some(&tree.tree_sha256),
+            Some(&provider),
+            "semantic exempt",
+            &provider,
+        )?;
+        let event = self.append(
             actor,
             EventBody::Semantic {
                 provider,
@@ -793,7 +1114,357 @@ impl App {
                 run: None,
             },
             true,
+        )?;
+        reservation.commit();
+        Ok(event)
+    }
+
+    pub fn escalate(
+        &self,
+        actor: &ActorIdentity,
+        node: &str,
+        reason: &str,
+        impact: &str,
+        options: Vec<String>,
+    ) -> Result<Event, AppError> {
+        authorize(actor, Action::Escalate)?;
+        let snapshot = self.snapshot()?;
+        let workflow = project(&snapshot.graph, &snapshot.events)?;
+        ensure_active(&workflow)?;
+        if snapshot.graph.node(node).is_none() {
+            return Err(reject(format!("unknown node {node}")));
+        }
+        if reason.trim().is_empty() || impact.trim().is_empty() || options.is_empty() {
+            return Err(reject("escalation needs reason, impact, and options"));
+        }
+        let id = next_lifecycle_id(
+            &snapshot.events,
+            "ESC-",
+            |body| matches!(body, EventBody::Escalated { id, .. } if id.starts_with("ESC-")),
+        )?;
+        self.append(
+            actor,
+            EventBody::Escalated {
+                id,
+                node: node.into(),
+                reason: reason.into(),
+                impact: impact.into(),
+                options,
+            },
+            false,
         )
+    }
+
+    pub fn escalation_challenge(
+        &self,
+        actor: &ActorIdentity,
+        escalation: &str,
+        decision: &str,
+    ) -> Result<LifecycleChallenge, AppError> {
+        authorize(actor, Action::ResolveEscalation)?;
+        let snapshot = self.snapshot()?;
+        let workflow = project(&snapshot.graph, &snapshot.events)?;
+        let state = workflow
+            .escalations
+            .get(escalation)
+            .ok_or_else(|| reject(format!("unknown escalation {escalation}")))?;
+        if state.status != "pending" || decision.trim().is_empty() {
+            return Err(reject("escalation is not pending or decision is empty"));
+        }
+        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let request = CapabilityRequest {
+            kind: CapabilityKind::Escalation,
+            run: snapshot.graph.run.id.clone(),
+            node: Some(state.node.clone()),
+            round: None,
+            tree_sha256: Some(tree.tree_sha256.clone()),
+            subject: Some(escalation.into()),
+            operation: "resolve-escalation".into(),
+            scope: decision.into(),
+        };
+        let token = self.capabilities.issue(actor.clone(), request)?;
+        Ok(LifecycleChallenge {
+            token,
+            details: format!(
+                "escalation:{escalation}:{decision}:tree:{}",
+                tree.tree_sha256
+            ),
+            tree_sha256: tree.tree_sha256,
+        })
+    }
+
+    pub fn resolve_escalation(
+        &self,
+        actor: &ActorIdentity,
+        escalation: &str,
+        decision: &str,
+    ) -> Result<Event, AppError> {
+        self.resolve_escalation_with_capability(actor, None, "", escalation, decision)
+    }
+
+    pub fn resolve_escalation_with_capability(
+        &self,
+        actor: &ActorIdentity,
+        token: Option<&str>,
+        details: &str,
+        escalation: &str,
+        decision: &str,
+    ) -> Result<Event, AppError> {
+        authorize(actor, Action::ResolveEscalation)?;
+        let snapshot = self.snapshot()?;
+        let workflow = project(&snapshot.graph, &snapshot.events)?;
+        let state = workflow
+            .escalations
+            .get(escalation)
+            .ok_or_else(|| reject(format!("unknown escalation {escalation}")))?;
+        if state.status != "pending" || decision.trim().is_empty() {
+            return Err(reject("escalation is not pending or decision is empty"));
+        }
+        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let expected = format!(
+            "escalation:{escalation}:{decision}:tree:{}",
+            tree.tree_sha256
+        );
+        if token.is_some() && details != expected {
+            return Err(reject(
+                "escalation details do not match the current decision and tree",
+            ));
+        }
+        let reservation = self.reserve_capability(
+            actor,
+            token,
+            CapabilityKind::Escalation,
+            Some(&state.node),
+            None,
+            Some(&tree.tree_sha256),
+            Some(escalation),
+            "resolve-escalation",
+            decision,
+        )?;
+        let event = self.append(
+            actor,
+            EventBody::EscalationResolved {
+                id: escalation.into(),
+                node: state.node.clone(),
+                decision: decision.into(),
+                approved_by: actor.session.clone(),
+            },
+            false,
+        )?;
+        reservation.commit();
+        Ok(event)
+    }
+
+    pub fn plan_revision_challenge(
+        &self,
+        actor: &ActorIdentity,
+        reason: &str,
+        summary: &str,
+    ) -> Result<LifecycleChallenge, AppError> {
+        authorize(actor, Action::RevisePlan)?;
+        if reason.trim().is_empty() || summary.trim().is_empty() {
+            return Err(reject("plan revision needs reason and summary"));
+        }
+        let snapshot = self.snapshot()?;
+        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let request = CapabilityRequest {
+            kind: CapabilityKind::PlanRevision,
+            run: snapshot.graph.run.id.clone(),
+            node: None,
+            round: None,
+            tree_sha256: Some(tree.tree_sha256.clone()),
+            subject: Some("plan".into()),
+            operation: "revise-plan".into(),
+            scope: summary.into(),
+        };
+        let token = self.capabilities.issue(actor.clone(), request)?;
+        Ok(LifecycleChallenge {
+            token,
+            details: format!("plan-revision:{reason}:{summary}:tree:{}", tree.tree_sha256),
+            tree_sha256: tree.tree_sha256,
+        })
+    }
+
+    pub fn revise_plan(
+        &self,
+        actor: &ActorIdentity,
+        reason: &str,
+        summary: &str,
+    ) -> Result<Event, AppError> {
+        self.revise_plan_with_capability(actor, None, "", reason, summary)
+    }
+
+    pub fn revise_plan_with_capability(
+        &self,
+        actor: &ActorIdentity,
+        token: Option<&str>,
+        details: &str,
+        reason: &str,
+        summary: &str,
+    ) -> Result<Event, AppError> {
+        authorize(actor, Action::RevisePlan)?;
+        if reason.trim().is_empty() || summary.trim().is_empty() {
+            return Err(reject("plan revision needs reason and summary"));
+        }
+        let snapshot = self.snapshot()?;
+        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let expected = format!("plan-revision:{reason}:{summary}:tree:{}", tree.tree_sha256);
+        if token.is_some() && details != expected {
+            return Err(reject(
+                "plan revision details do not match the current tree",
+            ));
+        }
+        let reservation = self.reserve_capability(
+            actor,
+            token,
+            CapabilityKind::PlanRevision,
+            None,
+            None,
+            Some(&tree.tree_sha256),
+            Some("plan"),
+            "revise-plan",
+            summary,
+        )?;
+        let id = next_lifecycle_id(
+            &snapshot.events,
+            "PLAN-",
+            |body| matches!(body, EventBody::PlanRevised { id, .. } if id.starts_with("PLAN-")),
+        )?;
+        let event = self.append(
+            actor,
+            EventBody::PlanRevised {
+                id,
+                reason: reason.into(),
+                summary: summary.into(),
+            },
+            false,
+        )?;
+        reservation.commit();
+        Ok(event)
+    }
+
+    pub fn cycle_close_challenge(
+        &self,
+        actor: &ActorIdentity,
+        reason: &str,
+    ) -> Result<LifecycleChallenge, AppError> {
+        authorize(actor, Action::CloseCycle)?;
+        if reason.trim().is_empty() {
+            return Err(reject("cycle close requires a reason"));
+        }
+        let snapshot = self.snapshot()?;
+        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let request = CapabilityRequest {
+            kind: CapabilityKind::CycleClose,
+            run: snapshot.graph.run.id.clone(),
+            node: None,
+            round: None,
+            tree_sha256: Some(tree.tree_sha256.clone()),
+            subject: Some(snapshot.graph.run.id.clone()),
+            operation: "cycle-close".into(),
+            scope: reason.into(),
+        };
+        let token = self.capabilities.issue(actor.clone(), request)?;
+        Ok(LifecycleChallenge {
+            token,
+            details: format!(
+                "cycle-close:{}:{reason}:tree:{}",
+                snapshot.graph.run.id, tree.tree_sha256
+            ),
+            tree_sha256: tree.tree_sha256,
+        })
+    }
+
+    pub fn cycle_close(&self, actor: &ActorIdentity, reason: &str) -> Result<Event, AppError> {
+        self.cycle_close_with_capability(actor, None, "", reason)
+    }
+
+    pub fn cycle_close_with_capability(
+        &self,
+        actor: &ActorIdentity,
+        token: Option<&str>,
+        details: &str,
+        reason: &str,
+    ) -> Result<Event, AppError> {
+        authorize(actor, Action::CloseCycle)?;
+        if reason.trim().is_empty() {
+            return Err(reject("cycle close requires a reason"));
+        }
+        let snapshot = self.snapshot()?;
+        let workflow = project(&snapshot.graph, &snapshot.events)?;
+        if workflow.run_status == RunStatus::Closed {
+            return Err(reject("run is already closed"));
+        }
+        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let expected = format!(
+            "cycle-close:{}:{reason}:tree:{}",
+            snapshot.graph.run.id, tree.tree_sha256
+        );
+        if token.is_some() && details != expected {
+            return Err(reject("cycle close details do not match the current tree"));
+        }
+        let reservation = self.reserve_capability(
+            actor,
+            token,
+            CapabilityKind::CycleClose,
+            None,
+            None,
+            Some(&tree.tree_sha256),
+            Some(&snapshot.graph.run.id),
+            "cycle-close",
+            reason,
+        )?;
+        let run_text = gts_nexus::serialize(&snapshot.graph)?;
+        let events_text = gts_store::serialize_events(&snapshot.events)?;
+        let archive = self
+            .store
+            .archive(&snapshot.graph.run.id, &run_text, &events_text)?;
+        let event = self.append(
+            actor,
+            EventBody::CycleClosed {
+                run_id: snapshot.graph.run.id.clone(),
+                reason: reason.into(),
+                archive: archive.display().to_string(),
+            },
+            true,
+        )?;
+        reservation.commit();
+        Ok(event)
+    }
+
+    pub fn approval_challenge(
+        &self,
+        actor: &ActorIdentity,
+        gate: &str,
+    ) -> Result<ApprovalChallenge, AppError> {
+        authorize(actor, Action::Approve)?;
+        let snapshot = self.snapshot()?;
+        let declaration = snapshot
+            .graph
+            .gates
+            .iter()
+            .find(|item| item.id == gate)
+            .ok_or_else(|| reject(format!("unknown gate {gate}")))?;
+        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let request = CapabilityRequest {
+            kind: CapabilityKind::Approval,
+            run: snapshot.graph.run.id.clone(),
+            node: Some(declaration.node.clone()),
+            round: None,
+            tree_sha256: Some(tree.tree_sha256.clone()),
+            subject: Some(gate.into()),
+            operation: declaration.operation.clone(),
+            scope: declaration.scope.clone(),
+        };
+        let token = self.capabilities.issue(actor.clone(), request)?;
+        Ok(ApprovalChallenge {
+            token,
+            details: format!(
+                "gate:{gate}:{}:{}:tree:{}",
+                declaration.operation, declaration.scope, tree.tree_sha256
+            ),
+            tree_sha256: tree.tree_sha256,
+        })
     }
 
     pub fn approve(
@@ -802,22 +1473,130 @@ impl App {
         gate: &str,
         approved_by: &str,
     ) -> Result<Event, AppError> {
+        self.approve_with_capability(actor, None, "", gate, approved_by)
+    }
+
+    pub fn approve_with_capability(
+        &self,
+        actor: &ActorIdentity,
+        token: Option<&str>,
+        details: &str,
+        gate: &str,
+        approved_by: &str,
+    ) -> Result<Event, AppError> {
         authorize(actor, Action::Approve)?;
         if actor.session != approved_by {
             return Err(reject("approved-by must match the actor session"));
         }
         let snapshot = self.snapshot()?;
-        if snapshot.graph.gates.iter().all(|item| item.id != gate) {
-            return Err(reject(format!("unknown gate {gate}")));
+        let declaration = snapshot
+            .graph
+            .gates
+            .iter()
+            .find(|item| item.id == gate)
+            .ok_or_else(|| reject(format!("unknown gate {gate}")))?;
+        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let expected = format!(
+            "gate:{gate}:{}:{}:tree:{}",
+            declaration.operation, declaration.scope, tree.tree_sha256
+        );
+        if token.is_some() && details != expected {
+            return Err(reject(
+                "approval details do not match the current gate and tree",
+            ));
         }
-        self.append(
+        let reservation = self.reserve_capability(
+            actor,
+            token,
+            CapabilityKind::Approval,
+            Some(&declaration.node),
+            None,
+            Some(&tree.tree_sha256),
+            Some(gate),
+            &declaration.operation,
+            &declaration.scope,
+        )?;
+        let event = self.append(
             actor,
             EventBody::Approved {
                 gate: gate.into(),
                 approved_by: approved_by.into(),
             },
             true,
-        )
+        )?;
+        reservation.commit();
+        Ok(event)
+    }
+
+    pub fn set_operation_id(&self, operation_id: Option<String>) {
+        *self.operation_id.lock().expect("operation id poisoned") = operation_id;
+    }
+
+    fn current_operation_id(&self) -> Option<String> {
+        self.operation_id
+            .lock()
+            .expect("operation id poisoned")
+            .clone()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn issue_capability(
+        &self,
+        actor: &ActorIdentity,
+        kind: CapabilityKind,
+        node: Option<&str>,
+        round: Option<u32>,
+        tree: Option<&str>,
+        subject: Option<&str>,
+        operation: &str,
+        scope: &str,
+    ) -> Result<String, AppError> {
+        let snapshot = self.snapshot()?;
+        Ok(self.capabilities.issue(
+            actor.clone(),
+            CapabilityRequest {
+                kind,
+                run: snapshot.graph.run.id.clone(),
+                node: node.map(str::to_string),
+                round,
+                tree_sha256: tree.map(str::to_string),
+                subject: subject.map(str::to_string),
+                operation: operation.into(),
+                scope: scope.into(),
+            },
+        )?)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn reserve_capability(
+        &self,
+        actor: &ActorIdentity,
+        token: Option<&str>,
+        kind: CapabilityKind,
+        node: Option<&str>,
+        round: Option<u32>,
+        tree: Option<&str>,
+        subject: Option<&str>,
+        operation: &str,
+        scope: &str,
+    ) -> Result<CapabilityReservation, AppError> {
+        let snapshot = self.snapshot()?;
+        self.capabilities
+            .reserve(
+                token,
+                actor,
+                CapabilityRequest {
+                    kind,
+                    run: snapshot.graph.run.id.clone(),
+                    node: node.map(str::to_string),
+                    round,
+                    tree_sha256: tree.map(str::to_string),
+                    subject: subject.map(str::to_string),
+                    operation: operation.into(),
+                    scope: scope.into(),
+                },
+            )
+            .map_err(AppError::Capability)
     }
 
     fn assessment(&self) -> Result<(Snapshot, CheckReport), AppError> {
@@ -837,6 +1616,16 @@ impl App {
     pub fn next(&self) -> Result<NextReport, AppError> {
         let (snapshot, report) = self.assessment()?;
         let workflow = project(&snapshot.graph, &snapshot.events)?;
+        if workflow.run_status == RunStatus::Closed {
+            return Ok(NextReport {
+                run_status: RunStatus::Closed,
+                delivery_ok: false,
+                actions: vec![NextAction {
+                    command: "none: run is closed".into(),
+                    reason: "cycle is closed".into(),
+                }],
+            });
+        }
         let mut actions = Vec::new();
         let mut seen = BTreeSet::new();
         let actor = "--actor meta --actor-session meta-1";
@@ -938,6 +1727,32 @@ impl App {
             }
         }
 
+        for (id, state) in &workflow.escalations {
+            if state.status == "pending" {
+                push_action(
+                    &mut actions,
+                    &mut seen,
+                    format!(
+                        "gts escalation challenge {id} --decision ... --actor operator --actor-session operator-1"
+                    ),
+                    format!("{id} is pending"),
+                );
+            }
+        }
+        if report
+            .failures
+            .iter()
+            .any(|item| item.detail.contains("plan revision"))
+        {
+            push_action(
+                &mut actions,
+                &mut seen,
+                "gts plan revise --reason ... --summary ... --actor meta --actor-session meta-1"
+                    .into(),
+                "resolved escalation requires a plan revision",
+            );
+        }
+
         for node in &snapshot.graph.nodes {
             match workflow.status(&node.id) {
                 Some(gts_workflow::NodeStatus::Todo) => push_action(
@@ -979,10 +1794,11 @@ impl App {
                     )
                 }
                 Some(gts_workflow::NodeStatus::Passed) => {
-                    let reviewed = snapshot.events.events.iter().rev().any(|event| {
-                        matches!(&event.body, EventBody::Review { node: id, verdict: Verdict::Pass, .. } if id == &node.id)
-                    });
-                    if !reviewed {
+                    let review_failure = report
+                        .failures
+                        .iter()
+                        .any(|item| item.rule == "R8" && item.detail.starts_with(&node.id));
+                    if review_failure {
                         push_action(
                             &mut actions,
                             &mut seen,
@@ -1079,6 +1895,7 @@ impl App {
                 RunStatus::Active | RunStatus::Reopened => {
                     "gts deliver --actor operator --actor-session operator-1".into()
                 }
+                RunStatus::Closed => "none: run is closed".into(),
             };
             push_action(&mut actions, &mut seen, command, "all gates are green");
         }
@@ -1190,6 +2007,14 @@ impl App {
     }
 
     pub fn deliver(&self, actor: &ActorIdentity) -> Result<Event, AppError> {
+        self.deliver_with_capability(actor, None)
+    }
+
+    pub fn deliver_with_capability(
+        &self,
+        actor: &ActorIdentity,
+        token: Option<&str>,
+    ) -> Result<Event, AppError> {
         authorize(actor, Action::Deliver)?;
         let report = self.check()?;
         if !report.ok {
@@ -1198,10 +2023,32 @@ impl App {
                 report.failures.len()
             )));
         }
-        self.append(actor, EventBody::Delivered, false)
+        let reservation = self.reserve_capability(
+            actor,
+            token,
+            CapabilityKind::Delivery,
+            None,
+            None,
+            Some(&report.tree_sha256),
+            None,
+            "deliver",
+            &report.tree_sha256,
+        )?;
+        let event = self.append(actor, EventBody::Delivered, false)?;
+        reservation.commit();
+        Ok(event)
     }
 
     pub fn reopen(&self, actor: &ActorIdentity, reason: &str) -> Result<Event, AppError> {
+        self.reopen_with_capability(actor, None, reason)
+    }
+
+    pub fn reopen_with_capability(
+        &self,
+        actor: &ActorIdentity,
+        token: Option<&str>,
+        reason: &str,
+    ) -> Result<Event, AppError> {
         authorize(actor, Action::Reopen)?;
         if reason.trim().is_empty() {
             return Err(reject("reopen requires a reason"));
@@ -1211,29 +2058,61 @@ impl App {
         if workflow.run_status != RunStatus::Delivered {
             return Err(reject("only a delivered run can be reopened"));
         }
-        self.append(
+        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let reservation = self.reserve_capability(
+            actor,
+            token,
+            CapabilityKind::Reopen,
+            None,
+            None,
+            Some(&tree.tree_sha256),
+            None,
+            "reopen",
+            reason,
+        )?;
+        let event = self.append(
             actor,
             EventBody::Reopened {
                 reason: reason.into(),
             },
             true,
-        )
+        )?;
+        reservation.commit();
+        Ok(event)
     }
 
     fn mutate_graph<T>(
         &self,
-        _actor: &ActorIdentity,
+        actor: &ActorIdentity,
         mutation: impl FnOnce(&mut RunGraph) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
         let snapshot = self.snapshot()?;
         let workflow = project(&snapshot.graph, &snapshot.events)?;
         ensure_active(&workflow)?;
+        if let Some(id) = self.current_operation_id() {
+            if snapshot
+                .events
+                .events
+                .iter()
+                .any(|event| event.operation_id.as_deref() == Some(&id))
+            {
+                return Err(reject(format!("operation id {id} was already applied")));
+            }
+        }
         let expected = snapshot.fingerprint()?;
         let mut graph = snapshot.graph.clone();
         let result = mutation(&mut graph)?;
         graph.validate()?;
-        self.store
-            .commit_expected(&graph, &snapshot.events, &expected)?;
+        let mut events = snapshot.events.clone();
+        events.append_with_operation(
+            actor.clone(),
+            EventBody::DeclarationMutated {
+                summary: "run declaration changed".into(),
+            },
+            self.current_operation_id(),
+        )?;
+        project(&graph, &events)?;
+        self.store.commit_expected(&graph, &events, &expected)?;
         Ok(result)
     }
 
@@ -1243,30 +2122,71 @@ impl App {
         body: EventBody,
         allow_delivered: bool,
     ) -> Result<Event, AppError> {
+        Ok(self
+            .append_many(actor, vec![body], allow_delivered)?
+            .remove(0))
+    }
+
+    fn append_many(
+        &self,
+        actor: &ActorIdentity,
+        bodies: Vec<EventBody>,
+        allow_delivered: bool,
+    ) -> Result<Vec<Event>, AppError> {
         let snapshot = self.snapshot()?;
         let workflow = project(&snapshot.graph, &snapshot.events)?;
+        if workflow.run_status == RunStatus::Closed {
+            return Err(reject("run is closed"));
+        }
         if !allow_delivered && workflow.run_status == RunStatus::Delivered {
             return Err(reject(
                 "run is delivered; reopen before changing workflow claims",
             ));
         }
+        let operation_id = self.current_operation_id();
+        if let Some(id) = &operation_id {
+            let existing: Vec<Event> = snapshot
+                .events
+                .events
+                .iter()
+                .filter(|event| event.operation_id.as_ref() == Some(id))
+                .cloned()
+                .collect();
+            if !existing.is_empty() {
+                if existing.len() == bodies.len()
+                    && existing
+                        .iter()
+                        .zip(&bodies)
+                        .all(|(event, body)| event.actor == *actor && event.body == *body)
+                {
+                    return Ok(existing);
+                }
+                return Err(reject(format!(
+                    "operation id {id} was already used for a different mutation"
+                )));
+            }
+        }
         let expected = snapshot.fingerprint()?;
         let mut events = snapshot.events.clone();
-        let event = events.append(actor.clone(), body)?;
+        let mut added = Vec::new();
+        for body in bodies {
+            added.push(events.append_with_operation(actor.clone(), body, operation_id.clone())?);
+        }
         project(&snapshot.graph, &events)?;
         self.store
             .commit_expected(&snapshot.graph, &events, &expected)?;
-        Ok(event)
+        Ok(added)
     }
 }
 
 fn ensure_active(workflow: &Projection) -> Result<(), AppError> {
-    if workflow.run_status == RunStatus::Delivered {
-        return Err(reject(
+    match workflow.run_status {
+        RunStatus::Delivered => Err(reject(
             "run is delivered; reopen before changing workflow claims",
-        ));
+        )),
+        RunStatus::Closed => Err(reject("run is closed")),
+        RunStatus::Active | RunStatus::Reopened => Ok(()),
     }
-    Ok(())
 }
 
 fn ensure_red(snapshot: &Snapshot, test: &TestDecl, root: &Path) -> Result<(), AppError> {
@@ -1341,6 +2261,23 @@ fn slug(name: &str) -> String {
     } else {
         words.join("-")
     }
+}
+
+fn next_lifecycle_id(
+    events: &EventLog,
+    prefix: &str,
+    predicate: impl Fn(&EventBody) -> bool,
+) -> Result<String, AppError> {
+    let next = events
+        .events
+        .iter()
+        .filter(|event| predicate(&event.body))
+        .count() as u32
+        + 1;
+    if next > 999 {
+        return Err(reject(format!("{prefix} id space exhausted")));
+    }
+    Ok(format!("{prefix}{next:03}"))
 }
 
 fn push_action(

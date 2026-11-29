@@ -137,6 +137,19 @@ impl Store {
         Ok(dir)
     }
 
+    pub fn archive(&self, run_id: &str, run: &str, events: &str) -> Result<PathBuf, StoreError> {
+        let stamp = gts_model::now().replace(':', "").replace('+', "Z");
+        let dir = self
+            .root
+            .join(STATE_DIR)
+            .join("archive")
+            .join(format!("{run_id}-{stamp}"));
+        std::fs::create_dir_all(&dir).map_err(|error| StoreError::Io(error.to_string()))?;
+        atomic_write(&dir.join(RUN_FILE), run.as_bytes())?;
+        atomic_write(&dir.join(EVENTS_FILE), events.as_bytes())?;
+        Ok(dir)
+    }
+
     pub fn commit_migration(
         &self,
         graph: &RunGraph,

@@ -50,4 +50,7 @@ strength, survivor count, and unresolved findings. `report`, `next`, and
 ## Review
 
 Review reports must live outside the evidence scope, for example under
-`reviews/`. The event stores their SHA-256 and delivery re-reads the file.
+`reviews/`. The event stores their SHA-256, tree digest, reviewer, node and round.
+Delivery re-reads the file and requires enough current-tree passing reviews: one
+for Light/Standard and two distinct reviewers for Strict. Any current-tree fail
+vetoes the round.

@@ -12,7 +12,7 @@ The roadmap is a sequence of falsifiable gates, not a feature wish list.
 
 Exit evidence: `./tools/verify.sh`, release build, integration tests.
 
-## Gate 1 — Evidence law (next)
+## Gate 1 — Evidence law (passed)
 
 - Semantic survivor dispositions and review retention (implemented; new-measurement inheritance remains deferred).
 - Observed versus attested provenance (implemented).
@@ -27,20 +27,20 @@ checks, and decision audit.
 No-go: evidence can be forged, stale, or silently narrowed without a failing
 check.
 
-## Gate 2 — Authority and lifecycle
+## Gate 2 — Authority and lifecycle (passed)
 
-- Typed single-use capabilities.
-- Exact approval challenges.
-- Child session lifecycle, cancellation and timeout.
-- Strict dual review, escalation, plan revision and cycle close.
-- Idempotent mutations.
+- Typed single-use capabilities (implemented).
+- Exact approval challenges (implemented).
+- Logical child session lifecycle, cancellation and timeout (implemented; OS process control deferred to Gate 4).
+- Strict dual review, escalation, plan revision and cycle close (implemented).
+- Idempotent mutations (implemented).
 
 Exit evidence: replay, wrong-actor, wrong-scope, partial-failure and cancellation
 tests.
 
 No-go: a role can exceed its authority or a retry duplicates a fact.
 
-## Gate 3 — Proof infrastructure
+## Gate 3 — Proof infrastructure (next)
 
 - Content-addressed evidence artifacts.
 - Merkle snapshots and independent verification mode.

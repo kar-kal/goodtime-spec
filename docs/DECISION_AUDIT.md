@@ -23,16 +23,21 @@ separates what is proven now from what is merely intended.
 | Evidence scope | include/exclude/reinclude work; safety paths cannot be restored; effective-set change stales evidence | PASS |
 | Diagnostics | report/next/doctor share one assessment; next cannot recommend invalid delivery; doctor separates structure from gates | PASS |
 | Schema migration | current-only reads; dry-run/backup; event rows preserved; unknown schemas rejected | PASS |
+| Capabilities | single-use, exact actor/scope/tree binding, RAII restore, exact approval challenges | PASS |
+| Review aggregation | strict dual distinct reviewers, fail veto, current-tree review freshness | PASS |
+| Lifecycle | logical sessions, cancel/timeout, escalation, approved plan revision, cycle archive | PASS |
+| Idempotency | operation replay, payload mismatch rejection, declaration dedupe, hash-chain binding | PASS |
 
 ## Open risks
 
 | Risk | Impact | Required evidence before closure |
 |---|---|---|
-| Capabilities are role-only | Replay and cross-scope authorization are not yet enforceable | single-use typed capability registry and negative tests |
+| Capability tokens are process-local | Explicit adapter tokens do not survive process replacement | durable grant broker in a later platform phase |
 | Policy changes are declaration rewrites | Compliance history is not yet first-class | policy-change events if audit requirements demand them |
 | Broad reinclude patterns can reintroduce noise | Users may weaken freshness accidentally | presets or warnings for broad reincludes |
 | Crash recovery is simulated, not process-killed | Real fsync/rename failure windows remain uncertain | crash matrix and fault injection |
-| Runners have no timeout/cancellation contract | A hung test can block the runtime | bounded execution and cancellation tests |
+| Test runners lack timeout/cancellation | A hung test can block the runtime; semantic gates are already bounded | bounded test execution and cancellation tests |
+| Logical sessions do not control OS processes | Core lifecycle cannot kill a real child process | Gate 4 host adapter process control |
 
 ## Decisions not yet validated
 
@@ -44,7 +49,6 @@ These remain OPEN and must not be presented as existing capabilities.
 
 ## Next gate
 
-Gate 1 is complete. Gate 2 starts with authority and lifecycle: typed single-use
-capabilities, exact approval challenges, child session lifecycle, strict review,
-escalation, plan revision, and cycle close. The first decision must define the
-capability binding and replay model before any platform adapter is added.
+Gate 2 is complete. Gate 3 starts with proof infrastructure: content-addressed
+evidence artifacts, Merkle snapshots, independent verification, deterministic
+replay, projection versioning, and real process-crash fault injection.

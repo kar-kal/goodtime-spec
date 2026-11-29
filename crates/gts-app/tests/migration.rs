@@ -85,7 +85,7 @@ fn dry_run_is_byte_identical_and_apply_preserves_event_rows() {
     assert_eq!(rows, legacy_events.lines().collect::<Vec<_>>());
     let header: serde_json::Value =
         serde_json::from_str(migrated_events.lines().next().unwrap()).unwrap();
-    assert_eq!(header["schema"], "goodtime-spec/events/v1");
+    assert_eq!(header["schema"], "goodtime-spec/events/v2");
     assert_eq!(header["run_id"], "001-demo");
 }
 
@@ -98,6 +98,27 @@ fn current_schema_migration_is_a_noop() {
     assert!(!report.changed);
     assert!(report.backup.is_none());
     assert_eq!(report.labels, vec!["schema current"]);
+}
+
+#[test]
+fn event_v1_header_migrates_to_v2_without_rewriting_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let app = App::open(root);
+    app.init("demo", RunKind::Docs, Profile::Light).unwrap();
+    let events_path = root.join(".goodtime/events.ndjson");
+    let current = fs::read_to_string(&events_path).unwrap();
+    let legacy = current.replace("goodtime-spec/events/v2", "goodtime-spec/events/v1");
+    fs::write(&events_path, &legacy).unwrap();
+    assert!(app.snapshot().is_err());
+    let report = app.migrate(false, false).unwrap();
+    assert!(report.changed);
+    let migrated = fs::read_to_string(events_path).unwrap();
+    assert_eq!(
+        migrated.lines().skip(1).collect::<Vec<_>>(),
+        legacy.lines().skip(1).collect::<Vec<_>>()
+    );
+    assert!(app.snapshot().is_ok());
 }
 
 #[test]
