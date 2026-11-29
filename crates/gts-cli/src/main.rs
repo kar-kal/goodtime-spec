@@ -1,0 +1,670 @@
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use gts_app::{App, AppError, NewTest};
+use gts_model::{
+    ActorIdentity, ActorRole, DeliveryDefinition, Event, Profile, RunKind, RunnerKind, Verdict,
+};
+use std::path::PathBuf;
+
+#[derive(Debug, Parser)]
+#[command(name = "gts", version, about = "goodtime-spec native runtime")]
+struct Cli {
+    #[arg(long, default_value = ".")]
+    root: PathBuf,
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    Init {
+        #[arg(long)]
+        name: String,
+        #[arg(long, default_value = "code")]
+        kind: KindArg,
+        #[arg(long, default_value = "standard")]
+        profile: ProfileArg,
+    },
+    Req {
+        #[command(subcommand)]
+        command: ReqCommand,
+    },
+    Scenario {
+        #[command(subcommand)]
+        command: ScenarioCommand,
+    },
+    Node {
+        #[command(subcommand)]
+        command: NodeCommand,
+    },
+    Test {
+        #[command(subcommand)]
+        command: TestCommand,
+    },
+    Gate {
+        #[command(subcommand)]
+        command: GateCommand,
+    },
+    Delivery {
+        #[command(subcommand)]
+        command: DeliveryCommand,
+    },
+    Start {
+        node: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+    Produce {
+        node: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+    Review {
+        node: String,
+        #[arg(long, default_value = "pass")]
+        verdict: VerdictArg,
+        #[arg(long)]
+        report: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+    Block {
+        node: String,
+        #[arg(long)]
+        reason: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+    Retry {
+        node: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+    Red {
+        test: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+    Observe {
+        test: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+    Semantic {
+        #[command(subcommand)]
+        command: SemanticCommand,
+    },
+    Approve {
+        gate: String,
+        #[arg(long)]
+        approved_by: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+    Check,
+    Status,
+    DeliveryCheck,
+    Deliver {
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+    Reopen {
+        #[arg(long)]
+        reason: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ReqCommand {
+    Add {
+        #[arg(long)]
+        text: String,
+        #[arg(long, default_value = "P1")]
+        priority: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+    Clarify {
+        id: String,
+        #[arg(long)]
+        question: String,
+        #[arg(long)]
+        answer: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ScenarioCommand {
+    Add {
+        #[arg(long)]
+        requirement: String,
+        #[arg(long)]
+        given: String,
+        #[arg(long)]
+        when: String,
+        #[arg(long)]
+        then: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum NodeCommand {
+    Add {
+        #[arg(long)]
+        text: String,
+        #[arg(long)]
+        implements: String,
+        #[arg(long)]
+        artifact: Option<String>,
+        #[arg(long)]
+        depends_on: Option<String>,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum TestCommand {
+    Add {
+        #[arg(long)]
+        text: String,
+        #[arg(long)]
+        node: Option<String>,
+        #[arg(long)]
+        verifies: Option<String>,
+        #[arg(long)]
+        scenario: Vec<String>,
+        #[arg(long, default_value = "unittest")]
+        runner: RunnerArg,
+        #[arg(long)]
+        file: Option<String>,
+        #[arg(long)]
+        selector: Option<String>,
+        #[arg(long)]
+        external: bool,
+        #[arg(long)]
+        custom_argv: Option<String>,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum GateCommand {
+    Add {
+        #[arg(long)]
+        node: String,
+        #[arg(long)]
+        operation: String,
+        #[arg(long)]
+        scope: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum DeliveryCommand {
+    Set {
+        #[arg(long)]
+        final_artifacts: Option<String>,
+        #[arg(long)]
+        global_acceptance: Option<String>,
+        #[arg(long)]
+        non_goals: Option<String>,
+        #[arg(long)]
+        constraints: Option<String>,
+        #[arg(long)]
+        reversibility: Option<String>,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum SemanticCommand {
+    Record {
+        #[arg(long)]
+        report: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+    Exempt {
+        #[arg(long)]
+        frs: String,
+        #[arg(long)]
+        reason: String,
+        #[arg(long)]
+        owner: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Args)]
+struct ActorArgs {
+    #[arg(long)]
+    actor: RoleArg,
+    #[arg(long)]
+    actor_session: String,
+}
+
+impl ActorArgs {
+    fn identity(&self) -> ActorIdentity {
+        ActorIdentity {
+            role: self.actor.into(),
+            session: self.actor_session.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum RoleArg {
+    Meta,
+    Object,
+    Review,
+    Operator,
+}
+impl From<RoleArg> for ActorRole {
+    fn from(value: RoleArg) -> Self {
+        match value {
+            RoleArg::Meta => Self::Meta,
+            RoleArg::Object => Self::Object,
+            RoleArg::Review => Self::Review,
+            RoleArg::Operator => Self::Operator,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum KindArg {
+    Code,
+    Docs,
+}
+impl From<KindArg> for RunKind {
+    fn from(value: KindArg) -> Self {
+        match value {
+            KindArg::Code => Self::Code,
+            KindArg::Docs => Self::Docs,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ProfileArg {
+    Light,
+    Standard,
+    Strict,
+}
+impl From<ProfileArg> for Profile {
+    fn from(value: ProfileArg) -> Self {
+        match value {
+            ProfileArg::Light => Self::Light,
+            ProfileArg::Standard => Self::Standard,
+            ProfileArg::Strict => Self::Strict,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum RunnerArg {
+    Unittest,
+    Pytest,
+    Go,
+    Node,
+    Custom,
+}
+impl From<RunnerArg> for RunnerKind {
+    fn from(value: RunnerArg) -> Self {
+        match value {
+            RunnerArg::Unittest => Self::Unittest,
+            RunnerArg::Pytest => Self::Pytest,
+            RunnerArg::Go => Self::Go,
+            RunnerArg::Node => Self::Node,
+            RunnerArg::Custom => Self::Custom,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum VerdictArg {
+    Pass,
+    Fail,
+}
+impl From<VerdictArg> for Verdict {
+    fn from(value: VerdictArg) -> Self {
+        match value {
+            VerdictArg::Pass => Self::Pass,
+            VerdictArg::Fail => Self::Fail,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct CliError {
+    code: u8,
+    message: String,
+}
+
+fn main() -> std::process::ExitCode {
+    let cli = Cli::parse();
+    match dispatch(&cli) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            if !error.message.is_empty() {
+                eprintln!("{}", error.message);
+            }
+            std::process::ExitCode::from(error.code)
+        }
+    }
+}
+
+fn dispatch(cli: &Cli) -> Result<(), CliError> {
+    let app = App::open(&cli.root);
+    match &cli.command {
+        Command::Init {
+            name,
+            kind,
+            profile,
+        } => {
+            let graph = app
+                .init(name, (*kind).into(), (*profile).into())
+                .map_err(map_app)?;
+            emit(cli.json, &graph)?;
+        }
+        Command::Req { command } => match command {
+            ReqCommand::Add {
+                text,
+                priority,
+                actor,
+            } => {
+                let value = app
+                    .add_requirement(&actor.identity(), text, priority)
+                    .map_err(map_app)?;
+                emit(cli.json, &value)?;
+            }
+            ReqCommand::Clarify {
+                id,
+                question,
+                answer,
+                actor,
+            } => {
+                app.clarify_requirement(&actor.identity(), id, question, answer)
+                    .map_err(map_app)?;
+                emit(
+                    cli.json,
+                    &serde_json::json!({"requirement": id, "clarified": true}),
+                )?;
+            }
+        },
+        Command::Scenario { command } => match command {
+            ScenarioCommand::Add {
+                requirement,
+                given,
+                when,
+                then,
+                actor,
+            } => {
+                let value = app
+                    .add_scenario(&actor.identity(), requirement, given, when, then)
+                    .map_err(map_app)?;
+                emit(cli.json, &value)?;
+            }
+        },
+        Command::Node { command } => match command {
+            NodeCommand::Add {
+                text,
+                implements,
+                artifact,
+                depends_on,
+                actor,
+            } => {
+                let value = app
+                    .add_node(
+                        &actor.identity(),
+                        text,
+                        split(implements),
+                        artifact.clone(),
+                        split_opt(depends_on),
+                    )
+                    .map_err(map_app)?;
+                emit(cli.json, &value)?;
+            }
+        },
+        Command::Test { command } => match command {
+            TestCommand::Add {
+                text,
+                node,
+                verifies,
+                scenario,
+                runner,
+                file,
+                selector,
+                external,
+                custom_argv,
+                actor,
+            } => {
+                let verifies = match verifies {
+                    Some(value) => split(value),
+                    None => scenario
+                        .iter()
+                        .flat_map(|item| split(item))
+                        .map(|id| id.split("-S").next().unwrap().to_string())
+                        .collect(),
+                };
+                let custom = custom_argv
+                    .as_ref()
+                    .map(|raw| serde_json::from_str::<Vec<String>>(raw))
+                    .transpose()
+                    .map_err(|error| rejected(format!("invalid custom argv: {error}")))?
+                    .unwrap_or_default();
+                let value = app
+                    .add_test(
+                        &actor.identity(),
+                        NewTest {
+                            text: text.clone(),
+                            node: node.clone(),
+                            verifies,
+                            scenarios: scenario.iter().flat_map(|item| split(item)).collect(),
+                            runner: (*runner).into(),
+                            file: file.clone(),
+                            selector: selector.clone(),
+                            external: *external,
+                            custom_argv: custom,
+                        },
+                    )
+                    .map_err(map_app)?;
+                emit(cli.json, &value)?;
+            }
+        },
+        Command::Gate { command } => match command {
+            GateCommand::Add {
+                node,
+                operation,
+                scope,
+                actor,
+            } => {
+                let value = app
+                    .add_gate(&actor.identity(), node, operation, scope)
+                    .map_err(map_app)?;
+                emit(cli.json, &value)?;
+            }
+        },
+        Command::Delivery { command } => match command {
+            DeliveryCommand::Set {
+                final_artifacts,
+                global_acceptance,
+                non_goals,
+                constraints,
+                reversibility,
+                actor,
+            } => {
+                let delivery = DeliveryDefinition {
+                    final_artifacts: split_opt(final_artifacts),
+                    global_acceptance: split_opt(global_acceptance),
+                    non_goals: split_opt(non_goals),
+                    constraints: split_opt(constraints),
+                    reversibility: split_opt(reversibility),
+                };
+                app.set_delivery(&actor.identity(), delivery)
+                    .map_err(map_app)?;
+                emit(cli.json, &serde_json::json!({"delivery": "updated"}))?;
+            }
+        },
+        Command::Start { node, actor } => {
+            emit_event(cli, app.start(&actor.identity(), node).map_err(map_app)?)?
+        }
+        Command::Produce { node, actor } => {
+            emit_event(cli, app.produce(&actor.identity(), node).map_err(map_app)?)?
+        }
+        Command::Review {
+            node,
+            verdict,
+            report,
+            actor,
+        } => emit_event(
+            cli,
+            app.review(&actor.identity(), node, (*verdict).into(), report)
+                .map_err(map_app)?,
+        )?,
+        Command::Block {
+            node,
+            reason,
+            actor,
+        } => emit_event(
+            cli,
+            app.block(&actor.identity(), node, reason)
+                .map_err(map_app)?,
+        )?,
+        Command::Retry { node, actor } => {
+            emit_event(cli, app.retry(&actor.identity(), node).map_err(map_app)?)?
+        }
+        Command::Red { test, actor } => {
+            let (_event, data) = app.red(&actor.identity(), test).map_err(map_app)?;
+            emit(
+                cli.json,
+                &serde_json::json!({"test": test, "exit_code": data.exit_code, "red": true}),
+            )?;
+        }
+        Command::Observe { test, actor } => {
+            let (_event, data) = app.observe(&actor.identity(), test).map_err(map_app)?;
+            emit(
+                cli.json,
+                &serde_json::json!({"test": test, "exit_code": data.exit_code, "green": data.exit_code == 0, "tree_sha256": data.tree_sha256}),
+            )?;
+            if data.exit_code != 0 {
+                return Err(CliError {
+                    code: 1,
+                    message: String::new(),
+                });
+            }
+        }
+        Command::Semantic { command } => match command {
+            SemanticCommand::Record { report, actor } => emit_event(
+                cli,
+                app.semantic_record(&actor.identity(), report)
+                    .map_err(map_app)?,
+            )?,
+            SemanticCommand::Exempt {
+                frs,
+                reason,
+                owner,
+                actor,
+            } => emit_event(
+                cli,
+                app.semantic_exempt(&actor.identity(), split(frs), reason, owner)
+                    .map_err(map_app)?,
+            )?,
+        },
+        Command::Approve {
+            gate,
+            approved_by,
+            actor,
+        } => emit_event(
+            cli,
+            app.approve(&actor.identity(), gate, approved_by)
+                .map_err(map_app)?,
+        )?,
+        Command::Check | Command::DeliveryCheck => {
+            let report = app.check().map_err(map_app)?;
+            emit(cli.json, &report)?;
+            if !report.ok {
+                return Err(CliError {
+                    code: 1,
+                    message: String::new(),
+                });
+            }
+        }
+        Command::Status => emit(cli.json, &app.status().map_err(map_app)?)?,
+        Command::Deliver { actor } => {
+            emit_event(cli, app.deliver(&actor.identity()).map_err(map_app)?)?
+        }
+        Command::Reopen { reason, actor } => {
+            emit_event(cli, app.reopen(&actor.identity(), reason).map_err(map_app)?)?
+        }
+    }
+    Ok(())
+}
+
+fn emit_event(cli: &Cli, event: Event) -> Result<(), CliError> {
+    emit(cli.json, &event)
+}
+
+fn emit(json: bool, value: &impl serde::Serialize) -> Result<(), CliError> {
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(value).map_err(|error| rejected(error.to_string()))?
+        );
+    } else {
+        println!(
+            "{}",
+            serde_json::to_string(value).map_err(|error| rejected(error.to_string()))?
+        );
+    }
+    Ok(())
+}
+
+fn split(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn split_opt(value: &Option<String>) -> Vec<String> {
+    value.as_deref().map(split).unwrap_or_default()
+}
+
+fn map_app(error: AppError) -> CliError {
+    match error {
+        AppError::Rejected(message) => rejected(message),
+        AppError::Conflict => rejected("workspace changed during operation; retry"),
+        AppError::Io(message) => CliError {
+            code: 3,
+            message: format!("ERROR: {message}"),
+        },
+        AppError::Evidence(gts_evidence::EvidenceError::Runner(message)) => CliError {
+            code: 3,
+            message: format!("ERROR: runner failed: {message}"),
+        },
+        AppError::Capability(error) => rejected(error.to_string()),
+        other => rejected(other.to_string()),
+    }
+}
+
+fn rejected(message: impl Into<String>) -> CliError {
+    CliError {
+        code: 1,
+        message: format!("FAIL: {}", message.into()),
+    }
+}

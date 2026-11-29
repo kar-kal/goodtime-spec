@@ -1,0 +1,123 @@
+# goodtime-spec
+
+A native, event-sourced runtime for verifiable agent work.
+
+`goodtime-spec` combines workflow orchestration and software assurance in one
+Rust binary. A run is declared in Nexus; workflow facts and evidence observations
+are appended to a hash-chained event log. Delivery is derived from the current
+workspace tree, independent review, and the run's assurance profile.
+
+## Status
+
+Early development. The current milestone implements a complete Code + Docs
+vertical slice:
+
+- requirements, scenarios, nodes and tests;
+- red evidence before implementation;
+- built-in unittest/pytest/go/node/custom command construction;
+- tree-bound test observations;
+- mutation report attestation and docs exemptions;
+- independent review reports with SHA-256 verification;
+- gates, approvals, delivery and audited reopen;
+- atomic storage, crash recovery and optimistic concurrency.
+
+OpenCode integration and generic research/operation profiles are deferred.
+
+## Install
+
+```bash
+cargo install --path crates/gts-cli
+```
+
+The binary is named `gts`.
+
+## Quickstart: Code
+
+Run these commands in a project directory:
+
+```bash
+gts init --name "group photos" --kind code
+gts req add --text "System SHALL group photos by date" --priority P1 \
+  --actor meta --actor-session meta-1
+gts req clarify FR-001 --question "By what?" --answer "By date" \
+  --actor meta --actor-session meta-1
+gts scenario add --requirement FR-001 --given photos --when grouped --then "by date" \
+  --actor meta --actor-session meta-1
+gts node add --text "Implement grouping" --implements FR-001 --artifact app.py \
+  --actor meta --actor-session meta-1
+
+# Create tests/test_grouping.py first.
+gts test add --text "grouping unit test" --node N-001 --scenario FR-001-S01 \
+  --runner unittest --file tests/test_grouping.py \
+  --actor meta --actor-session meta-1
+
+gts red TEST-001 --actor review --actor-session review-1
+gts start N-001 --actor object --actor-session object-1
+gts produce N-001 --actor object --actor-session object-1
+
+# Implement app.py, then observe the test.
+gts observe TEST-001 --actor review --actor-session review-1
+
+# Write a mutation report outside the evidence scope.
+gts semantic record --report dist/mutation.json \
+  --actor review --actor-session review-1
+
+# Write reviews/N-001.md with an independent PASS review.
+gts review N-001 --verdict pass --report reviews/N-001.md \
+  --actor review --actor-session review-1
+
+gts delivery set --final-artifacts app.py --global-acceptance "FR-001 verified" \
+  --actor meta --actor-session meta-1
+gts check
+gts deliver --actor operator --actor-session operator-1
+```
+
+## Quickstart: Docs
+
+```bash
+gts init --name "write guide" --kind docs
+# Add and clarify FR-001, add a scenario and N-001, then write GUIDE.md.
+gts start N-001 --actor object --actor-session object-1
+gts produce N-001 --actor object --actor-session object-1
+gts review N-001 --verdict pass --report reviews/N-001.md \
+  --actor review --actor-session review-1
+gts semantic exempt --frs FR-001 --reason "documentation-only" --owner docs-owner \
+  --actor review --actor-session review-1
+gts delivery set --final-artifacts GUIDE.md --global-acceptance "guide reviewed" \
+  --actor meta --actor-session meta-1
+gts check
+gts deliver --actor operator --actor-session operator-1
+```
+
+## State and evidence
+
+- `.goodtime/run.nexus` is the declaration graph.
+- `.goodtime/events.ndjson` is the hash-chained fact log.
+- `.goodtime/.txn.json` is the durable transaction journal.
+- `.goodtime.lock` is an advisory workspace lock.
+- Node status is derived from workflow events.
+- Test status is derived from observations.
+- Evidence becomes stale when included project content changes.
+- Delivered runs can refresh observations, semantic evidence and review without
+  reopening. Declaration changes require `gts reopen --reason ...`.
+
+## Exit codes
+
+| Code | Meaning |
+|---:|---|
+| 0 | success |
+| 1 | data, policy, or gate rejection |
+| 2 | CLI usage error |
+| 3 | environment or runner startup failure |
+
+## Development
+
+```bash
+./tools/verify.sh
+```
+
+This runs formatting, Clippy with warnings denied, and the full workspace suite.
+
+## License
+
+MIT OR Apache-2.0.

@@ -1,0 +1,281 @@
+//! Durable, atomic storage for Nexus declarations and the event log.
+
+use fs2::FileExt;
+use gts_model::{EventLog, RunGraph};
+use serde::{Deserialize, Serialize};
+use std::fs::{File, OpenOptions};
+use std::path::{Path, PathBuf};
+
+pub const STATE_DIR: &str = ".goodtime";
+pub const RUN_FILE: &str = "run.nexus";
+pub const EVENTS_FILE: &str = "events.ndjson";
+pub const JOURNAL_FILE: &str = ".txn.json";
+pub const LOCK_FILE: &str = ".goodtime.lock";
+
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    pub graph: RunGraph,
+    pub events: EventLog,
+}
+
+impl Snapshot {
+    pub fn fingerprint(&self) -> Result<String, StoreError> {
+        let run = gts_nexus::serialize(&self.graph)?;
+        let events = serialize_events(&self.events)?;
+        let mut hasher = sha2::Sha256::new();
+        use sha2::Digest;
+        hasher.update(run.as_bytes());
+        hasher.update([0]);
+        hasher.update(events.as_bytes());
+        Ok(format!("{:x}", hasher.finalize()))
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("{0}")]
+    Io(String),
+    #[error("{0}")]
+    Model(#[from] gts_model::ModelError),
+    #[error("{0}")]
+    Nexus(#[from] gts_nexus::NexusError),
+    #[error("{0}")]
+    Json(#[from] serde_json::Error),
+    #[error("run already exists at {0}")]
+    AlreadyExists(PathBuf),
+    #[error("run not found at {0}")]
+    NotFound(PathBuf),
+    #[error("workspace changed during operation; retry")]
+    Conflict,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Journal {
+    schema: String,
+    run_nexus: String,
+    events_ndjson: String,
+}
+
+pub struct Store {
+    pub root: PathBuf,
+}
+
+impl Store {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    pub fn paths(&self) -> (PathBuf, PathBuf, PathBuf) {
+        let dir = self.root.join(STATE_DIR);
+        (
+            dir.join(RUN_FILE),
+            dir.join(EVENTS_FILE),
+            dir.join(JOURNAL_FILE),
+        )
+    }
+
+    pub fn init(&self, graph: &RunGraph) -> Result<(), StoreError> {
+        let _lock = self.lock()?;
+        self.recover()?;
+        let (run_path, _, _) = self.paths();
+        if run_path.exists() {
+            return Err(StoreError::AlreadyExists(run_path));
+        }
+        let events = EventLog::empty(&graph.run.id);
+        self.commit_unlocked(graph, &events)
+    }
+
+    pub fn load(&self) -> Result<Snapshot, StoreError> {
+        let _lock = self.lock()?;
+        self.recover()?;
+        self.load_unlocked()
+    }
+
+    pub fn commit(&self, graph: &RunGraph, events: &EventLog) -> Result<(), StoreError> {
+        let _lock = self.lock()?;
+        self.recover()?;
+        self.commit_unlocked(graph, events)
+    }
+
+    pub fn commit_expected(
+        &self,
+        graph: &RunGraph,
+        events: &EventLog,
+        expected: &str,
+    ) -> Result<(), StoreError> {
+        let _lock = self.lock()?;
+        self.recover()?;
+        let current = self.load_unlocked()?;
+        if current.fingerprint()? != expected {
+            return Err(StoreError::Conflict);
+        }
+        self.commit_unlocked(graph, events)
+    }
+
+    fn commit_unlocked(&self, graph: &RunGraph, events: &EventLog) -> Result<(), StoreError> {
+        graph.validate()?;
+        events.validate(&graph.run.id)?;
+        let run = gts_nexus::serialize(graph)?;
+        let event_text = serialize_events(events)?;
+        let (run_path, events_path, journal_path) = self.paths();
+        std::fs::create_dir_all(run_path.parent().unwrap())
+            .map_err(|error| StoreError::Io(error.to_string()))?;
+        let journal = Journal {
+            schema: "goodtime-spec/txn/v1".into(),
+            run_nexus: run,
+            events_ndjson: event_text,
+        };
+        let journal_text = serde_json::to_vec_pretty(&journal)?;
+        atomic_write(&journal_path, &journal_text)?;
+        atomic_write(&run_path, journal.run_nexus.as_bytes())?;
+        atomic_write(&events_path, journal.events_ndjson.as_bytes())?;
+        if journal_path.exists() {
+            std::fs::remove_file(&journal_path)
+                .map_err(|error| StoreError::Io(error.to_string()))?;
+        }
+        sync_dir(run_path.parent().unwrap())?;
+        Ok(())
+    }
+
+    fn load_unlocked(&self) -> Result<Snapshot, StoreError> {
+        let (run_path, events_path, _) = self.paths();
+        if !run_path.exists() {
+            return Err(StoreError::NotFound(run_path));
+        }
+        let graph = gts_nexus::load(&run_path)?;
+        let text = std::fs::read_to_string(&events_path)
+            .map_err(|error| StoreError::Io(format!("{}: {error}", events_path.display())))?;
+        let events = parse_events(&text, &graph.run.id)?;
+        events.validate(&graph.run.id)?;
+        Ok(Snapshot { graph, events })
+    }
+
+    fn recover(&self) -> Result<(), StoreError> {
+        let (run_path, events_path, journal_path) = self.paths();
+        if !journal_path.exists() {
+            return Ok(());
+        }
+        let bytes = std::fs::read(&journal_path)
+            .map_err(|error| StoreError::Io(format!("{}: {error}", journal_path.display())))?;
+        let journal: Journal = serde_json::from_slice(&bytes)?;
+        if journal.schema != "goodtime-spec/txn/v1" {
+            return Err(StoreError::Io("unsupported transaction journal".into()));
+        }
+        std::fs::create_dir_all(run_path.parent().unwrap())
+            .map_err(|error| StoreError::Io(error.to_string()))?;
+        atomic_write(&run_path, journal.run_nexus.as_bytes())?;
+        atomic_write(&events_path, journal.events_ndjson.as_bytes())?;
+        std::fs::remove_file(&journal_path).map_err(|error| StoreError::Io(error.to_string()))?;
+        sync_dir(run_path.parent().unwrap())?;
+        Ok(())
+    }
+
+    fn lock(&self) -> Result<File, StoreError> {
+        std::fs::create_dir_all(&self.root).map_err(|error| StoreError::Io(error.to_string()))?;
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.root.join(LOCK_FILE))
+            .map_err(|error| StoreError::Io(format!("lock: {error}")))?;
+        file.lock_exclusive()
+            .map_err(|error| StoreError::Io(format!("lock: {error}")))?;
+        Ok(file)
+    }
+}
+
+pub fn serialize_events(events: &EventLog) -> Result<String, StoreError> {
+    let mut text = String::new();
+    for event in &events.events {
+        text.push_str(&serde_json::to_string(event)?);
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+pub fn parse_events(text: &str, run_id: &str) -> Result<EventLog, StoreError> {
+    let mut events = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let event: gts_model::Event = serde_json::from_str(line)
+            .map_err(|error| StoreError::Io(format!("event line {}: {error}", index + 1)))?;
+        events.push(event);
+    }
+    Ok(EventLog {
+        schema: gts_model::EVENT_SCHEMA.into(),
+        run_id: run_id.into(),
+        events,
+    })
+}
+
+fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| StoreError::Io("path has no parent".into()))?;
+    std::fs::create_dir_all(parent).map_err(|error| StoreError::Io(error.to_string()))?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|error| StoreError::Io(error.to_string()))?;
+    std::io::Write::write_all(&mut temp, bytes)
+        .map_err(|error| StoreError::Io(error.to_string()))?;
+    temp.as_file()
+        .sync_all()
+        .map_err(|error| StoreError::Io(error.to_string()))?;
+    temp.persist(path)
+        .map_err(|error| StoreError::Io(error.error.to_string()))?;
+    sync_dir(parent)
+}
+
+fn sync_dir(path: &Path) -> Result<(), StoreError> {
+    #[cfg(unix)]
+    {
+        File::open(path)
+            .and_then(|file| file.sync_all())
+            .map_err(|error| StoreError::Io(format!("fsync {}: {error}", path.display())))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gts_model::{Profile, Run, RunGraph, RunKind, now};
+
+    fn graph() -> RunGraph {
+        RunGraph::new(Run {
+            id: "001-test".into(),
+            name: "Test".into(),
+            kind: RunKind::Code,
+            profile: Profile::Standard,
+            workspace: ".".into(),
+            created: now(),
+        })
+    }
+
+    #[test]
+    fn journal_recovery_rolls_forward() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path());
+        let mut graph = graph();
+        store.init(&graph).unwrap();
+        graph.run.name = "Recovered".into();
+        let (run_path, events_path, journal_path) = store.paths();
+        std::fs::write(
+            &journal_path,
+            serde_json::to_vec_pretty(&Journal {
+                schema: "goodtime-spec/txn/v1".into(),
+                run_nexus: gts_nexus::serialize(&graph).unwrap(),
+                events_ndjson: String::new(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(&run_path, "broken").unwrap();
+        std::fs::write(&events_path, "broken").unwrap();
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.graph.run.name, "Recovered");
+        assert!(!journal_path.exists());
+    }
+}

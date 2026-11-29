@@ -1,0 +1,239 @@
+use gts_app::{App, NewTest};
+use gts_model::{
+    ActorIdentity, ActorRole, DeliveryDefinition, Profile, RunKind, RunnerKind, Verdict,
+};
+use std::fs;
+
+fn actor(role: ActorRole, session: &str) -> ActorIdentity {
+    ActorIdentity {
+        role,
+        session: session.into(),
+    }
+}
+
+fn python_available() -> bool {
+    std::process::Command::new("python3")
+        .arg("--version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+}
+
+#[test]
+fn code_vertical_slice_and_stale_refresh_without_reopen() {
+    if !python_available() {
+        eprintln!("python3 unavailable; skipping code vertical slice");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let app = App::open(root);
+    let meta = actor(ActorRole::Meta, "meta-1");
+    let object = actor(ActorRole::Object, "object-1");
+    let review = actor(ActorRole::Review, "review-1");
+    let operator = actor(ActorRole::Operator, "operator-1");
+
+    app.init("group photos", RunKind::Code, Profile::Standard)
+        .unwrap();
+    app.add_requirement(&meta, "System SHALL group photos by date", "P1")
+        .unwrap();
+    app.clarify_requirement(&meta, "FR-001", "By what?", "By date")
+        .unwrap();
+    app.add_scenario(&meta, "FR-001", "photos", "grouped", "by date")
+        .unwrap();
+    app.add_node(
+        &meta,
+        "Implement grouping",
+        vec!["FR-001".into()],
+        Some("app.py".into()),
+        vec![],
+    )
+    .unwrap();
+
+    fs::create_dir_all(root.join("tests")).unwrap();
+    fs::create_dir_all(root.join("reviews")).unwrap();
+    fs::create_dir_all(root.join("dist")).unwrap();
+    fs::write(
+        root.join("tests/test_grouping.py"),
+        r#"
+import unittest
+from app import group
+class GroupingTest(unittest.TestCase):
+    def test_group(self):
+        self.assertEqual(group(["b", "a"]), ["a", "b"])
+"#,
+    )
+    .unwrap();
+    app.add_test(
+        &meta,
+        NewTest {
+            text: "grouping unit test".into(),
+            node: Some("N-001".into()),
+            verifies: vec!["FR-001".into()],
+            scenarios: vec!["FR-001-S01".into()],
+            runner: RunnerKind::Unittest,
+            file: Some("tests/test_grouping.py".into()),
+            selector: None,
+            external: false,
+            custom_argv: vec![],
+        },
+    )
+    .unwrap();
+
+    let (_, red) = app.red(&review, "TEST-001").unwrap();
+    assert_ne!(red.exit_code, 0);
+    app.start(&object, "N-001").unwrap();
+    app.produce(&object, "N-001").unwrap();
+    fs::write(
+        root.join("app.py"),
+        "def group(items):\n    return sorted(items)\n",
+    )
+    .unwrap();
+    let (_, green) = app.observe(&review, "TEST-001").unwrap();
+    assert_eq!(green.exit_code, 0);
+
+    fs::write(
+        root.join("dist/mutation.json"),
+        r#"{"frs":["FR-001"],"mutants":[{"file":"app.py","line":2,"status":"killed"}]}"#,
+    )
+    .unwrap();
+    app.semantic_record(&review, "dist/mutation.json").unwrap();
+    fs::write(
+        root.join("dist/mutation-red.json"),
+        r#"{"frs":["FR-001"],"mutants":[{"file":"app.py","line":2,"status":"survived"}]}"#,
+    )
+    .unwrap();
+    app.semantic_record(&review, "dist/mutation-red.json")
+        .unwrap();
+    let red_semantic = app.check().unwrap();
+    assert!(!red_semantic.ok);
+    assert!(
+        red_semantic
+            .failures
+            .iter()
+            .any(|item| { item.rule == "R16" && item.detail.contains("unreviewed survivors") })
+    );
+    fs::write(
+        root.join("dist/mutation-green.json"),
+        r#"{"frs":["FR-001"],"mutants":[{"file":"app.py","line":2,"status":"killed"}]}"#,
+    )
+    .unwrap();
+    app.semantic_record(&review, "dist/mutation-green.json")
+        .unwrap();
+    fs::write(root.join("reviews/N-001.md"), "节点: N-001\n结论: PASS\n").unwrap();
+    app.review(&review, "N-001", Verdict::Pass, "reviews/N-001.md")
+        .unwrap();
+    app.set_delivery(
+        &meta,
+        DeliveryDefinition {
+            final_artifacts: vec!["app.py".into()],
+            global_acceptance: vec!["FR-001 verified".into()],
+            ..DeliveryDefinition::default()
+        },
+    )
+    .unwrap();
+    assert!(app.check().unwrap().ok);
+    app.deliver(&operator).unwrap();
+
+    fs::write(
+        root.join("app.py"),
+        "def group(items):\n    return sorted(items, key=lambda value: value)\n",
+    )
+    .unwrap();
+    let stale = app.check().unwrap();
+    assert!(!stale.ok);
+    assert!(stale.failures.iter().any(|item| item.rule == "R14"));
+    assert!(stale.failures.iter().any(|item| item.rule == "R16"));
+
+    let (_, refreshed) = app.observe(&review, "TEST-001").unwrap();
+    assert_eq!(refreshed.exit_code, 0);
+    fs::write(
+        root.join("dist/mutation-2.json"),
+        r#"{"frs":["FR-001"],"mutants":[{"file":"app.py","line":2,"status":"killed"}]}"#,
+    )
+    .unwrap();
+    app.semantic_record(&review, "dist/mutation-2.json")
+        .unwrap();
+    app.review(&review, "N-001", Verdict::Pass, "reviews/N-001.md")
+        .unwrap();
+    let refreshed_report = app.check().unwrap();
+    assert!(refreshed_report.ok, "{refreshed_report:?}");
+    let status = app.status().unwrap();
+    assert_eq!(status["run_status"], "delivered");
+}
+
+#[test]
+fn docs_vertical_slice_uses_tree_bound_exemption() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let app = App::open(root);
+    let meta = actor(ActorRole::Meta, "meta-1");
+    let object = actor(ActorRole::Object, "object-1");
+    let review = actor(ActorRole::Review, "review-1");
+    let operator = actor(ActorRole::Operator, "operator-1");
+
+    app.init("write guide", RunKind::Docs, Profile::Standard)
+        .unwrap();
+    app.add_requirement(&meta, "The guide SHALL explain setup", "P1")
+        .unwrap();
+    app.clarify_requirement(&meta, "FR-001", "Which setup?", "Local setup")
+        .unwrap();
+    app.add_scenario(
+        &meta,
+        "FR-001",
+        "a new user",
+        "following the guide",
+        "starts locally",
+    )
+    .unwrap();
+    app.add_node(
+        &meta,
+        "Write setup guide",
+        vec!["FR-001".into()],
+        Some("GUIDE.md".into()),
+        vec![],
+    )
+    .unwrap();
+    fs::write(root.join("GUIDE.md"), "# Setup\n").unwrap();
+    app.start(&object, "N-001").unwrap();
+    app.produce(&object, "N-001").unwrap();
+    fs::create_dir_all(root.join("reviews")).unwrap();
+    fs::write(root.join("reviews/N-001.md"), "节点: N-001\n结论: PASS\n").unwrap();
+    app.review(&review, "N-001", Verdict::Pass, "reviews/N-001.md")
+        .unwrap();
+    app.semantic_exempt(
+        &review,
+        vec!["FR-001".into()],
+        "documentation-only",
+        "docs-owner",
+    )
+    .unwrap();
+    app.set_delivery(
+        &meta,
+        DeliveryDefinition {
+            final_artifacts: vec!["GUIDE.md".into()],
+            global_acceptance: vec!["guide reviewed".into()],
+            ..DeliveryDefinition::default()
+        },
+    )
+    .unwrap();
+    assert!(app.check().unwrap().ok);
+    app.deliver(&operator).unwrap();
+}
+
+#[test]
+fn object_cannot_self_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::open(dir.path());
+    app.init("demo", RunKind::Docs, Profile::Light).unwrap();
+    fs::write(dir.path().join("review.md"), "PASS").unwrap();
+    let error = app
+        .review(
+            &actor(ActorRole::Object, "object-1"),
+            "N-001",
+            Verdict::Pass,
+            "review.md",
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("cannot"));
+}

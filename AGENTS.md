@@ -1,0 +1,25 @@
+# goodtime-spec development law
+
+## Architecture invariants
+
+1. One native runtime. Never invoke `goodtime-go` or `specd` CLIs.
+2. `run.nexus` stores declarations; the hash-chained event log stores facts.
+3. Workflow status and assurance status are separate derived projections.
+4. Every mutation crosses `Store::commit_expected` with optimistic conflict detection.
+5. Writes are journaled, fsynced, atomically renamed, and recoverable.
+6. Evidence is bound to a workspace tree digest. Code movement makes it stale.
+7. Objects cannot review or attach evidence for their own work.
+8. High-impact actions require exact actor-bound approval.
+9. Validation fails closed. A broken post-check never permits a commit.
+10. Markdown is a view or review artifact, never workflow state.
+
+## Verification
+
+Before every commit:
+
+```bash
+./tools/verify.sh
+```
+
+The script is the single definition of verified: formatting, Clippy with warnings
+denied, and the full workspace test suite.

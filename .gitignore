@@ -1,0 +1,5 @@
+/target/
+/.goodtime/
+/.goodtime.lock
+*.log
+.DS_Store

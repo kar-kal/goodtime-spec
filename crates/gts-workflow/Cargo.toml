@@ -1,0 +1,11 @@
+[package]
+name = "gts-workflow"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+gts-model = { path = "../gts-model" }
+serde.workspace = true
+thiserror.workspace = true

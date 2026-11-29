@@ -1,0 +1,632 @@
+//! Workspace tree anchors, test execution, and assurance projections.
+
+use gts_model::{
+    EventBody, EventLog, ObservationData, RunGraph, RunnerKind, SemanticKind, TestDecl, Verdict,
+};
+use gts_workflow::{NodeStatus, Projection, project};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::process::Command;
+
+const EXCLUDED_DIRS: &[&str] = &[
+    ".git",
+    ".goodtime",
+    "target",
+    ".venv",
+    "node_modules",
+    "dist",
+    "build",
+    "reviews",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "__pycache__",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TreeSnapshot {
+    pub tree_sha256: String,
+    pub files: BTreeMap<String, String>,
+    pub commit: Option<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum EvidenceError {
+    #[error("{0}")]
+    Io(String),
+    #[error("{0}")]
+    Model(#[from] gts_model::ModelError),
+    #[error("{0}")]
+    Workflow(#[from] gts_workflow::WorkflowError),
+    #[error("project files changed during test execution: {0}")]
+    TreeChanged(String),
+    #[error("runner failed to start: {0}")]
+    Runner(String),
+}
+
+pub fn capture_tree(root: &Path) -> Result<TreeSnapshot, EvidenceError> {
+    let root = root
+        .canonicalize()
+        .map_err(|error| EvidenceError::Io(error.to_string()))?;
+    let mut paths = BTreeSet::new();
+    let in_git = git(&root, &["rev-parse", "--is-inside-work-tree"]).is_some();
+    if in_git {
+        if let Some(output) = git(
+            &root,
+            &[
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+            ],
+        ) {
+            for raw in output
+                .split(|byte| *byte == 0)
+                .filter(|item| !item.is_empty())
+            {
+                paths.insert(String::from_utf8_lossy(raw).into_owned());
+            }
+        }
+    } else {
+        collect_walk(&root, &root, &mut paths)?;
+    }
+    let mut files = BTreeMap::new();
+    for rel in paths {
+        if excluded(&rel) {
+            continue;
+        }
+        let path = root.join(&rel);
+        if path.is_symlink() {
+            let target = std::fs::read_link(&path)
+                .map_err(|error| EvidenceError::Io(format!("{rel}: {error}")))?;
+            files.insert(
+                rel,
+                format!(
+                    "link:{}",
+                    gts_model::sha256_hex(target.as_os_str().as_encoded_bytes())
+                ),
+            );
+        } else if path.is_file() {
+            let bytes = std::fs::read(&path)
+                .map_err(|error| EvidenceError::Io(format!("{rel}: {error}")))?;
+            files.insert(rel, gts_model::sha256_hex(&bytes));
+        }
+    }
+    let mut hasher = sha2::Sha256::new();
+    use sha2::Digest;
+    for (path, hash) in &files {
+        hasher.update(path.as_bytes());
+        hasher.update([0]);
+        hasher.update(hash.as_bytes());
+        hasher.update([0]);
+    }
+    let digest = format!("{:x}", hasher.finalize());
+    let commit = git(&root, &["rev-parse", "--verify", "HEAD"])
+        .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string());
+    Ok(TreeSnapshot {
+        tree_sha256: digest,
+        files,
+        commit,
+    })
+}
+
+pub fn file_hash(root: &Path, file: &str) -> Result<String, EvidenceError> {
+    let path = root.join(file);
+    let bytes =
+        std::fs::read(&path).map_err(|error| EvidenceError::Io(format!("{file}: {error}")))?;
+    Ok(gts_model::sha256_hex(&bytes))
+}
+
+pub fn argv_for(test: &TestDecl) -> Result<Vec<String>, EvidenceError> {
+    let file = test.file.clone().unwrap_or_default();
+    match test.runner {
+        RunnerKind::Unittest => {
+            let python = python();
+            match &test.selector {
+                Some(selector) => {
+                    let module = module_path(&file);
+                    match module {
+                        Some(module) => Ok(vec![
+                            python,
+                            "-m".into(),
+                            "unittest".into(),
+                            format!("{module}.{selector}"),
+                        ]),
+                        None => Ok(vec![
+                            python,
+                            "-m".into(),
+                            "unittest".into(),
+                            "-k".into(),
+                            selector.clone(),
+                            file,
+                        ]),
+                    }
+                }
+                None => Ok(vec![python, "-m".into(), "unittest".into(), file]),
+            }
+        }
+        RunnerKind::Pytest => {
+            let python = python();
+            let target = match &test.selector {
+                Some(selector) => format!("{file}::{selector}"),
+                None => file,
+            };
+            Ok(vec![
+                python,
+                "-m".into(),
+                "pytest".into(),
+                "-q".into(),
+                target,
+            ])
+        }
+        RunnerKind::Go => {
+            let parent = Path::new(&file)
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default();
+            let package = if parent.as_os_str().is_empty() {
+                "./".into()
+            } else {
+                format!("./{}", parent.display())
+            };
+            let mut argv = vec!["go".into(), "test".into(), package];
+            if let Some(selector) = &test.selector {
+                argv.extend(["-run".into(), format!("^{selector}$")]);
+            }
+            Ok(argv)
+        }
+        RunnerKind::Node => {
+            let mut argv = vec!["node".into(), "--test".into(), file];
+            if let Some(selector) = &test.selector {
+                argv.push(format!("--test-name-pattern={selector}"));
+            }
+            Ok(argv)
+        }
+        RunnerKind::Custom => Ok(test.custom_argv.clone()),
+    }
+}
+
+pub fn run_test(
+    root: &Path,
+    graph: &RunGraph,
+    test_id: &str,
+) -> Result<ObservationData, EvidenceError> {
+    let test = graph.test(test_id).ok_or_else(|| {
+        EvidenceError::Model(gts_model::ModelError::Invalid(format!(
+            "unknown test {test_id}"
+        )))
+    })?;
+    let argv = argv_for(test)?;
+    let before = capture_tree(root)?;
+    let output = Command::new(&argv[0])
+        .args(&argv[1..])
+        .current_dir(root)
+        .output()
+        .map_err(|error| EvidenceError::Runner(error.to_string()))?;
+    let after = capture_tree(root)?;
+    if before.tree_sha256 != after.tree_sha256 {
+        return Err(EvidenceError::TreeChanged(diff(&before, &after)));
+    }
+    let mut stdout = output.stdout;
+    let mut stderr = output.stderr;
+    let mut combined = Vec::new();
+    combined.append(&mut stdout);
+    combined.append(&mut stderr);
+    Ok(ObservationData {
+        test: test.id.clone(),
+        argv,
+        exit_code: output.status.code().unwrap_or(-1),
+        tree_sha256: before.tree_sha256,
+        file_sha256: test
+            .file
+            .as_ref()
+            .map(|file| file_hash(root, file))
+            .transpose()?,
+        output_sha256: gts_model::sha256_hex(&combined),
+        commit: before.commit,
+        dirty: before.files,
+        scenarios_sha256: Some(scenario_hash(graph, test)?),
+    })
+}
+
+pub fn scenario_hash(graph: &RunGraph, test: &TestDecl) -> Result<String, EvidenceError> {
+    let mut scenarios = Vec::new();
+    for requirement in &graph.requirements {
+        for scenario in &requirement.scenarios {
+            if test.scenarios.contains(&scenario.id) {
+                scenarios.push(serde_json::json!({
+                    "id": scenario.id,
+                    "given": scenario.given,
+                    "when": scenario.when,
+                    "then": scenario.then,
+                }));
+            }
+        }
+    }
+    let bytes =
+        serde_json::to_vec(&scenarios).map_err(|error| EvidenceError::Io(error.to_string()))?;
+    Ok(gts_model::sha256_hex(&bytes))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuleVerdict {
+    pub rule: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CheckReport {
+    pub ok: bool,
+    pub run_status: String,
+    pub tree_sha256: String,
+    pub failures: Vec<RuleVerdict>,
+    pub warnings: Vec<RuleVerdict>,
+}
+
+pub fn assess(
+    graph: &RunGraph,
+    events: &EventLog,
+    root: &Path,
+) -> Result<CheckReport, EvidenceError> {
+    graph.validate()?;
+    let workflow: Projection = project(graph, events)?;
+    let tree = capture_tree(root)?;
+    let mut failures = Vec::new();
+    let mut warnings = Vec::new();
+    let mut observations = BTreeMap::new();
+    let mut reds = BTreeMap::new();
+    let mut reviews = BTreeMap::new();
+    let mut approvals = BTreeSet::new();
+
+    for event in &events.events {
+        match &event.body {
+            EventBody::Observation(data) => {
+                observations.insert(data.test.clone(), data);
+            }
+            EventBody::RedObservation(data) => {
+                reds.insert(data.test.clone(), data);
+            }
+            EventBody::Review {
+                node,
+                verdict,
+                report,
+                report_sha256,
+                ..
+            } => {
+                reviews.insert(node.clone(), (verdict, report, report_sha256));
+            }
+            EventBody::Approved { gate, .. } => {
+                approvals.insert(gate.clone());
+            }
+            _ => {}
+        }
+    }
+
+    for requirement in &graph.requirements {
+        if !requirement.clarified {
+            failures.push(rule("R3", format!("{} is not clarified", requirement.id)));
+        }
+        if requirement.scenarios.is_empty() {
+            failures.push(rule("R3", format!("{} has no scenarios", requirement.id)));
+        }
+        let nodes: Vec<_> = graph
+            .nodes
+            .iter()
+            .filter(|node| node.implements.contains(&requirement.id))
+            .collect();
+        if nodes.is_empty() {
+            failures.push(rule(
+                "R4",
+                format!("{} has no implementing node", requirement.id),
+            ));
+        }
+        for scenario in &requirement.scenarios {
+            let tests: Vec<_> = graph
+                .tests
+                .iter()
+                .filter(|test| test.scenarios.contains(&scenario.id))
+                .collect();
+            if graph.run.kind == gts_model::RunKind::Code && tests.is_empty() {
+                failures.push(rule("R15", format!("{} has no covering test", scenario.id)));
+            }
+        }
+    }
+
+    for node in &graph.nodes {
+        if workflow.status(&node.id) != Some(NodeStatus::Passed) {
+            failures.push(rule("R10", format!("{} has not passed", node.id)));
+        }
+        let Some((verdict, report, hash)) = reviews.get(&node.id) else {
+            failures.push(rule("R8", format!("{} has no passing review", node.id)));
+            continue;
+        };
+        if **verdict != Verdict::Pass {
+            failures.push(rule("R8", format!("{} latest review failed", node.id)));
+            continue;
+        }
+        match read_workspace_file(root, report) {
+            Ok(bytes) if gts_model::sha256_hex(&bytes) == **hash => {}
+            Ok(_) => failures.push(rule("R8", format!("{} review hash drifted", node.id))),
+            Err(error) => failures.push(rule(
+                "R8",
+                format!("{} review unreadable: {error}", node.id),
+            )),
+        }
+    }
+
+    if graph.run.kind == gts_model::RunKind::Code {
+        for test in &graph.tests {
+            if test.node.is_none() && !test.external {
+                failures.push(rule("R4", format!("{} has no implementing node", test.id)));
+            }
+            let argv = argv_for(test)?;
+            let current_file = test
+                .file
+                .as_ref()
+                .map(|file| file_hash(root, file))
+                .transpose()?;
+            let Some(red) = reds.get(&test.id) else {
+                failures.push(rule("R17", format!("{} has no red evidence", test.id)));
+                continue;
+            };
+            if red.exit_code == 0 {
+                failures.push(rule("R17", format!("{} red evidence is green", test.id)));
+            }
+            if red.argv != argv || red.file_sha256 != current_file {
+                failures.push(rule(
+                    "R17",
+                    format!(
+                        "{} red evidence no longer matches its verifier or file",
+                        test.id
+                    ),
+                ));
+            }
+            let Some(observation) = observations.get(&test.id) else {
+                failures.push(rule("R7", format!("{} has no observation", test.id)));
+                continue;
+            };
+            if observation.exit_code != 0 {
+                failures.push(rule("R7", format!("{} latest observation is red", test.id)));
+            }
+            if observation.tree_sha256 != tree.tree_sha256 {
+                failures.push(rule("R14", format!("{} evidence is stale", test.id)));
+            }
+            if observation.argv != argv {
+                failures.push(rule("R14", format!("{} verifier changed", test.id)));
+            }
+            if let Some(file) = &test.file {
+                if observation.file_sha256.as_deref() != Some(file_hash(root, file)?.as_str()) {
+                    failures.push(rule("R14", format!("{} test file changed", test.id)));
+                }
+            }
+        }
+    }
+
+    let required_kind = match graph.run.kind {
+        gts_model::RunKind::Code => SemanticKind::Mutation,
+        gts_model::RunKind::Docs => SemanticKind::Exemption,
+    };
+    for requirement in &graph.requirements {
+        let latest = events.events.iter().rev().find(|event| {
+            matches!(
+                &event.body,
+                EventBody::Semantic { frs, .. } if frs.contains(&requirement.id)
+            )
+        });
+        let Some(event) = latest else {
+            failures.push(rule(
+                "R16",
+                format!("{} has no current semantic evidence", requirement.id),
+            ));
+            continue;
+        };
+        let EventBody::Semantic {
+            kind,
+            frs,
+            tree_sha256,
+            report_sha256,
+            report,
+            ..
+        } = &event.body
+        else {
+            continue;
+        };
+        if *kind != required_kind {
+            failures.push(rule("R16", "semantic kind does not match run kind"));
+        } else if *tree_sha256 != tree.tree_sha256 {
+            failures.push(rule("R16", "semantic evidence is stale"));
+        } else if *kind == SemanticKind::Mutation {
+            match read_workspace_file(root, report) {
+                Err(error) => {
+                    failures.push(rule("R16", format!("semantic report unreadable: {error}")))
+                }
+                Ok(bytes) if gts_model::sha256_hex(&bytes) != *report_sha256 => {
+                    failures.push(rule("R16", "semantic report hash drifted"));
+                }
+                Ok(bytes) => match serde_json::from_slice::<SemanticReportFile>(&bytes) {
+                    Err(error) => {
+                        failures.push(rule("R16", format!("semantic report malformed: {error}")))
+                    }
+                    Ok(parsed) if parsed.frs != *frs => {
+                        failures.push(rule("R16", "semantic report requirements changed"));
+                    }
+                    Ok(parsed)
+                        if parsed
+                            .mutants
+                            .iter()
+                            .any(|mutant| mutant.status != "killed") =>
+                    {
+                        failures.push(rule(
+                            "R16",
+                            "semantic report has unreviewed survivors or no-tests mutants",
+                        ));
+                    }
+                    Ok(_) => {}
+                },
+            }
+        }
+    }
+
+    for gate in &graph.gates {
+        if !approvals.contains(&gate.id) {
+            failures.push(rule("R12", format!("{} is not approved", gate.id)));
+        }
+    }
+    for artifact in &graph.delivery.final_artifacts {
+        if !root.join(artifact).exists() {
+            failures.push(rule("R10", format!("final artifact missing: {artifact}")));
+        }
+    }
+    if graph.delivery.global_acceptance.is_empty() {
+        warnings.push(rule("R10", "global acceptance is empty"));
+    }
+
+    let ok = failures.is_empty();
+    Ok(CheckReport {
+        ok,
+        run_status: format!("{:?}", workflow.run_status).to_ascii_lowercase(),
+        tree_sha256: tree.tree_sha256,
+        failures,
+        warnings,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+struct SemanticReportFile {
+    frs: Vec<String>,
+    mutants: Vec<SemanticMutant>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SemanticMutant {
+    status: String,
+}
+
+fn read_workspace_file(root: &Path, relative: &str) -> std::result::Result<Vec<u8>, String> {
+    let path = Path::new(relative);
+    if path.is_absolute() {
+        return Err("path must be workspace-relative".into());
+    }
+    let root = root.canonicalize().map_err(|error| error.to_string())?;
+    let canonical = root
+        .join(path)
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if !canonical.starts_with(&root) {
+        return Err("path escapes workspace".into());
+    }
+    std::fs::read(canonical).map_err(|error| error.to_string())
+}
+
+fn rule(id: &str, detail: impl Into<String>) -> RuleVerdict {
+    RuleVerdict {
+        rule: id.into(),
+        ok: false,
+        detail: detail.into(),
+    }
+}
+
+fn git(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .output()
+        .ok()?;
+    output.status.success().then_some(output.stdout)
+}
+
+fn collect_walk(
+    root: &Path,
+    dir: &Path,
+    paths: &mut BTreeSet<String>,
+) -> Result<(), EvidenceError> {
+    for entry in std::fs::read_dir(dir).map_err(|error| EvidenceError::Io(error.to_string()))? {
+        let entry = entry.map_err(|error| EvidenceError::Io(error.to_string()))?;
+        let path = entry.path();
+        let rel = path
+            .strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if path.is_dir() {
+            if !EXCLUDED_DIRS.contains(&entry.file_name().to_string_lossy().as_ref()) {
+                collect_walk(root, &path, paths)?;
+            }
+        } else {
+            paths.insert(rel);
+        }
+    }
+    Ok(())
+}
+
+pub fn evidence_excluded(rel: &str) -> bool {
+    rel == ".goodtime.lock" || rel.split('/').any(|part| EXCLUDED_DIRS.contains(&part))
+}
+
+fn excluded(rel: &str) -> bool {
+    evidence_excluded(rel)
+}
+
+fn diff(before: &TreeSnapshot, after: &TreeSnapshot) -> String {
+    let mut changed = Vec::new();
+    for (path, hash) in &before.files {
+        if after.files.get(path) != Some(hash) {
+            changed.push(path.clone());
+        }
+    }
+    for path in after.files.keys() {
+        if !before.files.contains_key(path) {
+            changed.push(path.clone());
+        }
+    }
+    changed.truncate(8);
+    changed.join(", ")
+}
+
+fn python() -> String {
+    for candidate in ["python3", "python"] {
+        if Command::new(candidate).arg("--version").output().is_ok() {
+            return candidate.into();
+        }
+    }
+    "python3".into()
+}
+
+fn module_path(file: &str) -> Option<String> {
+    let path = Path::new(file);
+    if path.extension().and_then(|ext| ext.to_str()) != Some("py") {
+        return None;
+    }
+    let parts: Vec<String> = path
+        .with_extension("")
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    if parts
+        .iter()
+        .all(|part| part.chars().all(|ch| ch.is_alphanumeric() || ch == '_'))
+    {
+        Some(parts.join("."))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tree_digest_changes_with_content() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "one").unwrap();
+        let first = capture_tree(dir.path()).unwrap();
+        std::fs::write(dir.path().join("a.txt"), "two").unwrap();
+        let second = capture_tree(dir.path()).unwrap();
+        assert_ne!(first.tree_sha256, second.tree_sha256);
+    }
+}

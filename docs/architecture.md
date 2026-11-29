@@ -1,0 +1,29 @@
+# Architecture
+
+`goodtime-spec` is a modular monolith with one binary and one transaction boundary.
+
+## Crates
+
+- `gts-model`: declarations, typed events, hash-chain primitives, graph validation.
+- `gts-nexus`: strict parser and deterministic serializer for `run.nexus`.
+- `gts-capability`: role/action authorization at the execution boundary.
+- `gts-workflow`: event replay and node/run status projections.
+- `gts-evidence`: tree snapshots, test execution, freshness and assurance checks.
+- `gts-store`: advisory locking, optimistic concurrency, journaling and atomic IO.
+- `gts-app`: use cases and policy; the only workflow authority.
+- `gts-cli`: argument translation and exit-code mapping.
+
+## Truth model
+
+| Fact | Owner |
+|---|---|
+| Requirements, scenarios, nodes, tests, gates | `run.nexus` |
+| Workflow history | event log |
+| Test observations | event log |
+| Semantic measurements | event log + external report |
+| Review reports | workspace artifact + event hash |
+| Current node status | `gts-workflow` projection |
+| Current assurance | `gts-evidence` projection |
+| Delivery | intersection of workflow, assurance, review, gates and artifacts |
+
+No command stores a second copy of a derived status.

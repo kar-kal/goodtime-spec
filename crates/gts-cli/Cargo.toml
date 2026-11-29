@@ -1,0 +1,19 @@
+[package]
+name = "goodtime-spec"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "gts"
+path = "src/main.rs"
+
+[dependencies]
+gts-app = { path = "../gts-app" }
+gts-evidence = { path = "../gts-evidence" }
+gts-model = { path = "../gts-model" }
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
