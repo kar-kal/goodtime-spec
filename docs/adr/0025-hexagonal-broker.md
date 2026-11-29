@@ -25,7 +25,9 @@ Keep workflow, evidence, authority, and proof policy in Rust application crates.
 Extract narrow ports for host lifecycle, approval, evidence execution, storage,
 artifacts, clock, and notification. Provide a first-class local CLI composition.
 Add an optional long-lived broker for out-of-process platforms; plugins own only
-platform capabilities.
+platform capabilities. Gate 4 acceptance combines architecture-boundary tests,
+fake-platform contract tests, and one real reference adapter; a second real
+platform is not required.
 
 ## Assumptions
 
@@ -49,7 +51,7 @@ platform capabilities.
 | V-3 | Fake platform drives lifecycle through broker | Contract test | broker tests | PASS |
 | V-4 | Broker delegates policy to application core | Dependency review | gts-broker imports | PASS |
 | V-5 | Plugin capabilities are negotiated and fail closed | Protocol test | broker tests | PASS |
-| V-6 | Second platform requires no core policy change | Fake/local parity test | broker tests | PASS |
+| V-6 | Adding a platform requires no core policy change | Architecture and fake/local parity review | architecture tests; broker tests; OpenCode source scan and live conformance | PASS |
 
 ## Revisit triggers
 

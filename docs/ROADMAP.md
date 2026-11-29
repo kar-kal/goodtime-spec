@@ -52,7 +52,7 @@ facts; crash matrix leaves recoverable or explicitly terminal states.
 
 No-go: verification requires trusting the same process that produced the claim.
 
-## Gate 4 — Platform neutrality (in progress)
+## Gate 4 — Platform neutrality (passed)
 
 ### Gate 4A — Protocol and broker (passed)
 
@@ -68,16 +68,28 @@ No-go: verification requires trusting the same process that produced the claim.
 - Permission, exact approval, report attestation and opt-in evidence callbacks (implemented).
 - Live OpenCode 2.4.2 conformance with an isolated local mock provider (implemented).
 
-Exit evidence: adapter typecheck and unit tests, real Rust broker lifecycle tests,
-`npm run test:live`, and `./tools/verify.sh`.
-
-### Gate 4C — Execution backends and assurance providers (next)
-
-- Replaceable local/remote execution.
-- Third-party evidence providers.
-- Sandbox or signing if required by the threat model.
-
-Exit evidence: two platforms execute the same policy without policy duplication;
-live conformance suite passes.
+Exit evidence: architecture-boundary tests, fake-platform broker contracts,
+adapter typecheck and unit tests, real Rust broker lifecycle tests,
+`npm run test:live`, and `./tools/verify.sh`. One real reference platform is
+sufficient; a second real platform is not an exit requirement.
 
 No-go: adding a platform requires changing workflow rules.
+
+## Gate 5 — Production hardening (next)
+
+- Self-host a real milestone through `gts` declarations, roles, evidence, review, delivery, and bundle export.
+- Bound ordinary test execution with timeout and cancellation.
+- Triage upstream dependency advisories and harden release packaging.
+- Extend durability evidence or explicitly retain the process-crash-only claim.
+- Add bundle signing, artifact retention, and compression/streaming where required by the threat model.
+
+Exit evidence: a self-hosted run delivers and verifies independently; hung tests
+terminate without committing evidence; release and dependency checks are recorded.
+
+## Future work
+
+- Replaceable local/remote execution backends.
+- Third-party assurance providers.
+- Sandbox or signing for higher-risk execution.
+- Generic research/operation profiles.
+- Additional real platform adapters when a concrete need appears.

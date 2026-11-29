@@ -48,19 +48,20 @@ separates what is proven now from what is merely intended.
 | Bundles are unsigned | Whole-bundle rewrite lacks an external trust anchor | signature or notarization support |
 | Bundle export copies full trees | Large repositories produce large bundles | compression or streaming export |
 | Test runners lack timeout/cancellation | A hung test can block the runtime; semantic gates are already bounded | bounded test execution and cancellation tests |
-| Core lifecycle does not directly control OS processes | The OpenCode adapter delegates interruption to platform session APIs; other backends may differ | second-platform process-control conformance |
+| Core lifecycle does not directly control OS processes | The OpenCode adapter delegates interruption to platform session APIs; additional backends may differ | backend-specific cancellation conformance as backends are added |
 
 ## Decisions not yet validated
 
 - Mutation algorithm correctness remains outside the runtime; only execution provenance and report shape are validated.
-- Second-platform protocol conformance.
+- Additional real platform adapters are optional and not a Gate 4 exit requirement.
 - Generic research/operation profiles.
 
 These remain OPEN and must not be presented as existing capabilities.
 
 ## Next gate
 
-Gate 4B is complete. The OpenCode reference adapter passes unit, broker, and
-live mock-provider conformance checks. Gate 4C next adds replaceable execution
-backends and assurance providers; Gate 4 remains open until a second platform
-executes the same policy without core changes.
+Gate 4 is complete under the revised acceptance: architecture-boundary tests,
+fake-platform broker contracts, and the OpenCode reference adapter with live
+mock-provider conformance. Gate 5 next focuses on production hardening, beginning
+with self-hosting and bounded test execution. Additional platforms, execution
+backends, and assurance providers remain optional future work.

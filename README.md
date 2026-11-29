@@ -22,7 +22,9 @@ vertical slice:
 - atomic storage, crash recovery and optimistic concurrency;
 - optional OpenCode V2 adapter with real child sessions and live mock-provider conformance.
 
-Generic research/operation profiles remain deferred.
+Gate 4 platform neutrality is complete with OpenCode as the single real reference
+adapter. Production hardening is next; generic research/operation profiles remain
+deferred.
 
 ## Install
 

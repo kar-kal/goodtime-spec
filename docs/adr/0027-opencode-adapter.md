@@ -29,6 +29,8 @@ as `tools.gts.*`. Evidence execution is disabled by default.
 The adapter canonicalizes workspace paths before comparing session locations, so
 platform path aliases cannot bypass the workspace boundary. Review agents are
 configured by the host project rather than assumed to be built into OpenCode.
+OpenCode is the single real reference platform for Gate 4; the fake host provides
+platform-neutral contract coverage.
 
 ## Assumptions
 
