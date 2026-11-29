@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+gts-artifact = { path = "../gts-artifact" }
 gts-model = { path = "../gts-model" }
 gts-workflow = { path = "../gts-workflow" }
 serde.workspace = true

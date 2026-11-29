@@ -246,6 +246,16 @@ class GroupingTest(unittest.TestCase):
         },
     )
     .unwrap();
+    let review_bytes = fs::read(root.join("reviews/N-001.md")).unwrap();
+    let semantic_bytes = fs::read(root.join("dist/mutation-green.json")).unwrap();
+    fs::remove_file(root.join("reviews/N-001.md")).unwrap();
+    fs::remove_file(root.join("dist/mutation-green.json")).unwrap();
+    assert!(
+        app.check().unwrap().ok,
+        "content-addressed artifacts should verify without source paths"
+    );
+    fs::write(root.join("reviews/N-001.md"), review_bytes).unwrap();
+    fs::write(root.join("dist/mutation-green.json"), semantic_bytes).unwrap();
     assert!(app.check().unwrap().ok);
     app.deliver(&operator).unwrap();
 

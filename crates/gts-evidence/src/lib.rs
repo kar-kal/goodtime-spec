@@ -469,6 +469,7 @@ pub struct SemanticAssessment {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CheckReport {
+    pub projection_version: String,
     pub ok: bool,
     pub run_status: String,
     pub tree_sha256: String,
@@ -625,12 +626,11 @@ pub fn assess(
                 format!("{} lacks enough current-tree passing reviews", node.id),
             ));
         }
-        match read_workspace_file(root, report) {
-            Ok(bytes) if gts_model::sha256_hex(&bytes) == **hash => {}
-            Ok(_) => failures.push(rule("R8", format!("{} review hash drifted", node.id))),
+        match read_evidence_artifact(root, report, hash) {
+            Ok(_) => {}
             Err(error) => failures.push(rule(
                 "R8",
-                format!("{} review unreadable: {error}", node.id),
+                format!("{} review unreadable or corrupt: {error}", node.id),
             )),
         }
     }
@@ -718,12 +718,9 @@ pub fn assess(
         } else if *tree_sha256 != tree.tree_sha256 {
             failures.push(rule("R16", "semantic evidence is stale"));
         } else if *kind == SemanticKind::Mutation {
-            match read_workspace_file(root, report) {
+            match read_evidence_artifact(root, report, report_sha256) {
                 Err(error) => {
                     failures.push(rule("R16", format!("semantic report unreadable: {error}")))
-                }
-                Ok(bytes) if gts_model::sha256_hex(&bytes) != *report_sha256 => {
-                    failures.push(rule("R16", "semantic report hash drifted"));
                 }
                 Ok(bytes) => match serde_json::from_slice::<SemanticReportFile>(&bytes) {
                     Err(error) => {
@@ -810,6 +807,7 @@ pub fn assess(
 
     let ok = failures.is_empty();
     Ok(CheckReport {
+        projection_version: gts_model::PROJECTION_VERSION.into(),
         ok,
         run_status: format!("{:?}", workflow.run_status).to_ascii_lowercase(),
         tree_sha256: tree.tree_sha256,
@@ -921,11 +919,8 @@ fn semantic_assessments(
         let mut survivors = 0;
         let mut unresolved = 0;
         if *kind == SemanticKind::Mutation {
-            match read_workspace_file(root, report) {
+            match read_evidence_artifact(root, report, report_sha256) {
                 Err(error) => problems.push(format!("report unreadable: {error}")),
-                Ok(bytes) if gts_model::sha256_hex(&bytes) != *report_sha256 => {
-                    problems.push("report hash drifted".into());
-                }
                 Ok(bytes) => match serde_json::from_slice::<SemanticReportFile>(&bytes) {
                     Err(error) => problems.push(format!("report malformed: {error}")),
                     Ok(parsed) if parsed.frs != *frs => {
@@ -1000,6 +995,22 @@ struct SemanticReportFile {
 struct SemanticMutant {
     mutant: String,
     status: String,
+}
+
+pub fn read_evidence_artifact(
+    root: &Path,
+    relative: &str,
+    expected_hash: &str,
+) -> std::result::Result<Vec<u8>, String> {
+    if let Ok(bytes) = read_workspace_file(root, relative) {
+        if gts_model::sha256_hex(&bytes) == expected_hash {
+            return Ok(bytes);
+        }
+    }
+    gts_artifact::ArtifactStore::new(root)
+        .get(expected_hash)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "artifact not found".into())
 }
 
 fn read_workspace_file(root: &Path, relative: &str) -> std::result::Result<Vec<u8>, String> {

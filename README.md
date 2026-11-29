@@ -179,6 +179,18 @@ gts cycle close --reason complete --actor operator --actor-session operator-1
 Strict runs require two distinct passing reviewers. Use `--operation-id` for
 retryable mutations; identical replays return the original events.
 
+## Independent proof bundles
+
+```bash
+gts export --output dist/proof
+gts verify-bundle dist/proof --json
+```
+
+Bundles contain declarations, event history, the in-scope workspace, content-
+addressed evidence artifacts, and a manifest binding the tree digest, Merkle
+root, event head, and projection version. Verification is offline and never
+reads the live workspace.
+
 ## Diagnostics
 
 ```bash

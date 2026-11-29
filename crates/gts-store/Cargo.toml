@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "gts-store-crash-helper"
+path = "src/bin/crash_helper.rs"
+
 [dependencies]
 gts-model = { path = "../gts-model" }
 gts-nexus = { path = "../gts-nexus" }

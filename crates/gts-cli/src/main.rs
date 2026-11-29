@@ -36,6 +36,13 @@ enum Command {
         #[arg(long)]
         backup: bool,
     },
+    Export {
+        #[arg(long)]
+        output: PathBuf,
+    },
+    VerifyBundle {
+        bundle: PathBuf,
+    },
     Req {
         #[command(subcommand)]
         command: ReqCommand,
@@ -581,6 +588,19 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
         }
         Command::Migrate { dry_run, backup } => {
             emit(cli.json, &app.migrate(*dry_run, *backup).map_err(map_app)?)?;
+        }
+        Command::Export { output } => {
+            emit(cli.json, &app.export_bundle(output).map_err(map_app)?)?;
+        }
+        Command::VerifyBundle { bundle } => {
+            let report = app.verify_bundle(bundle).map_err(map_app)?;
+            emit(cli.json, &report)?;
+            if !report.ok {
+                return Err(CliError {
+                    code: 1,
+                    message: String::new(),
+                });
+            }
         }
         Command::Req { command } => match command {
             ReqCommand::Add {

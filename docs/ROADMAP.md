@@ -40,19 +40,19 @@ tests.
 
 No-go: a role can exceed its authority or a retry duplicates a fact.
 
-## Gate 3 — Proof infrastructure (next)
+## Gate 3 — Proof infrastructure (passed)
 
-- Content-addressed evidence artifacts.
-- Merkle snapshots and independent verification mode.
-- Deterministic replay and projection versioning.
-- Real process-crash fault injection.
+- Content-addressed evidence artifacts (implemented).
+- Merkle snapshots and independent verification bundles (implemented).
+- Deterministic replay and projection versioning (implemented).
+- Real process-crash fault injection (implemented for process exit; power-loss remains open).
 
 Exit evidence: independent verifier reproduces delivery verdicts from exported
 facts; crash matrix leaves recoverable or explicitly terminal states.
 
 No-go: verification requires trusting the same process that produced the claim.
 
-## Gate 4 — Platform neutrality
+## Gate 4 — Platform neutrality (next)
 
 - Versioned host protocol and broker.
 - OpenCode reference adapter.

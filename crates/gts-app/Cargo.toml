@@ -6,9 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+gts-artifact = { path = "../gts-artifact" }
 gts-capability = { path = "../gts-capability" }
 gts-evidence = { path = "../gts-evidence" }
 gts-model = { path = "../gts-model" }
+gts-proof = { path = "../gts-proof" }
 gts-migration = { path = "../gts-migration" }
 gts-nexus = { path = "../gts-nexus" }
 gts-store = { path = "../gts-store" }

@@ -20,6 +20,12 @@
     reservations through RAII.
 14. Review aggregation, session lifecycle, and delivery are projected from events.
 15. Retryable mutations carry operation ids; replay must not duplicate facts.
+16. Evidence artifacts are content-addressed; verification never trusts a mutable
+    path whose bytes do not match the recorded hash.
+17. Assessments and bundles carry an explicit projection version.
+18. Delivery bundles bind graph, events, tree, Merkle root, and artifacts.
+19. Durability claims are limited to tested process-crash behavior until power-loss
+    evidence exists.
 
 ## Verification
 

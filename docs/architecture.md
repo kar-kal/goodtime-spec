@@ -11,6 +11,8 @@
 - `gts-evidence`: tree snapshots, test execution, freshness and assurance checks.
 - `gts-store`: advisory locking, optimistic concurrency, journaling and atomic IO.
 - `gts-migration`: explicit schema planning and evidence-preserving upgrades.
+- `gts-artifact`: content-addressed evidence storage.
+- `gts-proof`: Merkle snapshots and bundle manifests.
 - `gts-app`: use cases and policy; the only workflow authority.
 - `gts-cli`: argument translation and exit-code mapping.
 

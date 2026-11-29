@@ -199,12 +199,16 @@ impl Store {
         };
         let journal_text = serde_json::to_vec_pretty(&journal)?;
         atomic_write(&journal_path, &journal_text)?;
+        maybe_crash("after-journal");
         atomic_write(&run_path, journal.run_nexus.as_bytes())?;
+        maybe_crash("after-run");
         atomic_write(&events_path, journal.events_ndjson.as_bytes())?;
+        maybe_crash("after-events");
         if journal_path.exists() {
             std::fs::remove_file(&journal_path)
                 .map_err(|error| StoreError::Io(error.to_string()))?;
         }
+        maybe_crash("after-journal-remove");
         sync_dir(run_path.parent().unwrap())?;
         Ok(())
     }
@@ -301,6 +305,12 @@ pub fn parse_events(text: &str, run_id: &str) -> Result<EventLog, StoreError> {
         run_id: run_id.into(),
         events,
     })
+}
+
+fn maybe_crash(point: &str) {
+    if std::env::var_os("GTS_CRASH_POINT").as_deref() == Some(std::ffi::OsStr::new(point)) {
+        std::process::exit(99);
+    }
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {

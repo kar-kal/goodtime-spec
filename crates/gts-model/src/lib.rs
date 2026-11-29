@@ -8,6 +8,7 @@ use std::fmt;
 
 pub const RUN_SCHEMA: &str = "goodtime-spec/run/v1";
 pub const EVENT_SCHEMA: &str = "goodtime-spec/events/v2";
+pub const PROJECTION_VERSION: &str = "1";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {

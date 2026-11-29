@@ -1,6 +1,8 @@
 [workspace]
 members = [
   "crates/gts-model",
+  "crates/gts-artifact",
+  "crates/gts-proof",
   "crates/gts-nexus",
   "crates/gts-capability",
   "crates/gts-workflow",

@@ -1,11 +1,13 @@
 //! Application policy: every mutation crosses one validated transaction boundary.
 
+use gts_artifact::ArtifactStore;
 use gts_capability::{
     Action, CapabilityError, CapabilityKind, CapabilityRegistry, CapabilityRequest,
     CapabilityReservation, authorize,
 };
 use gts_evidence::{
-    CheckReport, argv_for, assess, capture_tree_scoped, file_hash, run_command, run_test,
+    CheckReport, RuleVerdict, argv_for, assess, capture_tree_scoped, file_hash,
+    read_evidence_artifact, run_command, run_test,
 };
 use gts_model::{
     ActorIdentity, DeliveryDefinition, Event, EventBody, EventLog, EvidenceScope, EvidenceStrength,
@@ -43,6 +45,8 @@ pub enum AppError {
     Migration(#[from] gts_migration::MigrationError),
     #[error("{0}")]
     Nexus(#[from] gts_nexus::NexusError),
+    #[error("{0}")]
+    Artifact(#[from] gts_artifact::ArtifactError),
     #[error("workspace changed during operation; retry")]
     Conflict,
 }
@@ -79,6 +83,25 @@ pub struct NextReport {
     pub run_status: RunStatus,
     pub delivery_ok: bool,
     pub actions: Vec<NextAction>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BundleExportReport {
+    pub path: String,
+    pub files: usize,
+    pub artifacts: usize,
+    pub merkle_root: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BundleVerification {
+    pub ok: bool,
+    pub manifest_ok: bool,
+    pub delivery_ok: bool,
+    pub merkle_root: String,
+    pub event_head: Option<String>,
+    pub problems: Vec<String>,
+    pub assessment: CheckReport,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -199,6 +222,252 @@ impl App {
             dry_run: false,
             backup: backup_path.map(|path| path.display().to_string()),
             labels: plan.labels,
+        })
+    }
+
+    pub fn export_bundle(&self, output: &Path) -> Result<BundleExportReport, AppError> {
+        let dest = if output.is_absolute() {
+            output.to_path_buf()
+        } else {
+            self.root.join(output)
+        };
+        if dest.exists() {
+            let empty = dest
+                .read_dir()
+                .map_err(|error| AppError::Io(error.to_string()))?
+                .next()
+                .is_none();
+            if !empty {
+                return Err(reject(format!(
+                    "bundle destination is not empty: {}",
+                    dest.display()
+                )));
+            }
+        }
+        std::fs::create_dir_all(&dest).map_err(|error| AppError::Io(error.to_string()))?;
+        let snapshot = self.snapshot()?;
+        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let (run_path, events_path, _) = self.store.paths();
+        let run_text =
+            std::fs::read_to_string(&run_path).map_err(|error| AppError::Io(error.to_string()))?;
+        let events_text = std::fs::read_to_string(&events_path)
+            .map_err(|error| AppError::Io(error.to_string()))?;
+        let workspace = dest.join("workspace");
+        let state = dest.join("state");
+        let artifacts = dest.join("artifacts/sha256");
+        std::fs::create_dir_all(&workspace).map_err(|error| AppError::Io(error.to_string()))?;
+        std::fs::create_dir_all(&state).map_err(|error| AppError::Io(error.to_string()))?;
+        std::fs::create_dir_all(&artifacts).map_err(|error| AppError::Io(error.to_string()))?;
+        std::fs::write(state.join("run.nexus"), &run_text)
+            .map_err(|error| AppError::Io(error.to_string()))?;
+        std::fs::write(state.join("events.ndjson"), &events_text)
+            .map_err(|error| AppError::Io(error.to_string()))?;
+
+        for rel in tree.files.keys() {
+            let target = safe_join(&workspace, rel)?;
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(|error| AppError::Io(error.to_string()))?;
+            }
+            std::fs::copy(self.root.join(rel), target)
+                .map_err(|error| AppError::Io(format!("{rel}: {error}")))?;
+        }
+
+        let store = ArtifactStore::new(&self.root);
+        let hashes = event_artifact_hashes(&snapshot.events);
+        for hash in &hashes {
+            let bytes = store
+                .get(hash)?
+                .ok_or_else(|| reject(format!("missing artifact {hash}")))?;
+            std::fs::write(artifacts.join(hash), &bytes)
+                .map_err(|error| AppError::Io(error.to_string()))?;
+            let fallback = workspace.join(".goodtime/artifacts/sha256").join(hash);
+            if let Some(parent) = fallback.parent() {
+                std::fs::create_dir_all(parent).map_err(|error| AppError::Io(error.to_string()))?;
+            }
+            std::fs::write(fallback, &bytes).map_err(|error| AppError::Io(error.to_string()))?;
+        }
+        for (rel, hash) in event_report_paths(&snapshot.events) {
+            let bytes = store
+                .get(&hash)?
+                .ok_or_else(|| reject(format!("missing artifact {hash}")))?;
+            let target = safe_join(&workspace, &rel)?;
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(|error| AppError::Io(error.to_string()))?;
+            }
+            std::fs::write(target, bytes).map_err(|error| AppError::Io(error.to_string()))?;
+        }
+        for artifact in &snapshot.graph.delivery.final_artifacts {
+            let source = self.root.join(artifact);
+            if source.is_file() && !tree.files.contains_key(artifact) {
+                let target = safe_join(&workspace, artifact)?;
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|error| AppError::Io(error.to_string()))?;
+                }
+                std::fs::copy(source, target).map_err(|error| AppError::Io(error.to_string()))?;
+            }
+        }
+        let manifest = gts_proof::BundleManifest::new(
+            &snapshot.graph.run.id,
+            &run_text,
+            &events_text,
+            &snapshot.events,
+            &tree.tree_sha256,
+            tree.files,
+            hashes.into_iter().collect(),
+        );
+        let root = manifest.merkle_root.clone();
+        let file_count = manifest.files.len();
+        let artifact_count = manifest.artifacts.len();
+        std::fs::write(
+            dest.join("manifest.json"),
+            serde_json::to_vec_pretty(&manifest)?,
+        )
+        .map_err(|error| AppError::Io(error.to_string()))?;
+        Ok(BundleExportReport {
+            path: dest.display().to_string(),
+            files: file_count,
+            artifacts: artifact_count,
+            merkle_root: root,
+        })
+    }
+
+    pub fn verify_bundle(&self, bundle: &Path) -> Result<BundleVerification, AppError> {
+        let bundle = if bundle.is_absolute() {
+            bundle.to_path_buf()
+        } else {
+            self.root.join(bundle)
+        };
+        let mut problems = Vec::new();
+        let manifest_path = bundle.join("manifest.json");
+        let manifest: gts_proof::BundleManifest = match std::fs::read(&manifest_path)
+            .map_err(|error| AppError::Io(format!("manifest: {error}")))
+            .and_then(|bytes| serde_json::from_slice(&bytes).map_err(AppError::Json))
+        {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                let assessment = failed_assessment(error.to_string());
+                return Ok(BundleVerification {
+                    ok: false,
+                    manifest_ok: false,
+                    delivery_ok: false,
+                    merkle_root: String::new(),
+                    event_head: None,
+                    problems: vec![error.to_string()],
+                    assessment,
+                });
+            }
+        };
+        if manifest.schema != gts_proof::SNAPSHOT_SCHEMA {
+            problems.push("unsupported snapshot schema".into());
+        }
+        if manifest.projection_version != gts_proof::PROJECTION_VERSION {
+            problems.push("unsupported projection version".into());
+        }
+        let run_text = match std::fs::read_to_string(bundle.join("state/run.nexus")) {
+            Ok(text) => text,
+            Err(error) => {
+                problems.push(format!("run.nexus unreadable: {error}"));
+                String::new()
+            }
+        };
+        let events_text = match std::fs::read_to_string(bundle.join("state/events.ndjson")) {
+            Ok(text) => text,
+            Err(error) => {
+                problems.push(format!("events.ndjson unreadable: {error}"));
+                String::new()
+            }
+        };
+        if gts_proof::sha256_text(&run_text) != manifest.graph_sha256 {
+            problems.push("run.nexus hash mismatch".into());
+        }
+        if gts_proof::sha256_text(&events_text) != manifest.events_sha256 {
+            problems.push("events.ndjson hash mismatch".into());
+        }
+        let graph = match gts_nexus::parse(&run_text) {
+            Ok(graph) => graph,
+            Err(error) => {
+                problems.push(format!("invalid run graph: {error}"));
+                return Ok(BundleVerification {
+                    ok: false,
+                    manifest_ok: false,
+                    delivery_ok: false,
+                    merkle_root: manifest.merkle_root,
+                    event_head: manifest.event_head,
+                    problems,
+                    assessment: failed_assessment("invalid run graph".into()),
+                });
+            }
+        };
+        let events = match gts_store::parse_events(&events_text, &graph.run.id) {
+            Ok(events) => events,
+            Err(error) => {
+                problems.push(format!("invalid event log: {error}"));
+                return Ok(BundleVerification {
+                    ok: false,
+                    manifest_ok: false,
+                    delivery_ok: false,
+                    merkle_root: manifest.merkle_root,
+                    event_head: manifest.event_head,
+                    problems,
+                    assessment: failed_assessment("invalid event log".into()),
+                });
+            }
+        };
+        if let Err(error) = events.validate(&graph.run.id) {
+            problems.push(format!("event chain invalid: {error}"));
+        }
+        if gts_proof::event_head(&events) != manifest.event_head {
+            problems.push("event head mismatch".into());
+        }
+        let workspace = bundle.join("workspace");
+        let tree = match capture_tree_scoped(&workspace, &graph.scope) {
+            Ok(tree) => tree,
+            Err(error) => {
+                problems.push(format!("tree reconstruction failed: {error}"));
+                return Ok(BundleVerification {
+                    ok: false,
+                    manifest_ok: false,
+                    delivery_ok: false,
+                    merkle_root: manifest.merkle_root,
+                    event_head: manifest.event_head,
+                    problems,
+                    assessment: failed_assessment("tree reconstruction failed".into()),
+                });
+            }
+        };
+        if tree.files != manifest.files {
+            problems.push("workspace file set mismatch".into());
+        }
+        if tree.tree_sha256 != manifest.tree_sha256 {
+            problems.push("tree digest mismatch".into());
+        }
+        if gts_proof::merkle_root(&tree.files) != manifest.merkle_root {
+            problems.push("Merkle root mismatch".into());
+        }
+        let artifact_store = ArtifactStore::new(&workspace);
+        for hash in &manifest.artifacts {
+            match artifact_store.get(hash) {
+                Ok(Some(_)) => {}
+                Ok(None) => problems.push(format!("missing artifact {hash}")),
+                Err(error) => problems.push(format!("corrupt artifact {hash}: {error}")),
+            }
+        }
+        let manifest_ok = problems.is_empty();
+        let assessment = if manifest_ok {
+            assess(&graph, &events, &workspace)?
+        } else {
+            failed_assessment("bundle manifest or artifact verification failed".into())
+        };
+        let delivery_ok = manifest_ok && assessment.ok;
+        Ok(BundleVerification {
+            ok: delivery_ok,
+            manifest_ok,
+            delivery_ok: assessment.ok,
+            merkle_root: manifest.merkle_root,
+            event_head: manifest.event_head,
+            problems,
+            assessment,
         })
     }
 
@@ -558,7 +827,7 @@ impl App {
         let workflow = project(&snapshot.graph, &snapshot.events)?;
         let round = workflow.rounds.get(node).copied().unwrap_or(0);
         let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
-        let report_hash = read_report_hash(&self.root, report)?;
+        let (report_hash, _report_bytes) = read_report_hash(&self.root, report)?;
         let reservation = self.reserve_capability(
             actor,
             token,
@@ -800,6 +1069,7 @@ impl App {
         let parsed: SemanticReport = serde_json::from_slice(&bytes)
             .map_err(|error| reject(format!("invalid semantic report: {error}")))?;
         validate_semantic_report(&snapshot.graph, &parsed, &self.root)?;
+        ArtifactStore::new(&self.root).put_bytes(&bytes)?;
         let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
         let provider = next_provider(&snapshot.events, "SEM-")?;
         let reservation = self.reserve_capability(
@@ -900,10 +1170,12 @@ impl App {
         let parsed: SemanticReport = serde_json::from_slice(&bytes)
             .map_err(|error| reject(format!("invalid semantic report: {error}")))?;
         validate_semantic_report(&after.graph, &parsed, &self.root)?;
+        ArtifactStore::new(&self.root).put_bytes(&bytes)?;
         let provider = next_provider(&after.events, "SEM-")?;
         let mut combined = Vec::new();
         combined.extend_from_slice(&output.stdout);
         combined.extend_from_slice(&output.stderr);
+        ArtifactStore::new(&self.root).put_bytes(&combined)?;
         let reservation = self.reserve_capability(
             actor,
             token,
@@ -1085,6 +1357,8 @@ impl App {
         let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
         let provider = next_provider(&snapshot.events, "SEM-")?;
         let report = serde_json::json!({ "frs": frs, "reason": reason, "owner": owner });
+        let report_bytes = serde_json::to_vec(&report)?;
+        ArtifactStore::new(&self.root).put_bytes(&report_bytes)?;
         let reservation = self.reserve_capability(
             actor,
             token,
@@ -1108,7 +1382,7 @@ impl App {
                     .map(|item| item.as_str().unwrap().to_string())
                     .collect(),
                 tree_sha256: tree.tree_sha256,
-                report_sha256: gts_model::sha256_hex(&serde_json::to_vec(&report)?),
+                report_sha256: gts_model::sha256_hex(&report_bytes),
                 report: String::new(),
                 strength: EvidenceStrength::Attested,
                 run: None,
@@ -1972,19 +2246,17 @@ impl App {
             }
         }
         for (node, (report, hash)) in reviews {
-            match read_inside(&self.root, report) {
-                Ok(bytes) if gts_model::sha256_hex(&bytes) == *hash => {}
-                Ok(_) => problems.push(format!("{node}: review report hash drifted")),
-                Err(error) => problems.push(format!("{node}: review report unreadable: {error}")),
+            if let Err(error) = read_evidence_artifact(&self.root, report, hash) {
+                problems.push(format!(
+                    "{node}: review artifact unreadable or corrupt: {error}"
+                ));
             }
         }
         for (provider, (report, hash)) in semantics {
-            match read_inside(&self.root, report) {
-                Ok(bytes) if gts_model::sha256_hex(&bytes) == *hash => {}
-                Ok(_) => problems.push(format!("{provider}: semantic report hash drifted")),
-                Err(error) => {
-                    problems.push(format!("{provider}: semantic report unreadable: {error}"))
-                }
+            if let Err(error) = read_evidence_artifact(&self.root, report, hash) {
+                problems.push(format!(
+                    "{provider}: semantic artifact unreadable or corrupt: {error}"
+                ));
             }
         }
         for artifact in &snapshot.graph.delivery.final_artifacts {
@@ -2237,8 +2509,10 @@ fn read_inside(root: &Path, relative: &str) -> Result<Vec<u8>, AppError> {
     std::fs::read(canonical).map_err(|error| AppError::Io(error.to_string()))
 }
 
-fn read_report_hash(root: &Path, relative: &str) -> Result<String, AppError> {
-    Ok(gts_model::sha256_hex(&read_inside(root, relative)?))
+fn read_report_hash(root: &Path, relative: &str) -> Result<(String, Vec<u8>), AppError> {
+    let bytes = read_inside(root, relative)?;
+    let hash = ArtifactStore::new(root).put_bytes(&bytes)?;
+    Ok((hash, bytes))
 }
 
 fn next_provider(events: &EventLog, prefix: &str) -> Result<String, AppError> {
@@ -2260,6 +2534,82 @@ fn slug(name: &str) -> String {
         "run".into()
     } else {
         words.join("-")
+    }
+}
+
+fn event_artifact_hashes(events: &EventLog) -> BTreeSet<String> {
+    let mut hashes = BTreeSet::new();
+    for event in &events.events {
+        match &event.body {
+            EventBody::Review { report_sha256, .. } => {
+                hashes.insert(report_sha256.clone());
+            }
+            EventBody::Semantic {
+                report_sha256, run, ..
+            } => {
+                hashes.insert(report_sha256.clone());
+                if let Some(run) = run {
+                    hashes.insert(run.output_sha256.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    hashes
+}
+
+fn event_report_paths(events: &EventLog) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for event in &events.events {
+        match &event.body {
+            EventBody::Review {
+                report,
+                report_sha256,
+                ..
+            } => {
+                out.push((report.clone(), report_sha256.clone()));
+            }
+            EventBody::Semantic {
+                kind: SemanticKind::Mutation,
+                report,
+                report_sha256,
+                ..
+            } => {
+                out.push((report.clone(), report_sha256.clone()));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn safe_join(root: &Path, relative: &str) -> Result<PathBuf, AppError> {
+    let path = Path::new(relative);
+    if path.is_absolute()
+        || path
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
+        return Err(reject(format!("unsafe bundle path: {relative}")));
+    }
+    Ok(root.join(path))
+}
+
+fn failed_assessment(message: String) -> CheckReport {
+    CheckReport {
+        projection_version: gts_model::PROJECTION_VERSION.into(),
+        ok: false,
+        run_status: "invalid".into(),
+        tree_sha256: String::new(),
+        nodes: BTreeMap::new(),
+        tests: Vec::new(),
+        semantics: Vec::new(),
+        failures: vec![RuleVerdict {
+            rule: "BUNDLE".into(),
+            ok: false,
+            detail: message,
+        }],
+        warnings: Vec::new(),
     }
 }
 

@@ -27,6 +27,10 @@ separates what is proven now from what is merely intended.
 | Review aggregation | strict dual distinct reviewers, fail veto, current-tree review freshness | PASS |
 | Lifecycle | logical sessions, cancel/timeout, escalation, approved plan revision, cycle archive | PASS |
 | Idempotency | operation replay, payload mismatch rejection, declaration dedupe, hash-chain binding | PASS |
+| Content-addressed artifacts | exact-byte storage, corruption detection, path-deletion fallback | PASS |
+| Merkle bundles | deterministic root, independent replay, workspace/event/artifact tamper rejection | PASS |
+| Projection replay | deterministic reports, explicit version, unsupported-version rejection | PASS |
+| Crash injection | real child-process exit after journal/run/event/remove recovers committed state | PASS |
 
 ## Open risks
 
@@ -35,7 +39,10 @@ separates what is proven now from what is merely intended.
 | Capability tokens are process-local | Explicit adapter tokens do not survive process replacement | durable grant broker in a later platform phase |
 | Policy changes are declaration rewrites | Compliance history is not yet first-class | policy-change events if audit requirements demand them |
 | Broad reinclude patterns can reintroduce noise | Users may weaken freshness accidentally | presets or warnings for broad reincludes |
-| Crash recovery is simulated, not process-killed | Real fsync/rename failure windows remain uncertain | crash matrix and fault injection |
+| Crash testing covers process exit, not power loss | Filesystem durability under sudden power loss remains uncertain | power-loss fault injection |
+| Artifact retention is unbounded | Evidence storage grows without garbage collection | retention and compaction policy |
+| Bundles are unsigned | Whole-bundle rewrite lacks an external trust anchor | signature or notarization support |
+| Bundle export copies full trees | Large repositories produce large bundles | compression or streaming export |
 | Test runners lack timeout/cancellation | A hung test can block the runtime; semantic gates are already bounded | bounded test execution and cancellation tests |
 | Logical sessions do not control OS processes | Core lifecycle cannot kill a real child process | Gate 4 host adapter process control |
 
@@ -49,6 +56,6 @@ These remain OPEN and must not be presented as existing capabilities.
 
 ## Next gate
 
-Gate 2 is complete. Gate 3 starts with proof infrastructure: content-addressed
-evidence artifacts, Merkle snapshots, independent verification, deterministic
-replay, projection versioning, and real process-crash fault injection.
+Gate 3 is complete. Gate 4 starts with platform neutrality: a versioned host
+protocol and broker, an OpenCode reference adapter, replaceable execution
+backends, and third-party assurance providers.

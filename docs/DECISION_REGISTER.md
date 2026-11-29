@@ -22,3 +22,7 @@
 | ADR-0018 | Derived review aggregation and strict dual review | accepted | PASS | strict workflow and current-tree review tests | Reviewer identity or quorum requirements change |
 | ADR-0019 | Event-sourced lifecycle and cycle close | accepted | PASS | session, escalation, plan and cycle tests | Real process control or multi-run renewal is required |
 | ADR-0020 | Operation ids for idempotent event mutations | accepted | PASS | idempotency and hash-chain tests | Result replay or external queues require more |
+| ADR-0021 | Content-addressed evidence artifacts | accepted | PASS | artifact and path-deletion tests | Retention or remote artifact storage is required |
+| ADR-0022 | Merkle snapshots and independent bundles | accepted | PASS | bundle export, tamper and independence tests | Signing, streaming, or compression is required |
+| ADR-0023 | Versioned deterministic projections and replay | accepted | PASS | determinism and version rejection tests | Configurable projections or historical binaries are required |
+| ADR-0024 | Real process-crash fault injection | accepted | PASS | child-process crash matrix | Power-loss or platform-specific fault injection is required |
