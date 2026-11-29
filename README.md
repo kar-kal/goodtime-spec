@@ -142,6 +142,19 @@ the effective file set makes existing evidence stale.
 - Delivered runs can refresh observations, semantic evidence and review without
   reopening. Declaration changes require `gts reopen --reason ...`.
 
+## Migration
+
+Current readers accept only current schemas. Early run/event artifacts require
+an explicit migration:
+
+```bash
+gts migrate --dry-run
+gts migrate --backup
+```
+
+Migration preserves event rows and hash chains. Backups are written under
+`.goodtime/backups/` and can be restored manually.
+
 ## Diagnostics
 
 ```bash

@@ -9,6 +9,7 @@ license.workspace = true
 gts-capability = { path = "../gts-capability" }
 gts-evidence = { path = "../gts-evidence" }
 gts-model = { path = "../gts-model" }
+gts-migration = { path = "../gts-migration" }
 gts-nexus = { path = "../gts-nexus" }
 gts-store = { path = "../gts-store" }
 gts-workflow = { path = "../gts-workflow" }

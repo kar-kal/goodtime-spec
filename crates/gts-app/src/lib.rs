@@ -34,6 +34,8 @@ pub enum AppError {
     Capability(#[from] CapabilityError),
     #[error("{0}")]
     Json(#[from] serde_json::Error),
+    #[error("{0}")]
+    Migration(#[from] gts_migration::MigrationError),
     #[error("workspace changed during operation; retry")]
     Conflict,
 }
@@ -70,6 +72,14 @@ pub struct NextReport {
     pub run_status: RunStatus,
     pub delivery_ok: bool,
     pub actions: Vec<NextAction>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MigrationReport {
+    pub changed: bool,
+    pub dry_run: bool,
+    pub backup: Option<String>,
+    pub labels: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -121,6 +131,50 @@ impl App {
         });
         self.store.init(&graph)?;
         Ok(graph)
+    }
+
+    pub fn migrate(&self, dry_run: bool, backup: bool) -> Result<MigrationReport, AppError> {
+        self.store.recover_journal()?;
+        let plan = gts_migration::plan(&self.root)?;
+        if !plan.changed {
+            return Ok(MigrationReport {
+                changed: false,
+                dry_run,
+                backup: None,
+                labels: vec!["schema current".into()],
+            });
+        }
+        if dry_run {
+            return Ok(MigrationReport {
+                changed: true,
+                dry_run: true,
+                backup: None,
+                labels: plan.labels,
+            });
+        }
+        let backup_path = if backup {
+            Some(self.store.backup(
+                &plan.graph.run.id,
+                &plan.original_run,
+                &plan.original_events,
+            )?)
+        } else {
+            None
+        };
+        self.store.commit_migration(
+            &plan.graph,
+            &plan.events,
+            &plan.original_run,
+            &plan.original_events,
+            &plan.migrated_run,
+            &plan.migrated_events,
+        )?;
+        Ok(MigrationReport {
+            changed: true,
+            dry_run: false,
+            backup: backup_path.map(|path| path.display().to_string()),
+            labels: plan.labels,
+        })
     }
 
     pub fn snapshot(&self) -> Result<Snapshot, AppError> {

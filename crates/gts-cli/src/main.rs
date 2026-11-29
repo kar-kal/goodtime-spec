@@ -28,6 +28,12 @@ enum Command {
         #[arg(long, default_value = "standard")]
         profile: ProfileArg,
     },
+    Migrate {
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        backup: bool,
+    },
     Req {
         #[command(subcommand)]
         command: ReqCommand,
@@ -474,6 +480,9 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 .init(name, (*kind).into(), (*profile).into())
                 .map_err(map_app)?;
             emit(cli.json, &graph)?;
+        }
+        Command::Migrate { dry_run, backup } => {
+            emit(cli.json, &app.migrate(*dry_run, *backup).map_err(map_app)?)?;
         }
         Command::Req { command } => match command {
             ReqCommand::Add {

@@ -22,6 +22,7 @@ separates what is proven now from what is merely intended.
 | Execution policy | custom/external default deny; trusted policy changes; conflicting downgrade rejects atomically | PASS |
 | Evidence scope | include/exclude/reinclude work; safety paths cannot be restored; effective-set change stales evidence | PASS |
 | Diagnostics | report/next/doctor share one assessment; next cannot recommend invalid delivery; doctor separates structure from gates | PASS |
+| Schema migration | current-only reads; dry-run/backup; event rows preserved; unknown schemas rejected | PASS |
 
 ## Open risks
 
@@ -32,7 +33,6 @@ separates what is proven now from what is merely intended.
 | Broad reinclude patterns can reintroduce noise | Users may weaken freshness accidentally | presets or warnings for broad reincludes |
 | Crash recovery is simulated, not process-killed | Real fsync/rename failure windows remain uncertain | crash matrix and fault injection |
 | Runners have no timeout/cancellation contract | A hung test can block the runtime | bounded execution and cancellation tests |
-| No migration system | Schema evolution can strand existing runs | registered migrations and roundtrip tests |
 
 ## Decisions not yet validated
 
@@ -44,6 +44,7 @@ These remain OPEN and must not be presented as existing capabilities.
 
 ## Next gate
 
-Gate 1 starts with evidence law. The first implementation decision must be
-whether survivor dispositions live as events or mutable records. The default is
-events, because reviews are historical facts and must be replayable.
+Gate 1 is complete. Gate 2 starts with authority and lifecycle: typed single-use
+capabilities, exact approval challenges, child session lifecycle, strict review,
+escalation, plan revision, and cycle close. The first decision must define the
+capability binding and replay model before any platform adapter is added.

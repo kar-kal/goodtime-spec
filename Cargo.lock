@@ -309,6 +309,7 @@ dependencies = [
  "chrono",
  "gts-capability",
  "gts-evidence",
+ "gts-migration",
  "gts-model",
  "gts-nexus",
  "gts-store",
@@ -340,6 +341,18 @@ dependencies = [
  "tempfile",
  "thiserror",
  "wait-timeout",
+]
+
+[[package]]
+name = "gts-migration"
+version = "0.1.0"
+dependencies = [
+ "gts-model",
+ "gts-nexus",
+ "gts-store",
+ "serde_json",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]

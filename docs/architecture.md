@@ -10,6 +10,7 @@
 - `gts-workflow`: event replay and node/run status projections.
 - `gts-evidence`: tree snapshots, test execution, freshness and assurance checks.
 - `gts-store`: advisory locking, optimistic concurrency, journaling and atomic IO.
+- `gts-migration`: explicit schema planning and evidence-preserving upgrades.
 - `gts-app`: use cases and policy; the only workflow authority.
 - `gts-cli`: argument translation and exit-code mapping.
 

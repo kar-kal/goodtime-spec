@@ -17,3 +17,4 @@
 | ADR-0013 | Execution policy is a versioned run declaration | accepted | PASS | policy integration tests; Nexus default-deny roundtrip | Policy audit or typed capabilities require a new owner |
 | ADR-0014 | Configurable evidence scope with safety paths | accepted | PASS | scope unit/integration tests; Nexus roundtrip | Pattern semantics or traversal cost proves unworkable |
 | ADR-0015 | One read-only assessment powers diagnostics | accepted | PASS | app and CLI diagnostics tests | Assessment cost or surface semantics diverge |
+| ADR-0016 | Explicit evidence-preserving schema migration | accepted | PASS | migration unit/integration tests; event-row preservation | Event transformations or rollback requirements exceed container migrations |

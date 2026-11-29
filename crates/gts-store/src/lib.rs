@@ -50,6 +50,12 @@ pub enum StoreError {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+struct EventHeader {
+    schema: String,
+    run_id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 struct Journal {
     schema: String,
     run_nexus: String,
@@ -85,6 +91,11 @@ impl Store {
         self.commit_unlocked(graph, &events)
     }
 
+    pub fn recover_journal(&self) -> Result<(), StoreError> {
+        let _lock = self.lock()?;
+        self.recover()
+    }
+
     pub fn load(&self) -> Result<Snapshot, StoreError> {
         let _lock = self.lock()?;
         self.recover()?;
@@ -112,18 +123,66 @@ impl Store {
         self.commit_unlocked(graph, events)
     }
 
+    pub fn backup(&self, run_id: &str, run: &str, events: &str) -> Result<PathBuf, StoreError> {
+        let stamp = gts_model::now().replace(':', "").replace('+', "Z");
+        let dir = self
+            .root
+            .join(STATE_DIR)
+            .join("backups")
+            .join(run_id)
+            .join(stamp);
+        std::fs::create_dir_all(&dir).map_err(|error| StoreError::Io(error.to_string()))?;
+        atomic_write(&dir.join(RUN_FILE), run.as_bytes())?;
+        atomic_write(&dir.join(EVENTS_FILE), events.as_bytes())?;
+        Ok(dir)
+    }
+
+    pub fn commit_migration(
+        &self,
+        graph: &RunGraph,
+        events: &EventLog,
+        expected_run: &str,
+        expected_events: &str,
+        migrated_run: &str,
+        migrated_events: &str,
+    ) -> Result<(), StoreError> {
+        let _lock = self.lock()?;
+        self.recover()?;
+        let (run_path, events_path, _) = self.paths();
+        let current_run = std::fs::read_to_string(&run_path)
+            .map_err(|error| StoreError::Io(format!("{}: {error}", run_path.display())))?;
+        let current_events = std::fs::read_to_string(&events_path)
+            .map_err(|error| StoreError::Io(format!("{}: {error}", events_path.display())))?;
+        if current_run != expected_run || current_events != expected_events {
+            return Err(StoreError::Conflict);
+        }
+        self.commit_text_unlocked(graph, events, migrated_run, migrated_events)
+    }
+
     fn commit_unlocked(&self, graph: &RunGraph, events: &EventLog) -> Result<(), StoreError> {
         graph.validate()?;
         events.validate(&graph.run.id)?;
         let run = gts_nexus::serialize(graph)?;
         let event_text = serialize_events(events)?;
+        self.commit_text_unlocked(graph, events, &run, &event_text)
+    }
+
+    fn commit_text_unlocked(
+        &self,
+        graph: &RunGraph,
+        events: &EventLog,
+        run: &str,
+        event_text: &str,
+    ) -> Result<(), StoreError> {
+        graph.validate()?;
+        events.validate(&graph.run.id)?;
         let (run_path, events_path, journal_path) = self.paths();
         std::fs::create_dir_all(run_path.parent().unwrap())
             .map_err(|error| StoreError::Io(error.to_string()))?;
         let journal = Journal {
             schema: "goodtime-spec/txn/v1".into(),
-            run_nexus: run,
-            events_ndjson: event_text,
+            run_nexus: run.to_string(),
+            events_ndjson: event_text.to_string(),
         };
         let journal_text = serde_json::to_vec_pretty(&journal)?;
         atomic_write(&journal_path, &journal_text)?;
@@ -186,7 +245,12 @@ impl Store {
 }
 
 pub fn serialize_events(events: &EventLog) -> Result<String, StoreError> {
-    let mut text = String::new();
+    let header = EventHeader {
+        schema: events.schema.clone(),
+        run_id: events.run_id.clone(),
+    };
+    let mut text = serde_json::to_string(&header)?;
+    text.push('\n');
     for event in &events.events {
         text.push_str(&serde_json::to_string(event)?);
         text.push('\n');
@@ -195,13 +259,28 @@ pub fn serialize_events(events: &EventLog) -> Result<String, StoreError> {
 }
 
 pub fn parse_events(text: &str, run_id: &str) -> Result<EventLog, StoreError> {
+    let mut lines = text.lines().filter(|line| !line.trim().is_empty());
+    let Some(header_line) = lines.next() else {
+        return Err(StoreError::Io(
+            "legacy event log has no schema header; run gts migrate".into(),
+        ));
+    };
+    let header: EventHeader = serde_json::from_str(header_line).map_err(|_| {
+        StoreError::Io("legacy event log has no schema header; run gts migrate".into())
+    })?;
+    if header.schema != gts_model::EVENT_SCHEMA {
+        return Err(StoreError::Io(format!(
+            "event schema must be {}; run gts migrate",
+            gts_model::EVENT_SCHEMA
+        )));
+    }
+    if header.run_id != run_id {
+        return Err(StoreError::Io(format!("event run id must be {run_id}")));
+    }
     let mut events = Vec::new();
-    for (index, line) in text.lines().enumerate() {
-        if line.trim().is_empty() {
-            continue;
-        }
+    for (index, line) in lines.enumerate() {
         let event: gts_model::Event = serde_json::from_str(line)
-            .map_err(|error| StoreError::Io(format!("event line {}: {error}", index + 1)))?;
+            .map_err(|error| StoreError::Io(format!("event line {}: {error}", index + 2)))?;
         events.push(event);
     }
     Ok(EventLog {
@@ -267,7 +346,7 @@ mod tests {
             serde_json::to_vec_pretty(&Journal {
                 schema: "goodtime-spec/txn/v1".into(),
                 run_nexus: gts_nexus::serialize(&graph).unwrap(),
-                events_ndjson: String::new(),
+                events_ndjson: serialize_events(&EventLog::empty(&graph.run.id)).unwrap(),
             })
             .unwrap(),
         )

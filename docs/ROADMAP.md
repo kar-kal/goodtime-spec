@@ -19,7 +19,7 @@ Exit evidence: `./tools/verify.sh`, release build, integration tests.
 - Custom/external runner constitution (implemented).
 - Evidence scope configuration (implemented).
 - Report/next/doctor diagnostics (implemented).
-- Schema migration contract.
+- Schema migration contract (implemented; Gate 1 complete).
 
 Exit evidence: adversarial evidence tests, migration roundtrips, provenance
 checks, and decision audit.

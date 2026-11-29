@@ -6,6 +6,7 @@ members = [
   "crates/gts-workflow",
   "crates/gts-evidence",
   "crates/gts-store",
+  "crates/gts-migration",
   "crates/gts-app",
   "crates/gts-cli",
 ]
