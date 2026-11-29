@@ -16,11 +16,19 @@ capabilities; they never own workflow or evidence policy.
 - Request ids: strictly increasing
 - Logical mutations: optional `operation_id` with exact payload replay
 
-## Initialization
+## Initialization and capabilities
 
 The plugin sends its protocol version and capability list. The broker rejects
 version mismatches and stores the negotiated capabilities. Calls without a
 required capability fail closed.
+
+| Capability | Methods | Authority |
+|---|---|---|
+| `host.sessions` | `spawn`, `wait`, `cancel` | Platform child-session lifecycle |
+| `host.notifications` | `notify` | Platform notification delivery |
+| `host.approvals` | `approval.challenge`, `approval.approve` | Exact operator approval bridge |
+| `app.commands` | `app.invoke` | Typed application command forwarding |
+| `app.evidence` | evidence commands through `app.invoke` | Opt-in evidence execution |
 
 ## Methods
 
@@ -31,9 +39,54 @@ required capability fail closed.
 - `notify`
 - `approval.challenge`
 - `approval.approve`
+- `app.invoke`
 
-Spawn, wait, and cancel delegate to the application session projection. Approval
-methods delegate to the application capability and approval policy.
+### Child sessions
+
+`spawn` accepts `actor`, `session`, `node`, `parent`, and optional `role`.
+The role is `object` or `review`; omitted roles default to `object` for v1
+compatibility. The parent must match the spawning actor. The broker binds the
+returned session to its role, node, round, and parent.
+
+`wait` reads the projected session state. `cancel` requires the bound parent
+and records a terminal cancellation. Object completion is recorded atomically
+by `produce`; review completion is recorded atomically with the review event.
+Terminal completion revokes the broker's child-session binding for new commands;
+previously successful operation-id replays remain available.
+
+### Application commands
+
+`app.invoke` accepts:
+
+```json
+{
+  "actor": { "role": "object", "session": "platform-child-1" },
+  "command": "produce",
+  "args": { "node": "N-001" },
+  "operation_id": "platform-tool-call-1"
+}
+```
+
+The broker validates the actor and negotiated capabilities, then delegates the
+command to `gts-app`. Object and review actors must use a session registered by
+`spawn`; node-bound commands must target that session's node. The broker does
+not evaluate workflow or evidence rules itself.
+
+`red`, `observe`, and `semantic.run` additionally require `app.evidence`.
+Other commands require only `app.commands` and their normal application actor
+permissions. Identical operation-id replays return the original response;
+payload mismatches are rejected.
+
+A review command may include `report_sha256`. The adapter reads the report,
+supplies the exact SHA-256 digest, and `gts-app` verifies the bytes before
+committing the review and completing an external review session atomically.
+
+### Approval and notification
+
+Approval methods delegate to the application capability and approval policy.
+The plugin must preserve the exact challenge details and bind approval to the
+operator identity. `notify` only delivers a platform message; it cannot mutate
+workflow state.
 
 ## Trust boundary
 

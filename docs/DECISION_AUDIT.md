@@ -1,4 +1,4 @@
-# Decision audit — 2026-11-29
+# Decision audit — 2026-11-30
 
 ## Scope
 
@@ -34,6 +34,7 @@ separates what is proven now from what is merely intended.
 | Host ports | lifecycle, approval, evidence, attestation, clock and notification contracts | PASS |
 | Host protocol | bounded NDJSON JSON-RPC, duplicate-key rejection, version/capability fail-closed | PASS |
 | Broker | fake platform lifecycle, exact actor checks, operation replay, plugin-host EOF | PASS |
+| OpenCode adapter | policy-free TypeScript tools, real child lifecycle, exact operator approval/attestation, terminal revocation, local mock-provider live conformance | PASS |
 
 ## Open risks
 
@@ -47,18 +48,19 @@ separates what is proven now from what is merely intended.
 | Bundles are unsigned | Whole-bundle rewrite lacks an external trust anchor | signature or notarization support |
 | Bundle export copies full trees | Large repositories produce large bundles | compression or streaming export |
 | Test runners lack timeout/cancellation | A hung test can block the runtime; semantic gates are already bounded | bounded test execution and cancellation tests |
-| Logical sessions do not control OS processes | Core lifecycle cannot kill a real child process | Gate 4 host adapter process control |
+| Core lifecycle does not directly control OS processes | The OpenCode adapter delegates interruption to platform session APIs; other backends may differ | second-platform process-control conformance |
 
 ## Decisions not yet validated
 
 - Mutation algorithm correctness remains outside the runtime; only execution provenance and report shape are validated.
-- Platform-neutral host protocol.
+- Second-platform protocol conformance.
 - Generic research/operation profiles.
 
 These remain OPEN and must not be presented as existing capabilities.
 
 ## Next gate
 
-Gate 4A is complete. Gate 4B starts with the OpenCode reference adapter: a thin
-plugin over the existing broker, real child-session lifecycle, permissions,
-approval, report attestation, evidence callbacks, and live conformance.
+Gate 4B is complete. The OpenCode reference adapter passes unit, broker, and
+live mock-provider conformance checks. Gate 4C next adds replaceable execution
+backends and assurance providers; Gate 4 remains open until a second platform
+executes the same policy without core changes.

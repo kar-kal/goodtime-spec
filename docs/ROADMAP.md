@@ -61,14 +61,17 @@ No-go: verification requires trusting the same process that produced the claim.
 - Capability negotiation, idempotency, session lifecycle and approval bridge (implemented).
 - Fake platform and plugin-host process contract tests (implemented).
 
-### Gate 4B — OpenCode reference adapter (next)
+### Gate 4B — OpenCode reference adapter (passed)
 
-- Thin TypeScript plugin.
-- Real child session spawn/wait/cancel.
-- Permission, approval, report attestation and evidence callbacks.
-- Live OpenCode conformance suite.
+- Thin TypeScript plugin over the Rust broker (implemented).
+- Real child session spawn/wait/cancel and canonical workspace binding (implemented).
+- Permission, exact approval, report attestation and opt-in evidence callbacks (implemented).
+- Live OpenCode 2.4.2 conformance with an isolated local mock provider (implemented).
 
-### Gate 4C — Execution backends and assurance providers
+Exit evidence: adapter typecheck and unit tests, real Rust broker lifecycle tests,
+`npm run test:live`, and `./tools/verify.sh`.
+
+### Gate 4C — Execution backends and assurance providers (next)
 
 - Replaceable local/remote execution.
 - Third-party evidence providers.

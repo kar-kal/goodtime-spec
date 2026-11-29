@@ -352,6 +352,7 @@ dependencies = [
  "gts-app",
  "gts-host-protocol",
  "gts-model",
+ "gts-workflow",
  "serde",
  "serde_json",
  "tempfile",

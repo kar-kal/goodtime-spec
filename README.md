@@ -19,9 +19,10 @@ vertical slice:
 - mutation report attestation and docs exemptions;
 - independent review reports with SHA-256 verification;
 - gates, approvals, delivery and audited reopen;
-- atomic storage, crash recovery and optimistic concurrency.
+- atomic storage, crash recovery and optimistic concurrency;
+- optional OpenCode V2 adapter with real child sessions and live mock-provider conformance.
 
-OpenCode integration and generic research/operation profiles are deferred.
+Generic research/operation profiles remain deferred.
 
 ## Install
 
@@ -189,8 +190,11 @@ gts plugin-host
 ```
 
 Protocol: `goodtime-spec.host/v1`, newline-delimited JSON-RPC 2.0. Plugins
-negotiate capabilities such as `host.sessions`, `host.notifications`, and
-`host.approvals`. The broker delegates all policy to the Rust application core.
+negotiate `host.sessions`, `host.notifications`, `host.approvals`,
+`app.commands`, and opt-in `app.evidence`. The broker delegates all policy to the
+Rust application core. The optional OpenCode reference adapter is documented in
+[`adapters/opencode/README.md`](adapters/opencode/README.md); the full contract is
+in [`docs/host-protocol.md`](docs/host-protocol.md).
 
 ## Independent proof bundles
 
@@ -228,8 +232,15 @@ gts check --json    # gate authority; exit 1 when blocked
 ./tools/verify.sh
 ```
 
-This validates decision contracts, formatting, Clippy with warnings denied, and
-the full workspace suite.
+This validates decision contracts, formatting, Clippy with warnings denied, the
+full Rust workspace suite, and the OpenCode adapter typecheck/unit suite.
+
+For the opt-in real OpenCode process check (local mock provider, no external
+model calls):
+
+```bash
+npm --prefix adapters/opencode run test:live
+```
 
 ## Decision governance
 

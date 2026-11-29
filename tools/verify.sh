@@ -7,6 +7,21 @@ else
   PYTHON=python
 fi
 "$PYTHON" tools/check_decisions.py
+
+if ! command -v npm >/dev/null 2>&1; then
+  echo "npm is required to verify the OpenCode adapter" >&2
+  exit 1
+fi
+GTS_BINARY="$(
+  cargo build -p goodtime-spec --message-format=json |
+    "$PYTHON" -c 'import json, sys; print(next(item["executable"] for line in sys.stdin if (item := json.loads(line)).get("reason") == "compiler-artifact" and item.get("target", {}).get("name") == "gts" and item.get("executable")))'
+)"
+test -n "$GTS_BINARY"
+export GTS_BINARY
+npm --prefix adapters/opencode ci
+npm --prefix adapters/opencode run typecheck
+npm --prefix adapters/opencode test
+
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace

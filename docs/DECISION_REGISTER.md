@@ -28,3 +28,4 @@
 | ADR-0024 | Real process-crash fault injection | accepted | PASS | child-process crash matrix | Power-loss or platform-specific fault injection is required |
 | ADR-0025 | Hexagonal core with optional host broker | accepted | PASS | port, broker and fake-platform contract tests | Ports leak or broker overhead dominates |
 | ADR-0026 | Versioned NDJSON JSON-RPC host protocol | accepted | PASS | protocol framing and plugin-host process tests | Remote transport or adversarial plugins are required |
+| ADR-0027 | OpenCode thin reference plugin | accepted | PASS | adapter unit/broker tests; live OpenCode 2.4.2 mock-provider conformance | Platform metadata, Code Mode, or adapter overhead proves inadequate |

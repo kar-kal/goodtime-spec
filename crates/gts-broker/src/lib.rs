@@ -2,20 +2,32 @@
 
 use gts_app::{App, ApprovalChallenge};
 use gts_host_protocol::{
-    ApprovalApproveParams, ApprovalChallengeParams, CancelParams, InitializeParams, NotifyParams,
-    PROTOCOL_VERSION, Request, Response, SpawnParams, WaitParams,
+    AppInvokeParams, ApprovalApproveParams, ApprovalChallengeParams, CancelParams,
+    InitializeParams, NotifyParams, PROTOCOL_VERSION, Request, Response, SpawnParams, WaitParams,
 };
+use gts_model::ActorRole;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const CAP_HOST_SESSIONS: &str = "host.sessions";
 pub const CAP_HOST_NOTIFICATIONS: &str = "host.notifications";
 pub const CAP_HOST_APPROVALS: &str = "host.approvals";
+pub const CAP_APP_COMMANDS: &str = "app.commands";
+pub const CAP_APP_EVIDENCE: &str = "app.evidence";
+
+#[derive(Debug, Clone)]
+struct SessionBinding {
+    role: ActorRole,
+    node: String,
+    round: u32,
+    parent: String,
+}
 
 pub struct Broker {
     app: App,
     initialized: bool,
     capabilities: BTreeSet<String>,
+    sessions: BTreeMap<String, SessionBinding>,
     operations: BTreeMap<String, (String, Value, Response)>,
     last_request_id: u64,
 }
@@ -26,6 +38,7 @@ impl Broker {
             app,
             initialized: false,
             capabilities: BTreeSet::new(),
+            sessions: BTreeMap::new(),
             operations: BTreeMap::new(),
             last_request_id: 0,
         }
@@ -73,6 +86,7 @@ impl Broker {
             "notify" => self.notify(request.id, params.clone()),
             "approval.challenge" => self.approval_challenge(request.id, params.clone()),
             "approval.approve" => self.approval_approve(request.id, params.clone()),
+            "app.invoke" => self.app_invoke(request.id, params.clone()),
             _ => Response::error(request.id, -32601, format!("unsupported method: {method}")),
         };
         if let Some(id) = operation_id {
@@ -108,7 +122,7 @@ impl Broker {
             request.id,
             json!({
                 "protocol": PROTOCOL_VERSION,
-                "capabilities": [CAP_HOST_SESSIONS, CAP_HOST_NOTIFICATIONS, CAP_HOST_APPROVALS],
+                "capabilities": [CAP_HOST_SESSIONS, CAP_HOST_NOTIFICATIONS, CAP_HOST_APPROVALS, CAP_APP_COMMANDS, CAP_APP_EVIDENCE],
             }),
         )
     }
@@ -135,21 +149,36 @@ impl Broker {
                 return Response::error(id, -32602, format!("invalid spawn params: {error}"));
             }
         };
-        match self
-            .app
-            .spawn_session(&params.actor, &params.node, &params.session, &params.parent)
-        {
+        let role = params.role.unwrap_or(ActorRole::Object);
+        match self.app.spawn_session_for_role(
+            &params.actor,
+            role,
+            &params.node,
+            &params.session,
+            &params.parent,
+        ) {
             Ok(_) => match self.app.session_wait(&params.session) {
-                Ok(state) => Response::ok(
-                    id,
-                    json!({
-                        "session": params.session,
-                        "node": state.node,
-                        "round": state.round,
-                        "parent": state.parent,
-                        "status": state.status,
-                    }),
-                ),
+                Ok(state) => {
+                    self.sessions.insert(
+                        params.session.clone(),
+                        SessionBinding {
+                            role,
+                            node: state.node.clone(),
+                            round: state.round,
+                            parent: state.parent.clone(),
+                        },
+                    );
+                    Response::ok(
+                        id,
+                        json!({
+                            "session": params.session,
+                            "node": state.node,
+                            "round": state.round,
+                            "parent": state.parent,
+                            "status": state.status,
+                        }),
+                    )
+                }
                 Err(error) => Self::app_error(id, error),
             },
             Err(error) => Self::app_error(id, error),
@@ -191,14 +220,23 @@ impl Broker {
                 return Response::error(id, -32602, format!("invalid cancel params: {error}"));
             }
         };
+        let Some(binding) = self.sessions.get(&params.session) else {
+            return Response::error(id, -32000, "session is not bound to this broker");
+        };
+        if binding.parent != params.actor.session {
+            return Response::error(id, -32000, "only the parent session can cancel this child");
+        }
         match self
             .app
             .cancel_session(&params.actor, &params.session, &params.reason)
         {
-            Ok(_) => Response::ok(
-                id,
-                json!({"session": params.session, "status": "cancelled"}),
-            ),
+            Ok(_) => {
+                self.sessions.remove(&params.session);
+                Response::ok(
+                    id,
+                    json!({"session": params.session, "status": "cancelled"}),
+                )
+            }
             Err(error) => Self::app_error(id, error),
         }
     }
@@ -257,8 +295,386 @@ impl Broker {
         }
     }
 
+    fn app_invoke(&mut self, id: u64, params: Value) -> Response {
+        if let Err(response) = self.require(id, CAP_APP_COMMANDS) {
+            return *response;
+        }
+        let params: AppInvokeParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => {
+                return Response::error(id, -32602, format!("invalid app invocation: {error}"));
+            }
+        };
+        if let Err(error) = params.actor.validate() {
+            return Self::app_error(id, error.into());
+        }
+        if let Err(response) = self.authorize_invocation(id, &params) {
+            return *response;
+        }
+        if matches!(params.command.as_str(), "red" | "observe" | "semantic.run") {
+            if let Err(response) = self.require(id, CAP_APP_EVIDENCE) {
+                return *response;
+            }
+        }
+        self.app.set_operation_id(params.operation_id.clone());
+        let result = self.invoke_app(&params.actor, &params.command, params.args);
+        self.app.set_operation_id(None);
+        if result.is_ok()
+            && matches!(params.actor.role, ActorRole::Object | ActorRole::Review)
+            && matches!(params.command.as_str(), "produce" | "review")
+        {
+            self.sessions.remove(&params.actor.session);
+        }
+        match result {
+            Ok(value) => Response::ok(id, value),
+            Err(error) => Self::app_error(id, error),
+        }
+    }
+
+    fn authorize_invocation(&self, id: u64, params: &AppInvokeParams) -> Result<(), Box<Response>> {
+        if params.command == "init"
+            && !matches!(params.actor.role, ActorRole::Meta | ActorRole::Operator)
+        {
+            return Err(Box::new(Response::error(
+                id,
+                -32000,
+                "only meta or operator can initialize",
+            )));
+        }
+        let role = params.actor.role;
+        if matches!(role, ActorRole::Object | ActorRole::Review) {
+            let binding = self.sessions.get(&params.actor.session).ok_or_else(|| {
+                Box::new(Response::error(
+                    id,
+                    -32000,
+                    "actor session is not bound to this broker",
+                ))
+            })?;
+            if binding.role != role {
+                return Err(Box::new(Response::error(
+                    id,
+                    -32000,
+                    "actor role does not match session binding",
+                )));
+            }
+            let state = self
+                .app
+                .session_wait(&params.actor.session)
+                .map_err(|error| Box::new(Self::app_error(id, error)))?;
+            if state.status != gts_workflow::SessionStatus::Active
+                || state.node != binding.node
+                || state.round != binding.round
+                || state.parent != binding.parent
+            {
+                return Err(Box::new(Response::error(
+                    id,
+                    -32000,
+                    "actor session is not actively bound to this broker",
+                )));
+            }
+            let node_command = matches!(
+                params.command.as_str(),
+                "start" | "produce" | "retry" | "review"
+            );
+            if node_command {
+                let node = params
+                    .args
+                    .get("node")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        Box::new(Response::error(
+                            id,
+                            -32602,
+                            "node must be a non-empty string",
+                        ))
+                    })?;
+                if node.is_empty() || node != binding.node {
+                    return Err(Box::new(Response::error(
+                        id,
+                        -32000,
+                        "node does not match the actor session binding",
+                    )));
+                }
+                if params.command == "review" && binding.role != ActorRole::Review {
+                    return Err(Box::new(Response::error(
+                        id,
+                        -32000,
+                        "only review sessions can review",
+                    )));
+                }
+                if matches!(params.command.as_str(), "start" | "produce" | "retry")
+                    && binding.role != ActorRole::Object
+                {
+                    return Err(Box::new(Response::error(
+                        id,
+                        -32000,
+                        "only object sessions can produce work",
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn invoke_app(
+        &self,
+        actor: &gts_model::ActorIdentity,
+        command: &str,
+        args: Value,
+    ) -> Result<Value, gts_app::AppError> {
+        let value = match command {
+            "init" => {
+                let graph = self.app.init(
+                    &arg_str(&args, "name")?,
+                    parse_kind(&arg_str(&args, "kind")?)?,
+                    parse_profile(&arg_str(&args, "profile")?)?,
+                )?;
+                serde_json::to_value(graph)?
+            }
+            "requirement.add" => serde_json::to_value(self.app.add_requirement(
+                actor,
+                &arg_str(&args, "text")?,
+                &arg_str_or(&args, "priority", "P1")?,
+            )?)?,
+            "requirement.clarify" => serde_json::to_value(self.app.clarify_requirement(
+                actor,
+                &arg_str(&args, "id")?,
+                &arg_str(&args, "question")?,
+                &arg_str(&args, "answer")?,
+            )?)?,
+            "scenario.add" => serde_json::to_value(self.app.add_scenario(
+                actor,
+                &arg_str(&args, "requirement")?,
+                &arg_str(&args, "given")?,
+                &arg_str(&args, "when")?,
+                &arg_str(&args, "then")?,
+            )?)?,
+            "node.add" => serde_json::to_value(self.app.add_node(
+                actor,
+                &arg_str(&args, "text")?,
+                arg_list(&args, "implements")?,
+                arg_opt_str(&args, "artifact")?,
+                arg_list_or_empty(&args, "depends_on")?,
+            )?)?,
+            "test.add" => serde_json::to_value(self.app.add_test(
+                actor,
+                gts_app::NewTest {
+                    text: arg_str(&args, "text")?,
+                    node: arg_opt_str(&args, "node")?,
+                    verifies: arg_list(&args, "verifies")?,
+                    scenarios: arg_list_or_empty(&args, "scenarios")?,
+                    runner: parse_runner(&arg_str(&args, "runner")?)?,
+                    file: arg_opt_str(&args, "file")?,
+                    selector: arg_opt_str(&args, "selector")?,
+                    external: arg_bool_or(&args, "external", false)?,
+                    custom_argv: arg_list_or_empty(&args, "custom_argv")?,
+                },
+            )?)?,
+            "gate.add" => serde_json::to_value(self.app.add_gate(
+                actor,
+                &arg_str(&args, "node")?,
+                &arg_str(&args, "operation")?,
+                &arg_str(&args, "scope")?,
+            )?)?,
+            "delivery.set" => {
+                self.app.set_delivery(
+                    actor,
+                    gts_model::DeliveryDefinition {
+                        final_artifacts: arg_list_or_empty(&args, "final_artifacts")?,
+                        global_acceptance: arg_list_or_empty(&args, "global_acceptance")?,
+                        non_goals: arg_list_or_empty(&args, "non_goals")?,
+                        constraints: arg_list_or_empty(&args, "constraints")?,
+                        reversibility: arg_list_or_empty(&args, "reversibility")?,
+                    },
+                )?;
+                json!({"delivery": "updated"})
+            }
+            "start" => serde_json::to_value(self.app.start(actor, &arg_str(&args, "node")?)?)?,
+            "produce" => serde_json::to_value(self.app.produce(actor, &arg_str(&args, "node")?)?)?,
+            "retry" => serde_json::to_value(self.app.retry(actor, &arg_str(&args, "node")?)?)?,
+            "review" => {
+                let node = arg_str(&args, "node")?;
+                let verdict = parse_verdict(&arg_str_or(&args, "verdict", "pass")?)?;
+                let report = arg_str(&args, "report")?;
+                match arg_opt_str(&args, "report_sha256")? {
+                    Some(expected) => serde_json::to_value(
+                        self.app
+                            .review_attested(actor, &node, verdict, &report, &expected)?,
+                    )?,
+                    None => serde_json::to_value(self.app.review(actor, &node, verdict, &report)?)?,
+                }
+            }
+            "red" => {
+                let (event, data) = self.app.red(actor, &arg_str(&args, "test")?)?;
+                json!({"event": event, "observation": data})
+            }
+            "observe" => {
+                let (event, data) = self.app.observe(actor, &arg_str(&args, "test")?)?;
+                json!({"event": event, "observation": data})
+            }
+            "semantic.record" => serde_json::to_value(
+                self.app
+                    .semantic_record(actor, &arg_str(&args, "report")?)?,
+            )?,
+            "semantic.run" => serde_json::to_value(self.app.semantic_run(
+                actor,
+                arg_list(&args, "argv")?,
+                &arg_str(&args, "report")?,
+                std::time::Duration::from_secs(arg_u64_or(&args, "timeout", 600)?),
+            )?)?,
+            "semantic.review" => serde_json::to_value(self.app.semantic_review(
+                actor,
+                &arg_str(&args, "provider")?,
+                &arg_str(&args, "mutant")?,
+                parse_disposition(&arg_str(&args, "disposition")?)?,
+                &arg_str(&args, "reason")?,
+                &arg_str(&args, "reviewed_by")?,
+            )?)?,
+            "semantic.exempt" => serde_json::to_value(self.app.semantic_exempt(
+                actor,
+                arg_list(&args, "frs")?,
+                &arg_str(&args, "reason")?,
+                &arg_str(&args, "owner")?,
+            )?)?,
+            "deliver" => serde_json::to_value(self.app.deliver(actor)?)?,
+            "status" => serde_json::to_value(self.app.status()?)?,
+            "report" => serde_json::to_value(self.app.report()?)?,
+            "next" => serde_json::to_value(self.app.next()?)?,
+            "check" => serde_json::to_value(self.app.check()?)?,
+            "doctor" => serde_json::to_value(self.app.doctor()?)?,
+            _ => {
+                return Err(gts_app::AppError::Rejected(format!(
+                    "unsupported app command: {command}"
+                )));
+            }
+        };
+        Ok(value)
+    }
+
     fn app_error(id: u64, error: gts_app::AppError) -> Response {
         Response::error(id, -32000, error.to_string())
+    }
+}
+
+fn arg_str(args: &Value, key: &str) -> Result<String, gts_app::AppError> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| gts_app::AppError::Rejected(format!("{key} must be a non-empty string")))
+}
+
+fn arg_str_or(args: &Value, key: &str, default: &str) -> Result<String, gts_app::AppError> {
+    Ok(arg_opt_str(args, key)?.unwrap_or_else(|| default.to_string()))
+}
+
+fn arg_opt_str(args: &Value, key: &str) -> Result<Option<String>, gts_app::AppError> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) if !value.is_empty() => Ok(Some(value.clone())),
+        Some(_) => Err(gts_app::AppError::Rejected(format!(
+            "{key} must be a string or null"
+        ))),
+    }
+}
+
+fn arg_list(args: &Value, key: &str) -> Result<Vec<String>, gts_app::AppError> {
+    let values = args
+        .get(key)
+        .and_then(Value::as_array)
+        .ok_or_else(|| gts_app::AppError::Rejected(format!("{key} must be an array of strings")))?;
+    if !values.iter().all(Value::is_string) {
+        return Err(gts_app::AppError::Rejected(format!(
+            "{key} must be an array of strings"
+        )));
+    }
+    Ok(values
+        .iter()
+        .map(|value| value.as_str().unwrap().to_string())
+        .collect())
+}
+
+fn arg_list_or_empty(args: &Value, key: &str) -> Result<Vec<String>, gts_app::AppError> {
+    if args.get(key).is_none() {
+        Ok(Vec::new())
+    } else {
+        arg_list(args, key)
+    }
+}
+
+fn arg_bool_or(args: &Value, key: &str, default: bool) -> Result<bool, gts_app::AppError> {
+    match args.get(key) {
+        None => Ok(default),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(_) => Err(gts_app::AppError::Rejected(format!(
+            "{key} must be a boolean"
+        ))),
+    }
+}
+
+fn arg_u64_or(args: &Value, key: &str, default: u64) -> Result<u64, gts_app::AppError> {
+    match args.get(key) {
+        None => Ok(default),
+        Some(Value::Number(value)) => value.as_u64().ok_or_else(|| {
+            gts_app::AppError::Rejected(format!("{key} must be a non-negative integer"))
+        }),
+        Some(_) => Err(gts_app::AppError::Rejected(format!(
+            "{key} must be a non-negative integer"
+        ))),
+    }
+}
+
+fn parse_kind(value: &str) -> Result<gts_model::RunKind, gts_app::AppError> {
+    match value {
+        "code" => Ok(gts_model::RunKind::Code),
+        "docs" => Ok(gts_model::RunKind::Docs),
+        _ => Err(gts_app::AppError::Rejected(
+            "kind must be code or docs".into(),
+        )),
+    }
+}
+
+fn parse_profile(value: &str) -> Result<gts_model::Profile, gts_app::AppError> {
+    match value {
+        "light" => Ok(gts_model::Profile::Light),
+        "standard" => Ok(gts_model::Profile::Standard),
+        "strict" => Ok(gts_model::Profile::Strict),
+        _ => Err(gts_app::AppError::Rejected(
+            "profile must be light, standard, or strict".into(),
+        )),
+    }
+}
+
+fn parse_runner(value: &str) -> Result<gts_model::RunnerKind, gts_app::AppError> {
+    match value {
+        "unittest" => Ok(gts_model::RunnerKind::Unittest),
+        "pytest" => Ok(gts_model::RunnerKind::Pytest),
+        "go" => Ok(gts_model::RunnerKind::Go),
+        "node" => Ok(gts_model::RunnerKind::Node),
+        "custom" => Ok(gts_model::RunnerKind::Custom),
+        _ => Err(gts_app::AppError::Rejected("unknown runner".into())),
+    }
+}
+
+fn parse_verdict(value: &str) -> Result<gts_model::Verdict, gts_app::AppError> {
+    match value {
+        "pass" | "PASS" => Ok(gts_model::Verdict::Pass),
+        "fail" | "FAIL" => Ok(gts_model::Verdict::Fail),
+        _ => Err(gts_app::AppError::Rejected(
+            "verdict must be pass or fail".into(),
+        )),
+    }
+}
+
+fn parse_disposition(value: &str) -> Result<gts_model::SemanticDisposition, gts_app::AppError> {
+    match value {
+        "equivalent" => Ok(gts_model::SemanticDisposition::Equivalent),
+        "accepted" => Ok(gts_model::SemanticDisposition::Accepted),
+        "test_gap" => Ok(gts_model::SemanticDisposition::TestGap),
+        "unknown" => Ok(gts_model::SemanticDisposition::Unknown),
+        _ => Err(gts_app::AppError::Rejected(
+            "unknown semantic disposition".into(),
+        )),
     }
 }
 
@@ -366,6 +782,171 @@ mod tests {
         let second = broker.handle(request(4, "spawn", params));
         assert_eq!(first.result, second.result);
         assert_eq!(second.id, 4);
+    }
+
+    #[test]
+    fn app_commands_delegate_policy_and_enforce_actor() {
+        let (_dir, mut broker) = setup();
+        broker.handle(request(
+            1,
+            "initialize",
+            json!({"protocol": PROTOCOL_VERSION, "capabilities": [CAP_APP_COMMANDS]}),
+        ));
+        let invoked = broker.handle(request(
+            2,
+            "app.invoke",
+            json!({
+                "actor": {"role":"meta","session":"meta-1"},
+                "command": "requirement.add",
+                "args": {"text":"System SHALL second", "priority":"P2"},
+                "operation_id": "req-2"
+            }),
+        ));
+        assert_eq!(invoked.result.unwrap()["id"], "FR-002");
+        let wrong = broker.handle(request(
+            3,
+            "app.invoke",
+            json!({
+                "actor": {"role":"object","session":"object-1"},
+                "command": "requirement.add",
+                "args": {"text":"System SHALL forbidden"}
+            }),
+        ));
+        assert!(wrong.error.is_some());
+    }
+
+    #[test]
+    fn external_role_binding_and_evidence_capability_fail_closed() {
+        let (_dir, mut broker) = setup();
+        init(
+            &mut broker,
+            &[CAP_HOST_SESSIONS, CAP_APP_COMMANDS, CAP_APP_EVIDENCE],
+        );
+        let spawned = broker.handle(request(
+            2,
+            "spawn",
+            json!({
+                "actor": {"role":"meta","session":"meta-1"},
+                "role":"object",
+                "session":"worker-1","node":"N-001","parent":"meta-1"
+            }),
+        ));
+        assert!(spawned.error.is_none(), "{spawned:?}");
+        let wrong_node = broker.handle(request(
+            3,
+            "app.invoke",
+            json!({
+                "actor":{"role":"object","session":"worker-1"},
+                "command":"start","args":{"node":"N-999"}
+            }),
+        ));
+        assert!(wrong_node.error.is_some());
+        let self_review = broker.handle(request(
+            4,
+            "app.invoke",
+            json!({
+                "actor":{"role":"review","session":"worker-1"},
+                "command":"review","args":{"node":"N-001","report":"reviews/N-001.md"}
+            }),
+        ));
+        assert!(self_review.error.is_some());
+
+        broker.handle(request(
+            5,
+            "initialize",
+            json!({"protocol":PROTOCOL_VERSION,"capabilities":[CAP_HOST_SESSIONS,CAP_APP_COMMANDS]}),
+        ));
+        let evidence = broker.handle(request(
+            6,
+            "app.invoke",
+            json!({
+                "actor":{"role":"meta","session":"meta-1"},
+                "command":"observe","args":{"test":"TEST-001"}
+            }),
+        ));
+        assert_eq!(evidence.error.unwrap().code, -32003);
+    }
+
+    #[test]
+    fn completed_external_sessions_cannot_mutate_but_operation_replay_survives() {
+        let (dir, mut broker) = setup();
+        init(
+            &mut broker,
+            &[CAP_HOST_SESSIONS, CAP_APP_COMMANDS, CAP_APP_EVIDENCE],
+        );
+        broker.handle(request(
+            2,
+            "spawn",
+            json!({
+                "actor": {"role":"meta","session":"meta-1"},
+                "role":"object",
+                "session":"worker-1","node":"N-001","parent":"meta-1"
+            }),
+        ));
+        broker.handle(request(
+            3,
+            "app.invoke",
+            json!({
+                "actor":{"role":"object","session":"worker-1"},
+                "command":"start","args":{"node":"N-001"},"operation_id":"start-1"
+            }),
+        ));
+        let produce = json!({
+            "actor":{"role":"object","session":"worker-1"},
+            "command":"produce","args":{"node":"N-001"},"operation_id":"produce-1"
+        });
+        let produced = broker.handle(request(4, "app.invoke", produce.clone()));
+        assert!(produced.error.is_none(), "{produced:?}");
+        let replay = broker.handle(request(5, "app.invoke", produce));
+        assert_eq!(produced.result, replay.result);
+        let post_object = broker.handle(request(
+            6,
+            "app.invoke",
+            json!({
+                "actor":{"role":"object","session":"worker-1"},
+                "command":"status",
+                "args":{},
+                "operation_id":"post-object-1"
+            }),
+        ));
+        assert!(post_object.error.is_some());
+
+        fs::create_dir_all(dir.path().join("reviews")).unwrap();
+        fs::write(
+            dir.path().join("reviews/N-001.md"),
+            "节点: N-001\n结论: PASS\n",
+        )
+        .unwrap();
+        broker.handle(request(
+            7,
+            "spawn",
+            json!({
+                "actor":{"role":"meta","session":"meta-1"},
+                "role":"review",
+                "session":"review-1","node":"N-001","parent":"meta-1"
+            }),
+        ));
+        let review = json!({
+            "actor":{"role":"review","session":"review-1"},
+            "command":"review",
+            "args":{"node":"N-001","verdict":"pass","report":"reviews/N-001.md"},
+            "operation_id":"review-1"
+        });
+        let reviewed = broker.handle(request(8, "app.invoke", review.clone()));
+        assert!(reviewed.error.is_none(), "{reviewed:?}");
+        let replay = broker.handle(request(9, "app.invoke", review));
+        assert_eq!(reviewed.result, replay.result);
+        let post_review = broker.handle(request(
+            10,
+            "app.invoke",
+            json!({
+                "actor":{"role":"review","session":"review-1"},
+                "command":"semantic.exempt",
+                "args":{"frs":["FR-001"],"reason":"forbidden","owner":"review-1"},
+                "operation_id":"post-review-1"
+            }),
+        ));
+        assert!(post_review.error.is_some());
     }
 
     #[test]

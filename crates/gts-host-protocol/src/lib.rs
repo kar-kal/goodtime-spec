@@ -1,6 +1,6 @@
 //! Versioned newline-delimited JSON-RPC protocol for local host plugins.
 
-use gts_model::ActorIdentity;
+use gts_model::{ActorIdentity, ActorRole};
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -70,6 +70,8 @@ pub struct InitializeParams {
 #[derive(Debug, Clone, Deserialize)]
 pub struct SpawnParams {
     pub actor: ActorIdentity,
+    #[serde(default)]
+    pub role: Option<ActorRole>,
     pub session: String,
     pub node: String,
     pub parent: String,
@@ -94,6 +96,16 @@ pub struct CancelParams {
 #[derive(Debug, Clone, Deserialize)]
 pub struct NotifyParams {
     pub message: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AppInvokeParams {
+    pub actor: ActorIdentity,
+    pub command: String,
+    #[serde(default)]
+    pub args: Value,
+    #[serde(default)]
+    pub operation_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

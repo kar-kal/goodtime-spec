@@ -140,3 +140,89 @@ fn cycle_close_requires_exact_approval_and_archives_state() {
 
 use gts_model::EventBody;
 use std::path::Path;
+
+#[test]
+fn external_worker_and_review_sessions_are_bound_and_completed_atomically() {
+    let (dir, app, meta, _object) = base();
+    let root = dir.path();
+    std::fs::write(root.join("GUIDE.md"), "# Guide\n").unwrap();
+    app.spawn_session_for_role(
+        &meta,
+        ActorRole::Object,
+        "N-001",
+        "opencode-object-1",
+        "meta-1",
+    )
+    .unwrap();
+    app.start(&object_with("opencode-object-1"), "N-001")
+        .unwrap();
+    app.produce(&object_with("opencode-object-1"), "N-001")
+        .unwrap();
+    assert_eq!(
+        app.session_wait("opencode-object-1").unwrap().status,
+        gts_workflow::SessionStatus::Completed
+    );
+
+    app.spawn_session_for_role(
+        &meta,
+        ActorRole::Review,
+        "N-001",
+        "opencode-review-1",
+        "meta-1",
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("reviews")).unwrap();
+    std::fs::write(root.join("reviews/N-001.md"), "节点: N-001\n结论: PASS\n").unwrap();
+    let review = actor(ActorRole::Review, "opencode-review-1");
+    let hash = gts_model::sha256_hex("节点: N-001\n结论: PASS\n".as_bytes());
+    app.review_attested(
+        &review,
+        "N-001",
+        gts_model::Verdict::Pass,
+        "reviews/N-001.md",
+        &hash,
+    )
+    .unwrap();
+    assert_eq!(
+        app.session_wait("opencode-review-1").unwrap().status,
+        gts_workflow::SessionStatus::Completed
+    );
+    assert_eq!(app.status().unwrap()["nodes"]["N-001"], "passed");
+}
+
+#[test]
+fn external_session_cannot_escape_parent_or_node_binding() {
+    let (_dir, app, meta, _object) = base();
+    app.add_node(
+        &meta,
+        "Write more docs",
+        vec!["FR-001".into()],
+        Some("MORE.md".into()),
+        vec![],
+    )
+    .unwrap();
+    app.spawn_session_for_role(
+        &meta,
+        ActorRole::Object,
+        "N-001",
+        "opencode-object-1",
+        "meta-1",
+    )
+    .unwrap();
+    assert!(
+        app.start(&object_with("opencode-object-1"), "N-002")
+            .is_err()
+    );
+    assert!(
+        app.cancel_session(
+            &actor(ActorRole::Meta, "other-parent"),
+            "opencode-object-1",
+            "wrong parent",
+        )
+        .is_err()
+    );
+}
+
+fn object_with(session: &str) -> ActorIdentity {
+    actor(ActorRole::Object, session)
+}

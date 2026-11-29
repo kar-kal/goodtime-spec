@@ -509,6 +509,7 @@ impl App {
             "scope": snapshot.graph.scope,
             "run_status": workflow.run_status,
             "nodes": workflow.statuses,
+            "rounds": workflow.rounds,
             "sessions": workflow.sessions,
             "escalations": workflow.escalations,
             "semantic": semantic,
@@ -745,23 +746,42 @@ impl App {
             }
         }
         let round = workflow.rounds.get(node).copied().unwrap_or(0) + 1;
-        let mut added = self.append_many(
-            actor,
-            vec![
+        let mut bodies = vec![EventBody::Started {
+            node: node.into(),
+            round,
+        }];
+        match workflow.sessions.get(&actor.session) {
+            Some(state)
+                if state.status == gts_workflow::SessionStatus::Active
+                    && state.node == node
+                    && state.round == round => {}
+            Some(state) if state.parent == "local-cli" => bodies.insert(
+                0,
                 EventBody::SessionStarted {
                     session: actor.session.clone(),
                     node: node.into(),
                     round,
                     parent: "local-cli".into(),
                 },
-                EventBody::Started {
+            ),
+            Some(_) => {
+                return Err(reject(format!(
+                    "actor session {} is not actively bound to {node} round {round}",
+                    actor.session
+                )));
+            }
+            None => bodies.insert(
+                0,
+                EventBody::SessionStarted {
+                    session: actor.session.clone(),
                     node: node.into(),
                     round,
+                    parent: "local-cli".into(),
                 },
-            ],
-            false,
-        )?;
-        Ok(added.remove(1))
+            ),
+        }
+        let mut added = self.append_many(actor, bodies, false)?;
+        Ok(added.pop().expect("start event"))
     }
 
     pub fn produce(&self, actor: &ActorIdentity, node: &str) -> Result<Event, AppError> {
@@ -817,8 +837,56 @@ impl App {
         verdict: Verdict,
         report: &str,
     ) -> Result<Event, AppError> {
+        self.review_inner(actor, token, node, verdict, report, None)
+    }
+
+    pub fn review_attested(
+        &self,
+        actor: &ActorIdentity,
+        node: &str,
+        verdict: Verdict,
+        report: &str,
+        expected_report_sha256: &str,
+    ) -> Result<Event, AppError> {
+        self.review_inner(
+            actor,
+            None,
+            node,
+            verdict,
+            report,
+            Some(expected_report_sha256),
+        )
+    }
+
+    fn review_inner(
+        &self,
+        actor: &ActorIdentity,
+        token: Option<&str>,
+        node: &str,
+        verdict: Verdict,
+        report: &str,
+        expected_report_sha256: Option<&str>,
+    ) -> Result<Event, AppError> {
         authorize(actor, Action::Review)?;
         let snapshot = self.snapshot()?;
+        if let Some(id) = self.current_operation_id() {
+            if let Some(event) = snapshot.events.events.iter().find(|event| {
+                event.operation_id.as_deref() == Some(&id)
+                    && event.actor == *actor
+                    && matches!(&event.body, EventBody::Review {
+                        node: reviewed,
+                        verdict: seen_verdict,
+                        report: seen_report,
+                        report_sha256,
+                        ..
+                    } if reviewed == node
+                        && *seen_verdict == verdict
+                        && seen_report == report
+                        && expected_report_sha256.is_none_or(|expected| expected == report_sha256))
+            }) {
+                return Ok(event.clone());
+            }
+        }
         if !gts_evidence::evidence_excluded(report, &snapshot.graph.scope)? {
             return Err(reject(
                 "review report must be outside the evidence scope (for example reviews/N-001.md)",
@@ -828,6 +896,9 @@ impl App {
         let round = workflow.rounds.get(node).copied().unwrap_or(0);
         let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
         let (report_hash, _report_bytes) = read_report_hash(&self.root, report)?;
+        if expected_report_sha256.is_some_and(|expected| expected != report_hash) {
+            return Err(reject("review report hash does not match attestation"));
+        }
         let reservation = self.reserve_capability(
             actor,
             token,
@@ -839,20 +910,38 @@ impl App {
             "review",
             node,
         )?;
-        let event = self.append(
-            actor,
-            EventBody::Review {
-                node: node.into(),
-                round,
-                verdict,
-                report: report.into(),
-                report_sha256: report_hash,
-                tree_sha256: tree.tree_sha256,
-            },
-            true,
-        )?;
+        let mut bodies = Vec::new();
+        if let Some(state) = workflow.sessions.get(&actor.session) {
+            if state.parent != "local-cli" {
+                if state.status != gts_workflow::SessionStatus::Active
+                    || state.node != node
+                    || state.round != round
+                {
+                    return Err(reject(format!(
+                        "review session {} is not actively bound to {node} round {round}",
+                        actor.session
+                    )));
+                }
+                bodies.push(EventBody::SessionFinished {
+                    session: actor.session.clone(),
+                    node: node.into(),
+                    round,
+                    outcome: SessionOutcome::Completed,
+                    reason: String::new(),
+                });
+            }
+        }
+        bodies.push(EventBody::Review {
+            node: node.into(),
+            round,
+            verdict,
+            report: report.into(),
+            report_sha256: report_hash,
+            tree_sha256: tree.tree_sha256,
+        });
+        let mut added = self.append_many(actor, bodies, true)?;
         reservation.commit();
-        Ok(event)
+        Ok(added.pop().expect("review event"))
     }
 
     pub fn block(
@@ -887,23 +976,42 @@ impl App {
             }
         }
         let round = workflow.rounds.get(node).copied().unwrap_or(0) + 1;
-        let mut added = self.append_many(
-            actor,
-            vec![
+        let mut bodies = vec![EventBody::Retried {
+            node: node.into(),
+            round,
+        }];
+        match workflow.sessions.get(&actor.session) {
+            Some(state)
+                if state.status == gts_workflow::SessionStatus::Active
+                    && state.node == node
+                    && state.round == round => {}
+            Some(state) if state.parent == "local-cli" => bodies.insert(
+                0,
                 EventBody::SessionStarted {
                     session: actor.session.clone(),
                     node: node.into(),
                     round,
                     parent: "local-cli".into(),
                 },
-                EventBody::Retried {
+            ),
+            Some(_) => {
+                return Err(reject(format!(
+                    "actor session {} is not actively bound to {node} round {round}",
+                    actor.session
+                )));
+            }
+            None => bodies.insert(
+                0,
+                EventBody::SessionStarted {
+                    session: actor.session.clone(),
                     node: node.into(),
                     round,
+                    parent: "local-cli".into(),
                 },
-            ],
-            false,
-        )?;
-        Ok(added.remove(1))
+            ),
+        }
+        let mut added = self.append_many(actor, bodies, false)?;
+        Ok(added.pop().expect("retry event"))
     }
 
     pub fn spawn_session(
@@ -913,17 +1021,81 @@ impl App {
         session: &str,
         parent: &str,
     ) -> Result<Event, AppError> {
+        self.spawn_session_for_role(actor, gts_model::ActorRole::Object, node, session, parent)
+    }
+
+    pub fn spawn_session_for_role(
+        &self,
+        actor: &ActorIdentity,
+        role: gts_model::ActorRole,
+        node: &str,
+        session: &str,
+        parent: &str,
+    ) -> Result<Event, AppError> {
         authorize(actor, Action::MutateDeclarations)?;
         let snapshot = self.snapshot()?;
         let workflow = project(&snapshot.graph, &snapshot.events)?;
         ensure_active(&workflow)?;
-        if snapshot.graph.node(node).is_none() {
-            return Err(reject(format!("unknown node {node}")));
+        if let Some(id) = self.current_operation_id() {
+            if let Some(event) = snapshot.events.events.iter().find(|event| {
+                event.operation_id.as_deref() == Some(&id)
+                    && event.actor == *actor
+                    && matches!(&event.body, EventBody::SessionStarted {
+                        session: started,
+                        node: started_node,
+                        parent: started_parent,
+                        ..
+                    } if started == session && started_node == node && started_parent == parent)
+            }) {
+                return Ok(event.clone());
+            }
         }
-        if session.trim().is_empty() || parent.trim().is_empty() {
-            return Err(reject("session and parent must not be empty"));
+        let declaration = snapshot
+            .graph
+            .node(node)
+            .ok_or_else(|| reject(format!("unknown node {node}")))?;
+        if session.trim().is_empty() || parent.trim().is_empty() || session == parent {
+            return Err(reject("session and parent must be non-empty and distinct"));
         }
-        let round = workflow.rounds.get(node).copied().unwrap_or(0) + 1;
+        if parent != actor.session {
+            return Err(reject("parent session must match the spawning actor"));
+        }
+        let current_round = workflow.rounds.get(node).copied().unwrap_or(0);
+        let status = workflow
+            .statuses
+            .get(node)
+            .copied()
+            .ok_or_else(|| reject(format!("unknown node {node}")))?;
+        let round = match role {
+            gts_model::ActorRole::Object => {
+                if declaration.owner != role {
+                    return Err(reject(format!("{node} is not owned by object actors")));
+                }
+                if !matches!(
+                    status,
+                    gts_workflow::NodeStatus::Todo
+                        | gts_workflow::NodeStatus::Unmet
+                        | gts_workflow::NodeStatus::Reviewing
+                ) {
+                    return Err(reject(format!(
+                        "{node} cannot spawn an object session from {status:?}"
+                    )));
+                }
+                if workflow.sessions.values().any(|state| {
+                    state.status == gts_workflow::SessionStatus::Active && state.node == node
+                }) {
+                    return Err(reject(format!("{node} already has an active session")));
+                }
+                current_round + 1
+            }
+            gts_model::ActorRole::Review => {
+                if status != gts_workflow::NodeStatus::Reviewing || current_round == 0 {
+                    return Err(reject(format!("{node} is not ready for review")));
+                }
+                current_round
+            }
+            _ => return Err(reject("child session role must be object or review")),
+        };
         self.append(
             actor,
             EventBody::SessionStarted {
@@ -981,6 +1153,11 @@ impl App {
             .ok_or_else(|| reject(format!("unknown session {session}")))?;
         if state.status != gts_workflow::SessionStatus::Active {
             return Err(reject("session is not active"));
+        }
+        if state.parent != "local-cli" && state.parent != actor.session {
+            return Err(reject(
+                "only the parent session can finish this child session",
+            ));
         }
         let node = state.node.clone();
         let round = state.round;
