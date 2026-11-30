@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SKILL = ROOT / "skills" / "goodtime-spec" / "SKILL.md"
+DEFAULT_REFERENCE = ROOT / "skills" / "goodtime-spec" / "references" / "commands.md"
 
 REQUIRED_ROLES = ("meta", "object", "review", "operator")
 MULTI_WORD_COMMANDS = {
@@ -99,6 +100,19 @@ def validate_skill_text(text: str, gts_binary: str | None = None) -> list[str]:
                 errors.append(
                     f"skill references unknown gts command {' '.join(cmd)!r}: {proc.stderr.strip()}"
                 )
+        if DEFAULT_REFERENCE.is_file():
+            ref_text = DEFAULT_REFERENCE.read_text(encoding="utf-8")
+            for cmd in extract_gts_commands(ref_text):
+                proc = subprocess.run(
+                    [gts_binary, *cmd, "--help"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    errors.append(
+                        f"reference doc has unknown gts command {' '.join(cmd)!r}: {proc.stderr.strip()}"
+                    )
     return errors
 
 

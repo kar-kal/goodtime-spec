@@ -9,30 +9,30 @@ workspace tree, independent review, and the run's assurance profile.
 
 ## Status
 
-Early development. The current milestone implements a complete Code + Docs
-vertical slice:
+The runtime implements `Code`, `Docs`, `Research`, and `Operation` vertical slices:
 
-- requirements, scenarios, nodes and tests;
-- red evidence before implementation;
-- built-in unittest/pytest/go/node/custom command construction;
-- tree-bound test observations;
-- mutation report attestation and docs exemptions;
-- independent review reports with SHA-256 verification;
-- gates, approvals, delivery and audited reopen;
-- atomic storage, crash recovery and optimistic concurrency;
-- optional OpenCode V2 adapter with real child sessions and live mock-provider conformance.
-
-Gate 4 platform neutrality is complete with OpenCode as the single real reference
-adapter. Production hardening is next; generic research/operation profiles remain
-deferred.
+- requirements, scenarios, nodes, gates, and tests;
+- red evidence before implementation (`code`);
+- built-in unittest/pytest/go/node/custom command construction with bounded execution;
+- tree-bound test observations, external snapshots (`research` / `operation`), and federated signed bundle attestation;
+- isolated `git worktree` sharding and reconciliation for parallel workers;
+- two-phase `Effect Proxy` (`effect prepare` -> hash-bound gate -> single-use `effect execute`);
+- mutation report attestation, docs/research exemptions, and fragility-adaptive dual review;
+- independent review reports with SHA-256 verification and `gts report --proof` causal reports;
+- atomic storage, crash recovery, durable TTL capability grants, and optimistic concurrency;
+- optional OpenCode V2 adapter with `host.worktree` / `host.sandbox` / `host.collector` negotiation;
+- native agent skill (`skills/goodtime-spec/`) verified against the live `gts` CLI.
 
 ## Install
 
 ```bash
 cargo install --path crates/gts-cli
+ln -sfn "$PWD/skills/goodtime-spec" ~/.agents/skills/goodtime-spec
 ```
 
-The binary is named `gts`.
+The binary is named `gts`. See [skills/goodtime-spec/SKILL.md](skills/goodtime-spec/SKILL.md)
+and [skills/goodtime-spec/references/commands.md](skills/goodtime-spec/references/commands.md)
+for the full agent workflow and command reference.
 
 ## Quickstart: Code
 
@@ -288,10 +288,34 @@ for recovery. Restore or cleanup problems are reported rather than hidden.
 ## Diagnostics
 
 ```bash
-gts report --json   # detailed evidence assessment; always exit 0
-gts next --json     # next actions from the same assessment; always exit 0
-gts doctor --json   # structural diagnosis; gate failures are warnings
-gts check --json    # gate authority; exit 1 when blocked
+gts report --json         # detailed evidence assessment; always exit 0
+gts report --proof --json # causal proof chain (requirements, adaptive rigor, snapshots, bundles, effects)
+gts next --json           # next actions from the same assessment; always exit 0
+gts doctor --json         # structural diagnosis; gate failures are warnings
+gts check --json          # gate authority; exit 1 when blocked
+```
+
+## Research, Operation, Worktree & Effect Proxy
+
+```bash
+# Research / Operation external snapshot attestation
+gts init --name "staging migration" --kind operation --profile standard
+gts snapshot N-001 --file preflight.json --summary "preflight + rollback" \
+  --actor review --actor-session review-1
+
+# Federated signed upstream bundle attestation
+gts federate N-001 --bundle upstream.tar.gz --public-key upstream.spki.pem \
+  --actor review --actor-session review-1
+
+# Parallel worker worktree isolation & reconciliation
+gts worktree allocate N-001 --session object-1 --actor meta --actor-session meta-1
+gts worktree reconcile N-001 --session object-1 --actor meta --actor-session meta-1
+
+# Two-phase Effect Proxy (prepare digest -> approve gate -> execute once)
+gts effect prepare N-001 --argv '["sh","-c","true"]' --rollback "noop" \
+  --actor object --actor-session object-1
+gts effect execute EFF-001 --digest <SHA256> --gate G-001 \
+  --actor operator --actor-session operator-1
 ```
 
 ## Exit codes
