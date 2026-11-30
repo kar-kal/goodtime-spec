@@ -77,8 +77,6 @@ enum Command {
         bundle: PathBuf,
         #[arg(long)]
         public_key: PathBuf,
-        #[arg(long)]
-        capability: Option<String>,
         #[command(flatten)]
         actor: ActorArgs,
     },
@@ -88,8 +86,6 @@ enum Command {
         file: String,
         #[arg(long)]
         summary: String,
-        #[arg(long)]
-        capability: Option<String>,
         #[command(flatten)]
         actor: ActorArgs,
     },
@@ -371,8 +367,6 @@ enum EffectCommand {
         digest: String,
         #[arg(long)]
         gate: String,
-        #[arg(long)]
-        capability: Option<String>,
         #[command(flatten)]
         actor: ActorArgs,
     },
@@ -850,10 +844,9 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
             node,
             bundle,
             public_key,
-            capability,
             actor,
         } => {
-            let report = if let Some(token) = capability {
+            let report = if let Some(token) = actor.capability.as_deref() {
                 app.federate_bundle_with_capability(
                     &actor.identity(),
                     node,
@@ -871,10 +864,9 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
             node,
             file,
             summary,
-            capability,
             actor,
         } => {
-            let report = if let Some(token) = capability {
+            let report = if let Some(token) = actor.capability.as_deref() {
                 app.attest_snapshot_with_capability(&actor.identity(), node, file, summary, token)
             } else {
                 app.attest_snapshot(&actor.identity(), node, file, summary)
@@ -903,10 +895,9 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 id,
                 digest,
                 gate,
-                capability,
                 actor,
             } => {
-                let report = if let Some(token) = capability {
+                let report = if let Some(token) = actor.capability.as_deref() {
                     app.execute_effect_with_capability(&actor.identity(), id, digest, gate, token)
                 } else {
                     app.execute_effect(&actor.identity(), id, digest, gate)

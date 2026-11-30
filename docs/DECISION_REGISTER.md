@@ -43,3 +43,4 @@
 | ADR-0039 | Two-phase Effect Proxy for bounded high-risk side effects | accepted | PASS | effect proxy digest, gate, role, and single-use tests; clippy | Remote Effect Proxy backends or unified timeout bounds become required |
 | ADR-0040 | Risk-adaptive assurance escalation and proof-first causal reporting | accepted | PASS | fragility dual-review escalation and ProofReport tests; clippy | Impact-graph churn heuristics or reviewer identity attestation become required |
 | ADR-0041 | Isolated worktree sharding for parallel object workers | accepted | PASS | parallel worktree isolation, dirty-tree rejection, and reconcile tests; clippy | Remote container sharding or automated conflict resolution become required |
+| ADR-0042 | Native goodtime-spec skill and CLI contract verification | accepted | PASS | 47 live CLI commands checked, 3/3 skill contract tests, clippy | OpenCode adapter tool parity or external skill registry distribution |
