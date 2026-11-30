@@ -15,6 +15,8 @@ const integer = { type: "integer" } as const
 
 const specs: ToolSpec[] = [
   { name: "init", description: "Create a run.", properties: { name: string, kind: { type: "string", enum: ["code", "docs"] }, profile: { type: "string", enum: ["light", "standard", "strict"] } }, required: ["name"], command: "init" },
+  { name: "cycle_renewal_challenge", description: "Challenge renewal of a closed archived run.", properties: { name: string, kind: { type: "string", enum: ["code", "docs"] }, profile: { type: "string", enum: ["light", "standard", "strict"] } }, required: ["name"], command: "cycle.renewal.challenge" },
+  { name: "cycle_renew", description: "Renew a closed archived run with an exact capability.", properties: { name: string, kind: { type: "string", enum: ["code", "docs"] }, profile: { type: "string", enum: ["light", "standard", "strict"] }, capability: string, details: string }, required: ["name", "capability", "details"], command: "cycle.renew" },
   { name: "req_add", description: "Add a requirement.", properties: { text: string, priority: string }, required: ["text"], command: "requirement.add" },
   { name: "req_clarify", description: "Clarify a requirement.", properties: { id: string, question: string, answer: string }, required: ["id", "question", "answer"], command: "requirement.clarify" },
   { name: "scenario_add", description: "Add a scenario.", properties: { requirement: string, given: string, when: string, then: string }, required: ["requirement", "given", "when", "then"], command: "scenario.add" },

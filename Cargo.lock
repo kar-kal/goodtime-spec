@@ -329,6 +329,7 @@ dependencies = [
  "gts-proof",
  "gts-store",
  "gts-workflow",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",

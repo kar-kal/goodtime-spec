@@ -36,6 +36,7 @@ separates what is proven now from what is merely intended.
 | Broker | fake platform lifecycle, exact actor checks, operation replay, plugin-host EOF | PASS |
 | OpenCode adapter | policy-free TypeScript tools, real child lifecycle, exact operator approval/attestation, terminal revocation, local mock-provider live conformance | PASS |
 | Bounded test execution | per-test deadlines, bounded output, process-tree cleanup, zero-event timeout paths, CLI/broker/adapter propagation | PASS |
+| Cycle renewal | explicit actor-bound capability, exact archive binding, symlink rejection, unique archives, conflict-safe close, real 003 renewal | PASS |
 
 ## Open risks
 
@@ -69,6 +70,7 @@ review, mutation evidence, approval, successful check, and delivery through the
 native runtime. Dependency triage upgraded the plugin to 2.4.3 and reduced
 moderate package findings from 24 to 21; explicit overrides retain
 gcp-metadata 8.1.4 with patched gaxios 7.3.1, and the two remaining upstream
-advisories are accepted with revisit triggers. Gate 5 continues with Windows runtime CI, durability
-boundaries, and proof-bundle hardening. Additional platforms,
+advisories are accepted with revisit triggers. Explicit cycle renewal is also complete and created real
+Run 003 in the same workspace. Gate 5 continues with Windows runtime CI,
+durability boundaries, and proof-bundle hardening. Additional platforms,
 execution backends, and assurance providers remain optional future work.

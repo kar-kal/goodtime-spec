@@ -192,6 +192,11 @@ gts escalation resolve ESC-001 --decision retry --actor operator --actor-session
 gts plan revise --reason retry --summary "retry N-001" --actor meta --actor-session meta-1
 
 gts cycle close --reason complete --actor operator --actor-session operator-1
+
+# Start the next archived cycle in the same workspace.
+# The CLI issues and consumes the exact renewal capability in one process.
+gts cycle renew --name "next milestone" --kind code --profile standard \
+  --actor operator --actor-session operator-1
 ```
 
 Strict runs require two distinct passing reviewers. Use `--operation-id` for

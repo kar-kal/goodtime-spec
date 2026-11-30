@@ -332,13 +332,15 @@ impl Broker {
     }
 
     fn authorize_invocation(&self, id: u64, params: &AppInvokeParams) -> Result<(), Box<Response>> {
-        if params.command == "init"
-            && !matches!(params.actor.role, ActorRole::Meta | ActorRole::Operator)
+        if matches!(
+            params.command.as_str(),
+            "init" | "cycle.renew" | "cycle.renewal.challenge"
+        ) && !matches!(params.actor.role, ActorRole::Meta | ActorRole::Operator)
         {
             return Err(Box::new(Response::error(
                 id,
                 -32000,
-                "only meta or operator can initialize",
+                "only meta or operator can initialize or renew",
             )));
         }
         let role = params.actor.role;
@@ -428,6 +430,26 @@ impl Broker {
                     &arg_str(&args, "name")?,
                     parse_kind(&arg_str(&args, "kind")?)?,
                     parse_profile(&arg_str(&args, "profile")?)?,
+                )?;
+                serde_json::to_value(graph)?
+            }
+            "cycle.renewal.challenge" => {
+                let challenge = self.app.cycle_renewal_challenge(
+                    actor,
+                    &arg_str(&args, "name")?,
+                    parse_kind(&arg_str_or(&args, "kind", "code")?)?,
+                    parse_profile(&arg_str_or(&args, "profile", "standard")?)?,
+                )?;
+                serde_json::to_value(challenge)?
+            }
+            "cycle.renew" => {
+                let graph = self.app.cycle_renew_with_capability(
+                    actor,
+                    &arg_str(&args, "capability")?,
+                    &arg_str(&args, "details")?,
+                    &arg_str(&args, "name")?,
+                    parse_kind(&arg_str_or(&args, "kind", "code")?)?,
+                    parse_profile(&arg_str_or(&args, "profile", "standard")?)?,
                 )?;
                 serde_json::to_value(graph)?
             }
@@ -968,6 +990,60 @@ mod tests {
             }),
         ));
         assert!(post_review.error.is_some());
+    }
+
+    #[test]
+    fn cycle_renew_requires_operator_or_meta_and_a_closed_run() {
+        let (_dir, mut broker) = setup();
+        init(&mut broker, &[CAP_APP_COMMANDS]);
+        let active = broker.handle(request(
+            2,
+            "app.invoke",
+            json!({
+                "actor": {"role":"meta","session":"meta-1"},
+                "command":"cycle.renewal.challenge",
+                "args":{"name":"next","kind":"docs","profile":"standard"}
+            }),
+        ));
+        assert!(active.error.is_some());
+        broker
+            .app
+            .cycle_close(&actor(ActorRole::Operator, "operator-1"), "complete")
+            .unwrap();
+        let wrong = broker.handle(request(
+            3,
+            "app.invoke",
+            json!({
+                "actor": {"role":"object","session":"object-1"},
+                "command":"cycle.renewal.challenge",
+                "args":{"name":"next","kind":"docs","profile":"standard"}
+            }),
+        ));
+        assert!(wrong.error.is_some());
+        let challenge = broker.handle(request(
+            4,
+            "app.invoke",
+            json!({
+                "actor": {"role":"meta","session":"meta-1"},
+                "command":"cycle.renewal.challenge",
+                "args":{"name":"next","kind":"docs","profile":"standard"}
+            }),
+        ));
+        assert!(challenge.error.is_none(), "{challenge:?}");
+        let challenge = challenge.result.unwrap();
+        let renewed = broker.handle(request(
+            5,
+            "app.invoke",
+            json!({
+                "actor": {"role":"meta","session":"meta-1"},
+                "command":"cycle.renew",
+                "args":{
+                    "name":"next","kind":"docs","profile":"standard",
+                    "capability":challenge["token"],"details":challenge["details"]
+                }
+            }),
+        ));
+        assert_eq!(renewed.result.unwrap()["run"]["id"], "002-next");
     }
 
     #[test]

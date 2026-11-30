@@ -38,7 +38,9 @@ review agent explicitly; OpenCode does not provide a built-in `review` agent.
 }
 ```
 
-The plugin exposes `gts` tools through OpenCode Code Mode as `tools.gts.*`.
+The plugin exposes `gts` tools through OpenCode Code Mode as `tools.gts.*`,
+including meta/operator-only `cycle_renewal_challenge` and exact-capability
+`cycle_renew` for an archived closed Run.
 Test declarations accept optional `timeout_secs`; the Rust default is 600 seconds.
 Evidence execution tools (`red`, `observe`, and `semantic_run`) are absent
 unless `allowEvidence` is explicitly true. Worker permissions deny edits to

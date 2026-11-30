@@ -138,6 +138,345 @@ fn cycle_close_requires_exact_approval_and_archives_state() {
     assert!(dir.path().join(".goodtime/run.nexus").exists());
 }
 
+#[test]
+fn closed_run_renews_atomically_and_preserves_archive_bytes() {
+    let (dir, app, _meta, _object) = base();
+    let operator = actor(ActorRole::Operator, "operator-1");
+    let closed = app.cycle_close(&operator, "cycle complete").unwrap();
+    let EventBody::CycleClosed { archive, .. } = closed.body else {
+        panic!("expected cycle close")
+    };
+    let archive_run = std::fs::read(Path::new(&archive).join("run.nexus")).unwrap();
+    let archive_events = std::fs::read(Path::new(&archive).join("events.ndjson")).unwrap();
+    let closed_run = std::fs::read(dir.path().join(".goodtime/run.nexus")).unwrap();
+    let closed_events = std::fs::read(dir.path().join(".goodtime/events.ndjson")).unwrap();
+
+    let challenge = app
+        .cycle_renewal_challenge(
+            &operator,
+            "second milestone",
+            RunKind::Code,
+            Profile::Standard,
+        )
+        .unwrap();
+    let renewed = app
+        .cycle_renew_with_capability(
+            &operator,
+            &challenge.token,
+            &challenge.details,
+            "second milestone",
+            RunKind::Code,
+            Profile::Standard,
+        )
+        .unwrap();
+    assert_eq!(renewed.run.id, "002-second-milestone");
+    let snapshot = app.snapshot().unwrap();
+    assert_eq!(snapshot.graph.run.id, "002-second-milestone");
+    assert!(snapshot.events.events.is_empty());
+    assert_eq!(app.status().unwrap()["run_status"], "active");
+    assert_ne!(
+        std::fs::read(dir.path().join(".goodtime/run.nexus")).unwrap(),
+        closed_run
+    );
+    assert_ne!(
+        std::fs::read(dir.path().join(".goodtime/events.ndjson")).unwrap(),
+        closed_events
+    );
+    assert_eq!(
+        std::fs::read(Path::new(&archive).join("run.nexus")).unwrap(),
+        archive_run
+    );
+    assert_eq!(
+        std::fs::read(Path::new(&archive).join("events.ndjson")).unwrap(),
+        archive_events
+    );
+}
+
+#[test]
+fn active_run_cannot_be_overwritten_by_renewal() {
+    let (dir, app, _meta, _object) = base();
+    let run = std::fs::read(dir.path().join(".goodtime/run.nexus")).unwrap();
+    let events = std::fs::read(dir.path().join(".goodtime/events.ndjson")).unwrap();
+    assert!(
+        app.cycle_renewal_challenge(
+            &actor(ActorRole::Operator, "operator-1"),
+            "replacement",
+            RunKind::Docs,
+            Profile::Light,
+        )
+        .is_err()
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join(".goodtime/run.nexus")).unwrap(),
+        run
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join(".goodtime/events.ndjson")).unwrap(),
+        events
+    );
+}
+
+#[test]
+fn missing_cycle_archive_blocks_renewal_without_changing_state() {
+    let (dir, app, _meta, _object) = base();
+    let operator = actor(ActorRole::Operator, "operator-1");
+    let closed = app.cycle_close(&operator, "cycle complete").unwrap();
+    let EventBody::CycleClosed { archive, .. } = closed.body else {
+        panic!("expected cycle close")
+    };
+    std::fs::remove_dir_all(&archive).unwrap();
+    let run = std::fs::read(dir.path().join(".goodtime/run.nexus")).unwrap();
+    let events = std::fs::read(dir.path().join(".goodtime/events.ndjson")).unwrap();
+    assert!(
+        app.cycle_renewal_challenge(
+            &actor(ActorRole::Operator, "operator-1"),
+            "replacement",
+            RunKind::Docs,
+            Profile::Light,
+        )
+        .is_err()
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join(".goodtime/run.nexus")).unwrap(),
+        run
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join(".goodtime/events.ndjson")).unwrap(),
+        events
+    );
+}
+
+#[test]
+fn truncated_cycle_archive_blocks_renewal() {
+    let (_dir, app, _meta, _object) = base();
+    let operator = actor(ActorRole::Operator, "operator-1");
+    let closed = app.cycle_close(&operator, "cycle complete").unwrap();
+    let EventBody::CycleClosed { archive, .. } = closed.body else {
+        panic!("expected cycle close")
+    };
+    let event_path = Path::new(&archive).join("events.ndjson");
+    let text = std::fs::read_to_string(&event_path).unwrap();
+    let header = text.lines().next().unwrap();
+    std::fs::write(event_path, header.to_string() + "\n").unwrap();
+    let before = app.snapshot().unwrap();
+    let error = app
+        .cycle_renewal_challenge(&operator, "replacement", RunKind::Docs, Profile::Light)
+        .unwrap_err();
+    assert!(error.to_string().contains("prefix"));
+    assert_eq!(app.snapshot().unwrap().graph, before.graph);
+    assert_eq!(app.snapshot().unwrap().events, before.events);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_cycle_archive_files_are_rejected() {
+    use std::os::unix::fs::symlink;
+    let (dir, app, _meta, _object) = base();
+    let operator = actor(ActorRole::Operator, "operator-1");
+    let closed = app.cycle_close(&operator, "cycle complete").unwrap();
+    let EventBody::CycleClosed { archive, .. } = closed.body else {
+        panic!("expected cycle close")
+    };
+    let archive = Path::new(&archive);
+    for file in ["run.nexus", "events.ndjson"] {
+        std::fs::remove_file(archive.join(file)).unwrap();
+        symlink(dir.path().join(".goodtime").join(file), archive.join(file)).unwrap();
+    }
+    let before = app.snapshot().unwrap();
+    let error = app
+        .cycle_renewal_challenge(&operator, "replacement", RunKind::Docs, Profile::Light)
+        .unwrap_err();
+    assert!(error.to_string().contains("regular files"));
+    assert_eq!(app.snapshot().unwrap().graph, before.graph);
+    assert_eq!(app.snapshot().unwrap().events, before.events);
+}
+
+#[cfg(unix)]
+#[test]
+fn archive_creation_rejects_a_symlinked_archive_root() {
+    use std::os::unix::fs::symlink;
+    let (dir, app, _meta, _object) = base();
+    let external = tempfile::tempdir().unwrap();
+    symlink(external.path(), dir.path().join(".goodtime/archive")).unwrap();
+    let error = app
+        .cycle_close(&actor(ActorRole::Operator, "operator-1"), "complete")
+        .unwrap_err();
+    assert!(error.to_string().contains("non-symlink directory"));
+    assert_eq!(std::fs::read_dir(external.path()).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn precreated_archive_symlinks_do_not_redirect_close() {
+    use std::os::unix::fs::symlink;
+    let (dir, app, _meta, _object) = base();
+    let external = tempfile::tempdir().unwrap();
+    let archive_root = dir.path().join(".goodtime/archive");
+    std::fs::create_dir_all(&archive_root).unwrap();
+    let now = chrono::Utc::now();
+    for offset in 0..10 {
+        let stamp = (now + chrono::Duration::seconds(offset)).format("%Y-%m-%dT%H%M%SZ");
+        symlink(
+            external.path(),
+            archive_root.join(format!("001-demo-{stamp}")),
+        )
+        .unwrap();
+    }
+    let closed = app
+        .cycle_close(&actor(ActorRole::Operator, "operator-1"), "complete")
+        .unwrap();
+    let EventBody::CycleClosed { archive, .. } = closed.body else {
+        panic!("expected cycle close")
+    };
+    assert!(Path::new(&archive).join("run.nexus").is_file());
+    assert_eq!(std::fs::read_dir(external.path()).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn renewal_rejects_a_symlinked_archive_root() {
+    use std::os::unix::fs::symlink;
+    let (dir, app, _meta, _object) = base();
+    let operator = actor(ActorRole::Operator, "operator-1");
+    let closed = app.cycle_close(&operator, "complete").unwrap();
+    let EventBody::CycleClosed { archive, .. } = closed.body else {
+        panic!("expected cycle close")
+    };
+    let external = tempfile::tempdir().unwrap();
+    let moved = external.path().join("archive");
+    std::fs::rename(&archive, &moved).unwrap();
+    std::fs::remove_dir(dir.path().join(".goodtime/archive")).unwrap();
+    symlink(&moved, dir.path().join(".goodtime/archive")).unwrap();
+    let before = app.snapshot().unwrap();
+    let error = app
+        .cycle_renewal_challenge(&operator, "replacement", RunKind::Docs, Profile::Light)
+        .unwrap_err();
+    assert!(error.to_string().contains("non-symlink directory"));
+    assert_eq!(app.snapshot().unwrap().graph, before.graph);
+    assert_eq!(app.snapshot().unwrap().events, before.events);
+}
+
+#[test]
+fn cycle_close_must_be_the_terminal_event_for_renewal() {
+    let (dir, app, meta, _object) = base();
+    let operator = actor(ActorRole::Operator, "operator-1");
+    app.cycle_close(&operator, "cycle complete").unwrap();
+    let run_id = app.snapshot().unwrap().graph.run.id;
+    let event_path = dir.path().join(".goodtime/events.ndjson");
+    let text = std::fs::read_to_string(&event_path).unwrap();
+    let mut events = gts_store::parse_events(&text, &run_id).unwrap();
+    events
+        .append(
+            meta,
+            EventBody::DeclarationMutated {
+                summary: "post-close mutation".into(),
+            },
+        )
+        .unwrap();
+    std::fs::write(event_path, gts_store::serialize_events(&events).unwrap()).unwrap();
+    assert_eq!(app.status().unwrap()["run_status"], "closed");
+    let error = app
+        .cycle_renewal_challenge(&operator, "replacement", RunKind::Docs, Profile::Light)
+        .unwrap_err();
+    assert!(error.to_string().contains("terminal cycle-close"));
+}
+
+#[test]
+fn renewal_capability_binds_actor_parameters_and_archive_hashes() {
+    let (dir, app, _meta, _object) = base();
+    let operator = actor(ActorRole::Operator, "operator-1");
+    let meta = actor(ActorRole::Meta, "meta-1");
+    let closed = app.cycle_close(&operator, "cycle complete").unwrap();
+    let EventBody::CycleClosed { archive, .. } = closed.body else {
+        panic!("expected cycle close")
+    };
+    let challenge = app
+        .cycle_renewal_challenge(&operator, "replacement", RunKind::Docs, Profile::Light)
+        .unwrap();
+    let error = app
+        .cycle_renew_with_capability(
+            &meta,
+            &challenge.token,
+            &challenge.details,
+            "replacement",
+            RunKind::Docs,
+            Profile::Light,
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("actor"));
+    let error = app
+        .cycle_renew_with_capability(
+            &operator,
+            &challenge.token,
+            &challenge.details,
+            "replacement",
+            RunKind::Code,
+            Profile::Strict,
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("details"));
+
+    let run_path = Path::new(&archive).join("run.nexus");
+    let original = std::fs::read(&run_path).unwrap();
+    std::fs::write(&run_path, [original.as_slice(), b"\n"].concat()).unwrap();
+    let error = app
+        .cycle_renew_with_capability(
+            &operator,
+            &challenge.token,
+            &challenge.details,
+            "replacement",
+            RunKind::Docs,
+            Profile::Light,
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("details"));
+    std::fs::write(run_path, original).unwrap();
+
+    let renewed = app
+        .cycle_renew_with_capability(
+            &operator,
+            &challenge.token,
+            &challenge.details,
+            "replacement",
+            RunKind::Docs,
+            Profile::Light,
+        )
+        .unwrap();
+    assert_eq!(renewed.run.id, "002-replacement");
+    assert!(dir.path().join(".goodtime/run.nexus").exists());
+}
+
+#[test]
+fn concurrent_close_cannot_delete_the_committed_archive() {
+    use std::sync::{Arc, Barrier};
+    use std::thread;
+    let (dir, app, _meta, _object) = base();
+    let other = App::open(dir.path());
+    let barrier = Arc::new(Barrier::new(2));
+    let left_barrier = Arc::clone(&barrier);
+    let left = thread::spawn(move || {
+        left_barrier.wait();
+        app.cycle_close(&actor(ActorRole::Operator, "operator-1"), "left close")
+    });
+    let right_barrier = Arc::clone(&barrier);
+    let right = thread::spawn(move || {
+        right_barrier.wait();
+        other.cycle_close(&actor(ActorRole::Operator, "operator-2"), "right close")
+    });
+    let results = [left.join().unwrap(), right.join().unwrap()];
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    assert_eq!(results.iter().filter(|result| result.is_err()).count(), 1);
+    let closed = results.into_iter().find_map(Result::ok).unwrap();
+    let EventBody::CycleClosed { archive, .. } = closed.body else {
+        panic!("expected cycle close")
+    };
+    assert!(Path::new(&archive).join("run.nexus").is_file());
+    assert_eq!(
+        App::open(dir.path()).status().unwrap()["run_status"],
+        "closed"
+    );
+}
+
 use gts_model::EventBody;
 use std::path::Path;
 

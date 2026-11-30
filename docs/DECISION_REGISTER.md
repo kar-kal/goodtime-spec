@@ -30,3 +30,4 @@
 | ADR-0026 | Versioned NDJSON JSON-RPC host protocol | accepted | PASS | protocol framing and plugin-host process tests | Remote transport or adversarial plugins are required |
 | ADR-0027 | OpenCode thin reference plugin | accepted | PASS | adapter unit/broker tests; live OpenCode 2.4.2 mock-provider conformance | Platform metadata, Code Mode, or adapter overhead proves inadequate |
 | ADR-0028 | Bounded test execution and process-tree cancellation | accepted | PASS | timeout/output/process-tree tests; Windows cross-check; self-hosted delivered Run 001 | Interactive cancellation or unsupported process control becomes required |
+| ADR-0029 | Explicit atomic renewal after an archived cycle close | accepted | PASS | lifecycle/archive/concurrency tests; real 003 renewal; full verification | Concurrent multi-run workspaces or archive rollback become required |

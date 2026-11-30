@@ -112,6 +112,12 @@ pub struct LifecycleChallenge {
     pub tree_sha256: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CycleArchiveBinding {
+    run_sha256: String,
+    events_sha256: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ApprovalChallenge {
     pub token: String,
@@ -180,6 +186,255 @@ impl App {
         });
         self.store.init(&graph)?;
         Ok(graph)
+    }
+
+    pub fn cycle_renewal_challenge(
+        &self,
+        actor: &ActorIdentity,
+        name: &str,
+        kind: RunKind,
+        profile: gts_model::Profile,
+    ) -> Result<LifecycleChallenge, AppError> {
+        authorize(actor, Action::RenewCycle)?;
+        let (snapshot, graph, archive_binding, tree) =
+            self.prepare_cycle_renewal(name, kind, profile)?;
+        let request = Self::cycle_renewal_request(&snapshot, &graph, &archive_binding, &tree);
+        let token = self.capabilities.issue(actor.clone(), request)?;
+        Ok(LifecycleChallenge {
+            token,
+            details: Self::cycle_renewal_details(&snapshot, &graph, &archive_binding, &tree),
+            tree_sha256: tree,
+        })
+    }
+
+    pub fn cycle_renew_with_capability(
+        &self,
+        actor: &ActorIdentity,
+        token: &str,
+        details: &str,
+        name: &str,
+        kind: RunKind,
+        profile: gts_model::Profile,
+    ) -> Result<RunGraph, AppError> {
+        authorize(actor, Action::RenewCycle)?;
+        let (snapshot, graph, archive_binding, tree) =
+            self.prepare_cycle_renewal(name, kind, profile)?;
+        let expected_details =
+            Self::cycle_renewal_details(&snapshot, &graph, &archive_binding, &tree);
+        if details != expected_details {
+            return Err(reject("cycle renewal details do not match the closed run"));
+        }
+        let archive = snapshot
+            .events
+            .events
+            .last()
+            .and_then(|event| match &event.body {
+                EventBody::CycleClosed { archive, .. } => Some(archive.as_str()),
+                _ => None,
+            })
+            .ok_or_else(|| reject("closed run has no cycle-close archive"))?;
+        let reservation = self.reserve_capability(
+            actor,
+            Some(token),
+            CapabilityKind::CycleRenewal,
+            None,
+            None,
+            Some(&tree),
+            Some(&graph.run.id),
+            "cycle-renew",
+            &Self::cycle_renewal_scope(&snapshot, &graph, &archive_binding),
+        )?;
+        let events = EventLog::empty(&graph.run.id);
+        self.store
+            .commit_expected_checked(&graph, &events, &snapshot.fingerprint()?, || {
+                let current = self.verify_cycle_archive(&snapshot, archive)?;
+                if current != archive_binding {
+                    return Err(reject("cycle archive changed during renewal"));
+                }
+                Ok(())
+            })?;
+        reservation.commit();
+        Ok(graph)
+    }
+
+    fn prepare_cycle_renewal(
+        &self,
+        name: &str,
+        kind: RunKind,
+        profile: gts_model::Profile,
+    ) -> Result<(Snapshot, RunGraph, CycleArchiveBinding, String), AppError> {
+        if name.trim().is_empty() {
+            return Err(reject("run name must not be empty"));
+        }
+        let snapshot = self.snapshot()?;
+        let workflow = project(&snapshot.graph, &snapshot.events)?;
+        if workflow.run_status != RunStatus::Closed {
+            return Err(reject("run is not closed"));
+        }
+        let Some(EventBody::CycleClosed {
+            run_id, archive, ..
+        }) = snapshot.events.events.last().map(|event| &event.body)
+        else {
+            return Err(reject("closed run has no terminal cycle-close event"));
+        };
+        if run_id != &snapshot.graph.run.id {
+            return Err(reject("terminal cycle-close run id does not match"));
+        }
+        let archive_binding = self.verify_cycle_archive(&snapshot, archive)?;
+        let cycle = snapshot
+            .graph
+            .run
+            .id
+            .split_once('-')
+            .and_then(|(cycle, _)| cycle.parse::<u32>().ok())
+            .ok_or_else(|| reject("closed run id has no numeric cycle"))?;
+        let next = cycle
+            .checked_add(1)
+            .filter(|value| *value <= 999)
+            .ok_or_else(|| reject("run cycle space is exhausted"))?;
+        let graph = RunGraph::new(Run {
+            id: format!("{next:03}-{}", slug(name)),
+            name: name.into(),
+            kind,
+            profile,
+            workspace: ".".into(),
+            created: now(),
+        });
+        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        Ok((snapshot, graph, archive_binding, tree.tree_sha256))
+    }
+
+    fn cycle_renewal_request(
+        snapshot: &Snapshot,
+        graph: &RunGraph,
+        archive: &CycleArchiveBinding,
+        tree: &str,
+    ) -> CapabilityRequest {
+        CapabilityRequest {
+            kind: CapabilityKind::CycleRenewal,
+            run: snapshot.graph.run.id.clone(),
+            node: None,
+            round: None,
+            tree_sha256: Some(tree.to_string()),
+            subject: Some(graph.run.id.clone()),
+            operation: "cycle-renew".into(),
+            scope: Self::cycle_renewal_scope(snapshot, graph, archive),
+        }
+    }
+
+    fn cycle_renewal_scope(
+        snapshot: &Snapshot,
+        graph: &RunGraph,
+        archive: &CycleArchiveBinding,
+    ) -> String {
+        format!(
+            "{}->{}:name={}:kind={:?}:profile={:?}:archive={}:{}",
+            snapshot.graph.run.id,
+            graph.run.id,
+            graph.run.name,
+            graph.run.kind,
+            graph.run.profile,
+            archive.run_sha256,
+            archive.events_sha256
+        )
+    }
+
+    fn cycle_renewal_details(
+        snapshot: &Snapshot,
+        graph: &RunGraph,
+        archive: &CycleArchiveBinding,
+        tree: &str,
+    ) -> String {
+        format!(
+            "cycle-renew:{}:tree:{}",
+            Self::cycle_renewal_scope(snapshot, graph, archive),
+            tree
+        )
+    }
+
+    fn verify_cycle_archive(
+        &self,
+        snapshot: &Snapshot,
+        archive: &str,
+    ) -> Result<CycleArchiveBinding, AppError> {
+        let state_root = self.root.join(".goodtime");
+        let archive_root_path = state_root.join("archive");
+        for directory in [&state_root, &archive_root_path] {
+            let metadata = std::fs::symlink_metadata(directory)
+                .map_err(|error| AppError::Io(format!("cycle archive root: {error}")))?;
+            if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
+                return Err(reject("cycle archive root must be a non-symlink directory"));
+            }
+        }
+        let archive_root = archive_root_path
+            .canonicalize()
+            .map_err(|error| AppError::Io(format!("cycle archive root: {error}")))?;
+        let candidate = Path::new(archive);
+        let path = if candidate.is_absolute() {
+            candidate.to_path_buf()
+        } else {
+            let rooted = self.root.join(candidate);
+            if rooted.exists() {
+                rooted
+            } else {
+                candidate.to_path_buf()
+            }
+        };
+        let path = path
+            .canonicalize()
+            .map_err(|error| AppError::Io(format!("cycle archive: {error}")))?;
+        if !path.starts_with(archive_root) {
+            return Err(reject("cycle archive is outside .goodtime/archive"));
+        }
+        let run_bytes = self.read_cycle_archive_file(&path.join("run.nexus"))?;
+        let event_bytes = self.read_cycle_archive_file(&path.join("events.ndjson"))?;
+        let run_text = std::str::from_utf8(&run_bytes)
+            .map_err(|error| AppError::Io(format!("cycle archive run utf8: {error}")))?;
+        let event_text = std::str::from_utf8(&event_bytes)
+            .map_err(|error| AppError::Io(format!("cycle archive events utf8: {error}")))?;
+        let graph = gts_nexus::parse(run_text)?;
+        let events = gts_store::parse_events(event_text, &snapshot.graph.run.id)?;
+        events.validate(&snapshot.graph.run.id)?;
+        if graph != snapshot.graph {
+            return Err(reject(
+                "cycle archive declaration does not match the closed run",
+            ));
+        }
+        if snapshot.events.events.len() != events.events.len() + 1
+            || snapshot.events.events[..events.events.len()] != events.events
+        {
+            return Err(reject(
+                "cycle archive events do not match the closed run prefix",
+            ));
+        }
+        Ok(CycleArchiveBinding {
+            run_sha256: gts_model::sha256_hex(&run_bytes),
+            events_sha256: gts_model::sha256_hex(&event_bytes),
+        })
+    }
+
+    fn read_cycle_archive_file(&self, path: &Path) -> Result<Vec<u8>, AppError> {
+        let metadata = std::fs::symlink_metadata(path)
+            .map_err(|error| AppError::Io(format!("cycle archive file: {error}")))?;
+        if !metadata.file_type().is_file() || metadata.file_type().is_symlink() {
+            return Err(reject("cycle archive files must be regular files"));
+        }
+        #[cfg(unix)]
+        let mut file = {
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(path)
+                .map_err(|error| AppError::Io(format!("cycle archive file: {error}")))?
+        };
+        #[cfg(not(unix))]
+        let mut file = std::fs::File::open(path)
+            .map_err(|error| AppError::Io(format!("cycle archive file: {error}")))?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut bytes)
+            .map_err(|error| AppError::Io(format!("cycle archive file: {error}")))?;
+        Ok(bytes)
     }
 
     pub fn migrate(&self, dry_run: bool, backup: bool) -> Result<MigrationReport, AppError> {
@@ -1902,16 +2157,37 @@ impl App {
         let archive = self
             .store
             .archive(&snapshot.graph.run.id, &run_text, &events_text)?;
-        let event = self.append(
-            actor,
+        let event = self.commit_cycle_close(&snapshot, actor, reason, &archive)?;
+        reservation.commit();
+        Ok(event)
+    }
+
+    fn commit_cycle_close(
+        &self,
+        snapshot: &Snapshot,
+        actor: &ActorIdentity,
+        reason: &str,
+        archive: &Path,
+    ) -> Result<Event, AppError> {
+        let mut events = snapshot.events.clone();
+        let event = events.append_with_operation(
+            actor.clone(),
             EventBody::CycleClosed {
                 run_id: snapshot.graph.run.id.clone(),
                 reason: reason.into(),
                 archive: archive.display().to_string(),
             },
-            true,
+            self.current_operation_id(),
         )?;
-        reservation.commit();
+        if let Err(error) =
+            self.store
+                .commit_expected(&snapshot.graph, &events, &snapshot.fingerprint()?)
+        {
+            if matches!(error, StoreError::Conflict) {
+                let _ = std::fs::remove_dir_all(archive);
+            }
+            return Err(error.into());
+        }
         Ok(event)
     }
 
@@ -2912,4 +3188,40 @@ fn validate_semantic_report(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gts_model::{ActorRole, Profile};
+
+    #[test]
+    fn cycle_close_conflict_does_not_create_a_stale_closed_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::open(dir.path());
+        let meta = ActorIdentity {
+            role: ActorRole::Meta,
+            session: "meta-1".into(),
+        };
+        let operator = ActorIdentity {
+            role: ActorRole::Operator,
+            session: "operator-1".into(),
+        };
+        app.init("demo", RunKind::Docs, Profile::Standard).unwrap();
+        let snapshot = app.snapshot().unwrap();
+        let run_text = gts_nexus::serialize(&snapshot.graph).unwrap();
+        let events_text = gts_store::serialize_events(&snapshot.events).unwrap();
+        let archive = app
+            .store
+            .archive(&snapshot.graph.run.id, &run_text, &events_text)
+            .unwrap();
+        app.add_requirement(&meta, "A concurrent requirement", "P1")
+            .unwrap();
+        let error = app
+            .commit_cycle_close(&snapshot, &operator, "complete", &archive)
+            .unwrap_err();
+        assert!(matches!(error, AppError::Conflict));
+        assert!(!archive.exists());
+        assert_eq!(app.status().unwrap()["run_status"], "active");
+    }
 }

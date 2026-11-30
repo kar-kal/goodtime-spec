@@ -39,6 +39,8 @@ test("evidence execution tools are absent by default and present only by opt-in"
   assert.equal(normal.names.includes("red"), false)
   assert.equal(normal.names.includes("semantic_run"), false)
   assert.equal(normal.names.includes("semantic_record"), true)
+  assert.equal(normal.names.includes("cycle_renewal_challenge"), true)
+  assert.equal(normal.names.includes("cycle_renew"), true)
   assert.deepEqual(normal.tools.find((tool) => tool.name === "test_add")?.input.properties.timeout_secs, { type: "integer", minimum: 1 })
   await normalHandle.close()
   assert.equal(normal.disposed(), 1)

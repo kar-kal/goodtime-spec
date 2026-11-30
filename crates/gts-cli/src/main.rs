@@ -346,6 +346,16 @@ enum CycleCommand {
         #[command(flatten)]
         actor: ActorArgs,
     },
+    Renew {
+        #[arg(long)]
+        name: String,
+        #[arg(long, default_value = "code")]
+        kind: KindArg,
+        #[arg(long, default_value = "standard")]
+        profile: ProfileArg,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -865,6 +875,33 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 )
                 .map_err(map_app)?,
             )?,
+            CycleCommand::Renew {
+                name,
+                kind,
+                profile,
+                actor,
+            } => {
+                let challenge = app
+                    .cycle_renewal_challenge(
+                        &actor.identity(),
+                        name,
+                        (*kind).into(),
+                        (*profile).into(),
+                    )
+                    .map_err(map_app)?;
+                emit(
+                    cli.json,
+                    &app.cycle_renew_with_capability(
+                        &actor.identity(),
+                        &challenge.token,
+                        &challenge.details,
+                        name,
+                        (*kind).into(),
+                        (*profile).into(),
+                    )
+                    .map_err(map_app)?,
+                )?
+            }
         },
         Command::Start { node, actor } => {
             emit_event(cli, app.start(&actor.identity(), node).map_err(map_app)?)?

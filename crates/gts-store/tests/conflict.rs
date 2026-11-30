@@ -29,6 +29,41 @@ fn stale_writer_cannot_overwrite_a_newer_commit() {
 }
 
 #[test]
+fn checked_commit_validates_before_replacing_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let mut graph = RunGraph::new(Run {
+        id: "001-demo".into(),
+        name: "Demo".into(),
+        kind: RunKind::Code,
+        profile: Profile::Standard,
+        workspace: ".".into(),
+        created: now(),
+    });
+    store.init(&graph).unwrap();
+    let snapshot = store.load().unwrap();
+    let expected = snapshot.fingerprint().unwrap();
+    graph.run.name = "checked writer".into();
+    let error = store
+        .commit_expected_checked::<StoreError>(&graph, &snapshot.events, &expected, || {
+            Err(StoreError::Io("validation failed".into()))
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("validation failed"));
+    assert_eq!(store.load().unwrap().graph.run.name, "Demo");
+
+    let mut checked = false;
+    store
+        .commit_expected_checked(&graph, &snapshot.events, &expected, || {
+            checked = true;
+            Ok::<(), StoreError>(())
+        })
+        .unwrap();
+    assert!(checked);
+    assert_eq!(store.load().unwrap().graph.run.name, "checked writer");
+}
+
+#[test]
 fn invalid_transaction_leaves_both_files_byte_identical() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path());

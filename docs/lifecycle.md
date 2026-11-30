@@ -34,6 +34,15 @@ Cycle close requires an exact approval capability, archives the current run and
 event files under `.goodtime/archive/`, and appends a terminal CycleClosed event.
 A closed run cannot mutate or deliver.
 
+## Cycle renew
+
+`gts cycle renew` starts the next Run in the same workspace; the CLI issues and
+consumes the exact renewal capability in one process. Broker and OpenCode expose
+separate challenge and renew calls with explicit token/details. Renewal requires a single-use capability bound to the actor, closed Run, new Run id, tree,
+and archive hashes. The terminal close event and exact archived declaration/event
+prefix are verified before `commit_expected_checked` replaces the live state. Missing,
+truncated, symlinked, or changed archives fail closed.
+
 ## Idempotency
 
 Pass `--operation-id ID` to retryable commands. Identical actor/body sequences

@@ -123,6 +123,27 @@ impl Store {
         self.commit_unlocked(graph, events)
     }
 
+    pub fn commit_expected_checked<E>(
+        &self,
+        graph: &RunGraph,
+        events: &EventLog,
+        expected: &str,
+        check: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), E>
+    where
+        E: From<StoreError>,
+    {
+        let _lock = self.lock()?;
+        self.recover()?;
+        let current = self.load_unlocked()?;
+        if current.fingerprint()? != expected {
+            return Err(StoreError::Conflict.into());
+        }
+        check()?;
+        self.commit_unlocked(graph, events)?;
+        Ok(())
+    }
+
     pub fn backup(&self, run_id: &str, run: &str, events: &str) -> Result<PathBuf, StoreError> {
         let stamp = gts_model::now().replace(':', "").replace('+', "Z");
         let dir = self
@@ -138,16 +159,43 @@ impl Store {
     }
 
     pub fn archive(&self, run_id: &str, run: &str, events: &str) -> Result<PathBuf, StoreError> {
+        let _lock = self.lock()?;
         let stamp = gts_model::now().replace(':', "").replace('+', "Z");
-        let dir = self
+        let root = self
             .root
-            .join(STATE_DIR)
-            .join("archive")
-            .join(format!("{run_id}-{stamp}"));
-        std::fs::create_dir_all(&dir).map_err(|error| StoreError::Io(error.to_string()))?;
+            .canonicalize()
+            .map_err(|error| StoreError::Io(format!("archive root: {error}")))?;
+        let state = root.join(STATE_DIR);
+        Self::ensure_plain_directory(&state)?;
+        let archive_root = state.join("archive");
+        Self::ensure_plain_directory(&archive_root)?;
+        let archive_root = archive_root
+            .canonicalize()
+            .map_err(|error| StoreError::Io(format!("archive root: {error}")))?;
+        let dir = tempfile::Builder::new()
+            .prefix(&format!("{run_id}-{stamp}-"))
+            .tempdir_in(&archive_root)
+            .map_err(|error| StoreError::Io(format!("archive directory: {error}")))?
+            .keep();
         atomic_write(&dir.join(RUN_FILE), run.as_bytes())?;
         atomic_write(&dir.join(EVENTS_FILE), events.as_bytes())?;
         Ok(dir)
+    }
+
+    fn ensure_plain_directory(path: &Path) -> Result<(), StoreError> {
+        if path.exists() {
+            let metadata = std::fs::symlink_metadata(path)
+                .map_err(|error| StoreError::Io(format!("directory metadata: {error}")))?;
+            if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
+                return Err(StoreError::Io(format!(
+                    "{} must be a non-symlink directory",
+                    path.display()
+                )));
+            }
+        } else {
+            std::fs::create_dir_all(path).map_err(|error| StoreError::Io(error.to_string()))?;
+        }
+        Ok(())
     }
 
     pub fn commit_migration(

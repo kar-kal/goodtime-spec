@@ -31,13 +31,13 @@ and archives run state while preserving the event history in the archive.
 - A1: Gate 2 models logical host sessions; OS process control belongs to Gate 4 adapters.
 - A2: Session identity is supplied by the host and is stable.
 - A3: Cycle close is terminal for the current workspace state.
-- A4: Archiving state is sufficient before multi-run workspaces exist.
+- A4: Cycle close archives state; explicit renewal is specified in ADR-0029.
 
 ## Consequences
 
 - Positive: complete lifecycle semantics without platform coupling.
 - Negative: no real child process is spawned by the core.
-- Risk: archive rollback and multi-run renewal need later design.
+- Risk: archive rollback remains a separate compliance concern.
 
 ## Validation
 
@@ -54,7 +54,6 @@ and archives run state while preserving the event history in the archive.
 ## Revisit triggers
 
 - Real process cancellation must be coordinated in the core.
-- Multi-run workspaces require in-place renewal.
 - Archive rollback becomes a compliance requirement.
 
 ## Rollback

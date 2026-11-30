@@ -79,6 +79,7 @@ No-go: adding a platform requires changing workflow rules.
 
 - Self-host a real milestone through `gts` declarations, roles, evidence, review, delivery, and bundle export (passed for Run 001-bounded-test-execution).
 - Bound ordinary test execution with timeout and process-tree cancellation (implemented; Windows runtime CI remains open).
+- Renew closed archived cycles in-place with exact capability and archive binding (implemented; real Run 003 created).
 - Triage upstream dependency advisories and harden release packaging (plugin 2.4.3; 21 moderate findings from two upstream advisories; gaxios override documented).
 - Extend durability evidence or explicitly retain the process-crash-only claim.
 - Add bundle signing, artifact retention, and compression/streaming where required by the threat model.

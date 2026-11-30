@@ -21,6 +21,7 @@ pub enum Action {
     ResolveEscalation,
     RevisePlan,
     CloseCycle,
+    RenewCycle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +36,7 @@ pub enum CapabilityKind {
     Escalation,
     PlanRevision,
     CycleClose,
+    CycleRenewal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,9 +86,11 @@ pub fn authorize(
         }
         Action::SemanticReview => actor.role == ActorRole::Review,
         Action::Approve => matches!(actor.role, ActorRole::Operator | ActorRole::Meta),
-        Action::Escalate | Action::ResolveEscalation | Action::RevisePlan | Action::CloseCycle => {
-            matches!(actor.role, ActorRole::Meta | ActorRole::Operator)
-        }
+        Action::Escalate
+        | Action::ResolveEscalation
+        | Action::RevisePlan
+        | Action::CloseCycle
+        | Action::RenewCycle => matches!(actor.role, ActorRole::Meta | ActorRole::Operator),
     };
     if allowed {
         Ok(())
