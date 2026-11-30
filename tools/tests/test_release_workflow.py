@@ -36,8 +36,11 @@ class ReleaseWorkflowTests(unittest.TestCase):
             [line.strip() for line in permissions.splitlines() if line.strip()],
             ["contents: read"],
         )
-        for os_name in ("ubuntu-latest", "macos-latest", "windows-latest"):
-            self.assertIn(os_name, text)
+        self.assertIn(
+            "os: [ubuntu-latest, macos-latest, windows-latest]",
+            text,
+        )
+        self.assertIn("runs-on: ${{ matrix.os }}", text)
         self.assertEqual(text.count("actions/upload-artifact"), 1)
 
         steps = parse_steps(text)

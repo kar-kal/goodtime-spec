@@ -68,6 +68,11 @@ package-registry, or deployment step.
 | V-5 | Optional signed Bundle is copied and hash-bound | Python test | release tests | PASS |
 | V-6 | CI workflow is manual and upload-only | Workflow review | release workflow | PASS |
 | V-7 | Full workspace and release smoke remain green | Full verification | `./tools/verify.sh` | PASS |
+| V-8 | SBOM validates against CycloneDX 1.5 | Python test | official vendored schema | PASS |
+| V-9 | Source fields default to Git/rustc and commit epoch | Python tests | release tests | PASS |
+| V-10 | Packaging publishes via staging and cleans failures | Code review/verify | release.py | PASS |
+| V-11 | Workflow matrix binds runs-on | Workflow test | release workflow test | PASS |
+| V-12 | Release manifest can be detached-signed | Signed RC smoke | final RC | PASS |
 
 ## Revisit triggers
 

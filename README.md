@@ -330,14 +330,27 @@ python3 tools/release.py --output dist/release
 ```
 
 Each candidate contains the binary, README, licenses, a normalized tar.gz or
-zip archive, `SHA256SUMS`, `release-manifest.json`, and a CycloneDX-shaped
-`sbom.json` covering locked Cargo and npm dependencies. Use
+zip archive, `SHA256SUMS`, `release-manifest.json`, and a `sbom.json` validated
+against the vendored CycloneDX 1.5 schema. The packager auto-creates an ignored
+`.release-venv` with pinned `jsonschema` when needed. Use
 `--bundle dist/proof.tar.gz --public-key verifying.pem` to include an existing
-signed verification Bundle.
+signed verification Bundle, and `--signing-key release-signing.pem` to attach
+`release-manifest.sig.json`.
+
+```bash
+python3 tools/release.py --output dist/release \
+  --bundle dist/proof.tar.gz --public-key verifying.pem \
+  --signing-key /secure/release-signing.pem
+
+gts verify-file dist/release/.../release-manifest.json \
+  --signature release-manifest.sig.json \
+  --public-key /trusted/release-verifying.pem
+```
 
 The release workflow is manual-only and uploads artifacts without creating a
-release or publishing packages. Reproducible binary builds and release signing
-remain separate hardening work.
+release or publishing packages. Reproducible binary builds remain separate
+hardening work. Source fields default to Git/rustc values; overrides require
+`--allow-source-override` and are recorded in the manifest.
 
 ## Decision governance
 

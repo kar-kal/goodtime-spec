@@ -12,6 +12,7 @@ pub const PROJECTION_VERSION: &str = gts_model::PROJECTION_VERSION;
 pub const BUNDLE_SIGNATURE_SCHEMA: &str = "goodtime-spec/bundle-signature/v1";
 pub const BUNDLE_SIGNATURE_ALGORITHM: &str = "ed25519";
 pub const BUNDLE_SIGNATURE_FILE: &str = "bundle.sig.json";
+pub const FILE_SIGNATURE_SCHEMA: &str = "goodtime-spec/file-signature/v1";
 
 pub fn sha256_text(text: &str) -> String {
     sha256_bytes(text.as_bytes())
@@ -153,6 +154,53 @@ impl BundleSignature {
         verifying_key
             .verify_strict(&payload, &signature)
             .map_err(|error| format!("bundle signature verification failed: {error}"))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileSignature {
+    pub schema: String,
+    pub algorithm: String,
+    pub file_sha256: String,
+    pub public_key_sha256: String,
+    pub signature: String,
+}
+
+impl FileSignature {
+    pub fn sign(signing_key: &SigningKey, bytes: &[u8]) -> Self {
+        let signature = signing_key.sign(bytes);
+        Self {
+            schema: FILE_SIGNATURE_SCHEMA.into(),
+            algorithm: BUNDLE_SIGNATURE_ALGORITHM.into(),
+            file_sha256: sha256_bytes(bytes),
+            public_key_sha256: sha256_bytes(signing_key.verifying_key().as_bytes()),
+            signature: hex_encode(&signature.to_bytes()),
+        }
+    }
+
+    pub fn verify_strict(&self, verifying_key: &VerifyingKey, bytes: &[u8]) -> Result<(), String> {
+        if self.schema != FILE_SIGNATURE_SCHEMA {
+            return Err("unsupported file signature schema".into());
+        }
+        if self.algorithm != BUNDLE_SIGNATURE_ALGORITHM {
+            return Err("unsupported file signature algorithm".into());
+        }
+        if self.file_sha256 != sha256_bytes(bytes) {
+            return Err("file signature hash mismatch".into());
+        }
+        if self.public_key_sha256 != sha256_bytes(verifying_key.as_bytes()) {
+            return Err("file signature public key mismatch".into());
+        }
+        let signature_bytes = hex_decode(&self.signature)?;
+        let signature_array: [u8; 64] = signature_bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| "invalid file signature length".to_string())?;
+        let signature = Signature::from_bytes(&signature_array);
+        verifying_key
+            .verify_strict(bytes, &signature)
+            .map_err(|error| format!("file signature verification failed: {error}"))
     }
 }
 

@@ -39,6 +39,7 @@ class ReleasePackagingTests(unittest.TestCase):
             "--source-date-epoch",
             "0",
             "--allow-dirty",
+            "--allow-source-override",
         ]
         if bundle:
             bundle_path = output / "evidence.tar.gz"
@@ -116,6 +117,116 @@ class ReleasePackagingTests(unittest.TestCase):
             evidence_hash = hashlib.sha256(b"signed bundle bytes").hexdigest()
             self.assertIn(evidence_hash, json.dumps(manifest))
 
+    @unittest.skipIf(os.name == "nt", "fake signer shell script is Unix-only")
+    def test_manifest_signing_uses_declared_sidecar_name(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            signer = root / "fake-gts"
+            signer.write_text(
+                "#!/usr/bin/env python3\n"
+                "import pathlib, sys\n"
+                "args=sys.argv\n"
+                "sig=pathlib.Path(args[args.index('--signature')+1])\n"
+                "sig.write_text('fake')\n"
+            )
+            signer.chmod(0o755)
+            key = root / "signing.pem"
+            key.write_bytes(b"fake private key")
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--output",
+                    str(root / "release"),
+                    "--binary",
+                    str(signer),
+                    "--version",
+                    "1.0.0",
+                    "--commit",
+                    "a" * 40,
+                    "--tree",
+                    "b" * 40,
+                    "--target",
+                    "test-target",
+                    "--format",
+                    "tar.gz",
+                    "--source-date-epoch",
+                    "0",
+                    "--allow-dirty",
+                    "--allow-source-override",
+                    "--signing-key",
+                    str(key),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            package = root / "release" / "1.0.0" / "test-target"
+            manifest = json.loads((package / "release-manifest.json").read_text())
+            self.assertEqual(
+                manifest["manifest_signature"],
+                "release-manifest.sig.json",
+            )
+            self.assertTrue((package / "release-manifest.sig.json").is_file())
+            sums = (package / "SHA256SUMS").read_text()
+            self.assertIn("release-manifest.sig.json", sums)
+
+    def test_source_fields_require_explicit_override(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            binary = root / "gts"
+            binary.write_bytes(b"fake")
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--output",
+                    str(root / "out"),
+                    "--binary",
+                    str(binary),
+                    "--version",
+                    "1.0.0",
+                    "--commit",
+                    "a" * 40,
+                    "--target",
+                    "test",
+                    "--allow-dirty",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("does not match", result.stderr)
+
+    def test_default_epoch_uses_commit_timestamp(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            binary = root / "gts"
+            binary.write_bytes(b"fake")
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--output",
+                    str(root / "release"),
+                    "--binary",
+                    str(binary),
+                    "--version",
+                    "1.0.0",
+                    "--allow-dirty",
+                ],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            package = next((root / "release" / "1.0.0").iterdir())
+            manifest = json.loads((package / "release-manifest.json").read_text())
+            self.assertGreater(manifest["source_date_epoch"], 0)
+            self.assertFalse(manifest["source_overridden"])
+
     def test_missing_bundle_public_key_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -140,6 +251,7 @@ class ReleasePackagingTests(unittest.TestCase):
                     "--bundle",
                     str(bundle),
                     "--allow-dirty",
+                    "--allow-source-override",
                 ],
                 cwd=ROOT,
                 capture_output=True,

@@ -144,6 +144,21 @@ pub struct ArtifactGcReport {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct FileSignatureReport {
+    pub path: String,
+    pub algorithm: String,
+    pub file_sha256: String,
+    pub public_key_sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FileVerification {
+    pub ok: bool,
+    pub file_sha256: String,
+    pub problems: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct BundleVerification {
     /// Total gate: manifest/signature integrity and delivery assessment must pass.
     pub ok: bool,
@@ -717,6 +732,138 @@ impl App {
             source: bundle_archive::BundleEntrySource::Bytes(serde_json::to_vec_pretty(&manifest)?),
         });
         Ok((entries, manifest))
+    }
+
+    pub fn sign_file(
+        &self,
+        file: &Path,
+        signing_key: &Path,
+        signature: Option<&Path>,
+    ) -> Result<FileSignatureReport, AppError> {
+        let file = if file.is_absolute() {
+            file.to_path_buf()
+        } else {
+            self.root.join(file)
+        };
+        let signing_key = if signing_key.is_absolute() {
+            signing_key.to_path_buf()
+        } else {
+            self.root.join(signing_key)
+        };
+        let signature_path = signature.map_or_else(
+            || PathBuf::from(format!("{}.sig.json", file.display())),
+            |path| {
+                if path.is_absolute() {
+                    path.to_path_buf()
+                } else {
+                    self.root.join(path)
+                }
+            },
+        );
+        if bundle_signature_present(&signature_path) {
+            return Err(reject("signature output already exists"));
+        }
+        let bytes = read_regular_file_nofollow(&file, MAX_BUNDLE_MANIFEST_BYTES)
+            .map_err(|error| AppError::Io(format!("file: {error}")))?;
+        let key_text = read_secret_text_nofollow(&signing_key, MAX_PEM_KEY_BYTES)
+            .map_err(|error| AppError::Io(format!("signing key: {error}")))?;
+        let key = gts_proof::signing_key_from_pem(&key_text).map_err(reject)?;
+        let signature = gts_proof::FileSignature::sign(&key, &bytes);
+        let signature_bytes = serde_json::to_vec_pretty(&signature)?;
+        let parent = signature_path
+            .parent()
+            .ok_or_else(|| reject("signature path has no parent"))?;
+        let mut temp = tempfile::NamedTempFile::new_in(parent)
+            .map_err(|error| AppError::Io(format!("signature tempfile: {error}")))?;
+        std::io::Write::write_all(&mut temp, &signature_bytes)
+            .map_err(|error| AppError::Io(format!("signature write: {error}")))?;
+        temp.as_file()
+            .sync_all()
+            .map_err(|error| AppError::Io(format!("signature sync: {error}")))?;
+        match temp.persist_noclobber(&signature_path) {
+            Ok(_) => {}
+            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(reject("signature output already exists"));
+            }
+            Err(error) => {
+                return Err(AppError::Io(format!("signature persist: {}", error.error)));
+            }
+        }
+        Ok(FileSignatureReport {
+            path: signature_path.display().to_string(),
+            algorithm: signature.algorithm,
+            file_sha256: signature.file_sha256,
+            public_key_sha256: signature.public_key_sha256,
+        })
+    }
+
+    pub fn verify_file(
+        &self,
+        file: &Path,
+        public_key: &Path,
+        signature: Option<&Path>,
+    ) -> Result<FileVerification, AppError> {
+        let file = if file.is_absolute() {
+            file.to_path_buf()
+        } else {
+            self.root.join(file)
+        };
+        let public_key = if public_key.is_absolute() {
+            public_key.to_path_buf()
+        } else {
+            self.root.join(public_key)
+        };
+        let signature_path = signature.map_or_else(
+            || PathBuf::from(format!("{}.sig.json", file.display())),
+            |path| {
+                if path.is_absolute() {
+                    path.to_path_buf()
+                } else {
+                    self.root.join(path)
+                }
+            },
+        );
+        let mut problems = Vec::new();
+        let bytes = match read_regular_file_nofollow(&file, MAX_BUNDLE_MANIFEST_BYTES) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                problems.push(format!("file: {error}"));
+                Vec::new()
+            }
+        };
+        let key_bytes = match read_regular_file_nofollow(&public_key, MAX_PEM_KEY_BYTES) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                problems.push(format!("public key: {error}"));
+                Vec::new()
+            }
+        };
+        let signature_bytes =
+            match read_regular_file_nofollow(&signature_path, MAX_BUNDLE_SIGNATURE_BYTES) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    problems.push(format!("signature: {error}"));
+                    Vec::new()
+                }
+            };
+        if problems.is_empty() {
+            let result: Result<(), String> = (|| {
+                let key_text =
+                    std::str::from_utf8(&key_bytes).map_err(|error| error.to_string())?;
+                let key = gts_proof::verifying_key_from_pem(key_text)?;
+                let signature: gts_proof::FileSignature = serde_json::from_slice(&signature_bytes)
+                    .map_err(|error| format!("signature: {error}"))?;
+                signature.verify_strict(&key, &bytes)
+            })();
+            if let Err(error) = result {
+                problems.push(error);
+            }
+        }
+        Ok(FileVerification {
+            ok: problems.is_empty(),
+            file_sha256: gts_proof::sha256_bytes(&bytes),
+            problems,
+        })
     }
 
     pub fn sign_bundle(

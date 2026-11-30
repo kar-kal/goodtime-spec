@@ -86,6 +86,7 @@ No-go: adding a platform requires changing workflow rules.
 - Add bundle-backed artifact retention with exact archive binding and atomic audited GC (implemented; real Run 006).
 - Add deterministic streaming tar.gz bundles with bounded safe verification (implemented; real Run 006).
 - Produce deterministic release candidates with SHA256SUMS, manifest, SBOM, and manual upload-only CI (implemented; real Run 007).
+- Harden release source binding, staging, CycloneDX 1.5 validation, and signed manifests (implemented; real Run 008).
 
 Exit evidence: a self-hosted run delivers and verifies independently; hung tests
 terminate without committing evidence; release and dependency checks are recorded.

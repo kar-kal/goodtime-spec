@@ -48,6 +48,20 @@ enum Command {
         #[arg(long)]
         signing_key: PathBuf,
     },
+    SignFile {
+        file: PathBuf,
+        #[arg(long)]
+        signing_key: PathBuf,
+        #[arg(long)]
+        signature: Option<PathBuf>,
+    },
+    VerifyFile {
+        file: PathBuf,
+        #[arg(long)]
+        public_key: PathBuf,
+        #[arg(long)]
+        signature: Option<PathBuf>,
+    },
     Artifact {
         #[command(subcommand)]
         command: ArtifactCommand,
@@ -659,6 +673,33 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 cli.json,
                 &app.sign_bundle(bundle, signing_key).map_err(map_app)?,
             )?;
+        }
+        Command::SignFile {
+            file,
+            signing_key,
+            signature,
+        } => {
+            emit(
+                cli.json,
+                &app.sign_file(file, signing_key, signature.as_deref())
+                    .map_err(map_app)?,
+            )?;
+        }
+        Command::VerifyFile {
+            file,
+            public_key,
+            signature,
+        } => {
+            let report = app
+                .verify_file(file, public_key, signature.as_deref())
+                .map_err(map_app)?;
+            emit(cli.json, &report)?;
+            if !report.ok {
+                return Err(CliError {
+                    code: 1,
+                    message: String::new(),
+                });
+            }
         }
         Command::Artifact { command } => match command {
             ArtifactCommand::Plan {
