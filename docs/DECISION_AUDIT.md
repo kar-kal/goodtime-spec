@@ -49,6 +49,7 @@ separates what is proven now from what is merely intended.
 | Two-phase Effect Proxy | `EffectPrepared` -> hash-bound approved gate -> single-use `EffectExecuted`; `Object`, replay, unapproved gate, and digest mismatch fail closed | PASS |
 | Adaptive fragility escalation & ProofReport | prior `Verdict::Fail` escalates node to dual distinct reviewers; `gts report --proof` exports causal proof graph | PASS |
 | Isolated git worktree sharding | parallel `.goodtime/worktrees/` isolation, dirty-tree rejection, clean merge & `tree_sha256` re-anchoring | PASS |
+| Worktree conflict detection & resolution | fail-closed `manual` default, `WorktreeConflictDetected`/`Resolved` events, isolated `sync`, explicit `ours`/`theirs` strategy | PASS |
 
 ## Open risks
 
@@ -72,7 +73,7 @@ separates what is proven now from what is merely intended.
 
 - Mutation algorithm correctness remains outside the runtime; only execution provenance and report shape are validated.
 - Additional real platform adapters are optional and not a Gate 4 exit requirement.
-- Remote/containerized execution backends and automated worktree conflict resolution.
+- Remote/containerized execution backends and AST-level semantic conflict resolution.
 
 These remain OPEN and must not be presented as existing capabilities.
 

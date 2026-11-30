@@ -411,6 +411,21 @@ pub enum EventBody {
         merged_commit: String,
         tree_sha256: String,
     },
+    WorktreeConflictDetected {
+        node: String,
+        session: String,
+        path: String,
+        branch: String,
+        conflicted_files: Vec<String>,
+    },
+    WorktreeConflictResolved {
+        node: String,
+        session: String,
+        path: String,
+        branch: String,
+        strategy: String,
+        conflicted_files: Vec<String>,
+    },
     Delivered,
 }
 

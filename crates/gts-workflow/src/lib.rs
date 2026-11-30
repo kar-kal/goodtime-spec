@@ -313,7 +313,9 @@ pub fn project(
             | EventBody::EffectPrepared { .. }
             | EventBody::EffectExecuted { .. }
             | EventBody::WorktreeAssigned { .. }
-            | EventBody::WorktreeReconciled { .. } => {}
+            | EventBody::WorktreeReconciled { .. }
+            | EventBody::WorktreeConflictDetected { .. }
+            | EventBody::WorktreeConflictResolved { .. } => {}
         }
     }
 

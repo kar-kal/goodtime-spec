@@ -381,10 +381,19 @@ enum WorktreeCommand {
         #[command(flatten)]
         actor: ActorArgs,
     },
+    Sync {
+        node: String,
+        #[arg(long)]
+        session: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
     Reconcile {
         node: String,
         #[arg(long)]
         session: String,
+        #[arg(long, default_value = "manual")]
+        strategy: String,
         #[command(flatten)]
         actor: ActorArgs,
     },
@@ -917,13 +926,26 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                     .map_err(map_app)?;
                 emit(cli.json, &report)?;
             }
-            WorktreeCommand::Reconcile {
+            WorktreeCommand::Sync {
                 node,
                 session,
                 actor,
             } => {
                 let report = app
-                    .reconcile_worktree(&actor.identity(), node, session)
+                    .sync_worktree(&actor.identity(), node, session)
+                    .map_err(map_app)?;
+                emit(cli.json, &report)?;
+            }
+            WorktreeCommand::Reconcile {
+                node,
+                session,
+                strategy,
+                actor,
+            } => {
+                let strategy =
+                    gts_app::WorktreeConflictStrategy::parse(strategy).map_err(map_app)?;
+                let report = app
+                    .reconcile_worktree_with_strategy(&actor.identity(), node, session, strategy)
                     .map_err(map_app)?;
                 emit(cli.json, &report)?;
             }

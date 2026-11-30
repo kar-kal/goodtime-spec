@@ -396,7 +396,7 @@ impl Broker {
         }
         if matches!(
             params.command.as_str(),
-            "worktree.allocate" | "worktree.reconcile"
+            "worktree.allocate" | "worktree.sync" | "worktree.reconcile"
         ) {
             if let Err(response) = self.require(id, CAP_HOST_WORKTREE) {
                 return *response;
@@ -707,11 +707,23 @@ impl Broker {
                 &arg_str(&args, "node")?,
                 &arg_str(&args, "session")?,
             )?)?,
-            "worktree.reconcile" => serde_json::to_value(self.app.reconcile_worktree(
+            "worktree.sync" => serde_json::to_value(self.app.sync_worktree(
                 actor,
                 &arg_str(&args, "node")?,
                 &arg_str(&args, "session")?,
             )?)?,
+            "worktree.reconcile" => {
+                let strategy = match args.get("strategy").and_then(Value::as_str) {
+                    Some(raw) => gts_app::WorktreeConflictStrategy::parse(raw)?,
+                    None => gts_app::WorktreeConflictStrategy::Manual,
+                };
+                serde_json::to_value(self.app.reconcile_worktree_with_strategy(
+                    actor,
+                    &arg_str(&args, "node")?,
+                    &arg_str(&args, "session")?,
+                    strategy,
+                )?)?
+            }
             _ => {
                 return Err(gts_app::AppError::Rejected(format!(
                     "unsupported app command: {command}"

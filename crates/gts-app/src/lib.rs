@@ -212,6 +212,36 @@ pub struct EffectExecutionReport {
     pub output_sha256: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorktreeConflictStrategy {
+    #[default]
+    Manual,
+    Ours,
+    Theirs,
+}
+
+impl WorktreeConflictStrategy {
+    pub fn parse(raw: &str) -> Result<Self, AppError> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "manual" => Ok(Self::Manual),
+            "ours" => Ok(Self::Ours),
+            "theirs" => Ok(Self::Theirs),
+            other => Err(reject(format!(
+                "unsupported worktree conflict strategy {other}; expected manual, ours, or theirs"
+            ))),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Ours => "ours",
+            Self::Theirs => "theirs",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct WorktreeReport {
     pub node: String,
@@ -228,6 +258,22 @@ pub struct WorktreeReconcileReport {
     pub path: String,
     pub merged_commit: String,
     pub tree_sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved_strategy: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conflicted_files: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorktreeSyncReport {
+    pub node: String,
+    pub session: String,
+    pub path: String,
+    pub branch: String,
+    pub synced_commit: String,
+    pub clean: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conflicted_files: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

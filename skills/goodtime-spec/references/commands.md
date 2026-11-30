@@ -21,7 +21,8 @@ All mutating commands require `--actor <meta|object|review|operator> --actor-ses
 ## Worktree Isolation (`meta` / `operator`)
 
 - `gts worktree allocate <NODE-ID> --session <SESSION-ID>`
-- `gts worktree reconcile <NODE-ID> --session <SESSION-ID>`
+- `gts worktree sync <NODE-ID> --session <SESSION-ID>`
+- `gts worktree reconcile <NODE-ID> --session <SESSION-ID> [--strategy <manual|ours|theirs>]`
 
 ## Production & Effect Proxy (`object` / `meta` / `operator`)
 
