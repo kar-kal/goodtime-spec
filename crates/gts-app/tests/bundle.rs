@@ -178,6 +178,409 @@ fn unsupported_projection_version_is_rejected() {
     );
 }
 
+fn write_test_keys(dir: &Path, seed: u8) -> (std::path::PathBuf, std::path::PathBuf) {
+    use ed25519_dalek::SigningKey;
+    use ed25519_dalek::pkcs8::{EncodePrivateKey, EncodePublicKey};
+    use pkcs8::LineEnding;
+
+    let signing = SigningKey::from_bytes(&[seed; 32]);
+    let private = signing.to_pkcs8_pem(LineEnding::LF).unwrap();
+    let public = signing
+        .verifying_key()
+        .to_public_key_pem(LineEnding::LF)
+        .unwrap();
+    let private_path = dir.join("signing.pem");
+    let public_path = dir.join("verifying.pem");
+    fs::write(&private_path, private.as_bytes()).unwrap();
+    fs::write(&public_path, public.as_bytes()).unwrap();
+    (private_path, public_path)
+}
+
+fn assert_no_private_key_bytes(path: &Path) {
+    let marker = b"-----BEGIN PRIVATE KEY-----";
+    for entry in fs::read_dir(path).unwrap() {
+        let entry = entry.unwrap();
+        let file_type = entry.file_type().unwrap();
+        if file_type.is_dir() {
+            assert_no_private_key_bytes(&entry.path());
+        } else {
+            let bytes = fs::read(entry.path()).unwrap();
+            assert!(
+                !bytes.windows(marker.len()).any(|window| window == marker),
+                "private key leaked into {}",
+                entry.path().display()
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn bundle_signing_rejects_symlinked_sidecar() {
+    let (_live, app) = delivered();
+    let bundle = tempfile::tempdir().unwrap();
+    let output = bundle.path().join("proof");
+    let keys = bundle.path().join("keys");
+    fs::create_dir(&keys).unwrap();
+    let (private, public) = write_test_keys(&keys, 42);
+    app.export_bundle(&output).unwrap();
+    std::os::unix::fs::symlink("missing", output.join("bundle.sig.json")).unwrap();
+
+    let verified = app
+        .verify_bundle_with_public_key(&output, Some(&public))
+        .unwrap();
+    assert!(!verified.ok);
+    assert_eq!(verified.signature_ok, Some(false));
+    let error = app.sign_bundle(&output, &private).unwrap_err();
+    assert!(error.to_string().contains("already signed"));
+
+    fs::remove_file(output.join("bundle.sig.json")).unwrap();
+    app.sign_bundle(&output, &private).unwrap();
+    fs::rename(
+        output.join("bundle.sig.json"),
+        bundle.path().join("valid.sig.json"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("../valid.sig.json", output.join("bundle.sig.json")).unwrap();
+    let verified = app
+        .verify_bundle_with_public_key(&output, Some(&public))
+        .unwrap();
+    assert!(!verified.ok);
+    assert_eq!(verified.signature_ok, Some(false));
+}
+
+#[cfg(unix)]
+#[test]
+fn bundle_signing_rejects_fifo_sidecar() {
+    let (_live, app) = delivered();
+    let bundle = tempfile::tempdir().unwrap();
+    let output = bundle.path().join("proof");
+    let keys = bundle.path().join("keys");
+    fs::create_dir(&keys).unwrap();
+    let (_, public) = write_test_keys(&keys, 42);
+    app.export_bundle(&output).unwrap();
+    let status = std::process::Command::new("mkfifo")
+        .arg(output.join("bundle.sig.json"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let verified = app
+        .verify_bundle_with_public_key(&output, Some(&public))
+        .unwrap();
+    assert!(!verified.ok);
+    assert_eq!(verified.signature_ok, Some(false));
+}
+
+#[cfg(unix)]
+#[test]
+fn bundle_signing_rejects_symlinked_manifest_and_private_key() {
+    let (_live, app) = delivered();
+    let bundle = tempfile::tempdir().unwrap();
+    let output = bundle.path().join("proof");
+    let keys = bundle.path().join("keys");
+    fs::create_dir(&keys).unwrap();
+    let (private, public) = write_test_keys(&keys, 42);
+    app.export_bundle(&output).unwrap();
+
+    fs::rename(
+        output.join("manifest.json"),
+        bundle.path().join("valid-manifest.json"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("../valid-manifest.json", output.join("manifest.json")).unwrap();
+    let verified = app
+        .verify_bundle_with_public_key(&output, Some(&public))
+        .unwrap();
+    assert!(!verified.ok);
+    assert!(!verified.manifest_ok);
+    fs::remove_file(output.join("manifest.json")).unwrap();
+    fs::rename(
+        bundle.path().join("valid-manifest.json"),
+        output.join("manifest.json"),
+    )
+    .unwrap();
+
+    let linked_key = keys.join("linked-signing.pem");
+    std::os::unix::fs::symlink(&private, &linked_key).unwrap();
+    let error = app.sign_bundle(&output, &linked_key).unwrap_err();
+    assert!(error.to_string().contains("signing key"));
+    assert!(!output.join("bundle.sig.json").exists());
+}
+
+#[test]
+fn bundle_signing_reports_signature_separately_from_delivery() {
+    let (_live, app) = delivered();
+    let bundle = tempfile::tempdir().unwrap();
+    let output = bundle.path().join("proof");
+    let keys = bundle.path().join("keys");
+    fs::create_dir(&keys).unwrap();
+    let (private, public) = write_test_keys(&keys, 42);
+    app.export_bundle(&output).unwrap();
+    app.sign_bundle(&output, &private).unwrap();
+    fs::write(output.join("workspace/GUIDE.md"), "tampered after signing").unwrap();
+
+    let verified = app
+        .verify_bundle_with_public_key(&output, Some(&public))
+        .unwrap();
+    assert!(!verified.ok);
+    assert_eq!(verified.signature_ok, Some(true));
+    assert!(!verified.manifest_ok);
+    assert!(!verified.delivery_ok);
+}
+
+#[test]
+fn bundle_signing_requires_keys_outside_bundle() {
+    let (_live, app) = delivered();
+    let bundle = tempfile::tempdir().unwrap();
+    let output = bundle.path().join("proof");
+    let keys = bundle.path().join("keys");
+    fs::create_dir(&keys).unwrap();
+    let (private, public) = write_test_keys(&keys, 42);
+    app.export_bundle(&output).unwrap();
+    let internal_private = output.join("signing.pem");
+    fs::copy(&private, &internal_private).unwrap();
+    let error = app.sign_bundle(&output, &internal_private).unwrap_err();
+    assert!(error.to_string().contains("outside the bundle"));
+    assert!(!output.join("bundle.sig.json").exists());
+    fs::remove_file(internal_private).unwrap();
+
+    app.sign_bundle(&output, &private).unwrap();
+    let internal_public = output.join("verifying.pem");
+    fs::copy(&public, &internal_public).unwrap();
+    let verified = app
+        .verify_bundle_with_public_key(&output, Some(&internal_public))
+        .unwrap();
+    assert!(!verified.ok);
+    assert_eq!(verified.signature_ok, Some(false));
+    assert!(
+        verified
+            .problems
+            .iter()
+            .any(|problem| problem.contains("outside"))
+    );
+}
+
+#[test]
+fn bundle_signing_requires_external_matching_key() {
+    let (_live, app) = delivered();
+    let bundle = tempfile::tempdir().unwrap();
+    let output = bundle.path().join("proof");
+    let keys = bundle.path().join("keys");
+    fs::create_dir(&keys).unwrap();
+    let (private, public) = write_test_keys(&keys, 42);
+    app.export_bundle(&output).unwrap();
+
+    let signed = app.sign_bundle(&output, &private).unwrap();
+    assert_eq!(signed.algorithm, "ed25519");
+    assert!(output.join("bundle.sig.json").is_file());
+    let verified = app
+        .verify_bundle_with_public_key(&output, Some(&public))
+        .unwrap();
+    assert!(verified.ok, "{verified:?}");
+    assert_eq!(verified.signature_ok, Some(true));
+
+    let missing = app.verify_bundle(&output).unwrap();
+    assert!(!missing.ok);
+    assert_eq!(missing.signature_ok, Some(false));
+    assert!(
+        missing
+            .problems
+            .iter()
+            .any(|problem| problem.contains("public key"))
+    );
+
+    let sidecar = fs::read_to_string(output.join("bundle.sig.json")).unwrap();
+    assert!(!sidecar.contains("PRIVATE KEY"));
+    assert!(!sidecar.contains("signing.pem"));
+    assert!(!output.join("signing.pem").exists());
+    assert_no_private_key_bytes(&output);
+}
+
+#[test]
+fn bundle_signing_rejects_wrong_public_key() {
+    let (_live, app) = delivered();
+    let bundle = tempfile::tempdir().unwrap();
+    let output = bundle.path().join("proof");
+    let keys = bundle.path().join("keys");
+    fs::create_dir(&keys).unwrap();
+    let (private, _) = write_test_keys(&keys, 42);
+    let wrong_keys = keys.join("wrong");
+    fs::create_dir(&wrong_keys).unwrap();
+    let (_, wrong_public) = write_test_keys(&wrong_keys, 43);
+    app.export_bundle(&output).unwrap();
+    app.sign_bundle(&output, &private).unwrap();
+
+    let verified = app
+        .verify_bundle_with_public_key(&output, Some(&wrong_public))
+        .unwrap();
+    assert!(!verified.ok);
+    assert_eq!(verified.signature_ok, Some(false));
+    assert!(
+        verified
+            .problems
+            .iter()
+            .any(|problem| problem.contains("signature"))
+    );
+}
+
+#[test]
+fn bundle_signing_detects_manifest_tampering() {
+    let (_live, app) = delivered();
+    let bundle = tempfile::tempdir().unwrap();
+    let output = bundle.path().join("proof");
+    let keys = bundle.path().join("keys");
+    fs::create_dir(&keys).unwrap();
+    let (private, public) = write_test_keys(&keys, 42);
+    app.export_bundle(&output).unwrap();
+    app.sign_bundle(&output, &private).unwrap();
+
+    let path = output.join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["run_id"] = serde_json::json!("tampered");
+    fs::write(path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+    let verified = app
+        .verify_bundle_with_public_key(&output, Some(&public))
+        .unwrap();
+    assert!(!verified.ok);
+    assert_eq!(verified.signature_ok, Some(false));
+    assert!(
+        verified
+            .problems
+            .iter()
+            .any(|problem| problem.contains("signature"))
+    );
+}
+
+#[test]
+fn bundle_signing_detects_sidecar_tampering_and_unknown_fields() {
+    let (_live, app) = delivered();
+    let bundle = tempfile::tempdir().unwrap();
+    let output = bundle.path().join("proof");
+    let keys = bundle.path().join("keys");
+    fs::create_dir(&keys).unwrap();
+    let (private, public) = write_test_keys(&keys, 42);
+    app.export_bundle(&output).unwrap();
+    app.sign_bundle(&output, &private).unwrap();
+
+    let path = output.join("bundle.sig.json");
+    let mut sidecar: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let signature = sidecar["signature"].as_str().unwrap();
+    let mut bytes = signature.as_bytes().to_vec();
+    bytes[0] = if bytes[0] == b'0' { b'1' } else { b'0' };
+    sidecar["signature"] = serde_json::json!(String::from_utf8(bytes).unwrap());
+    fs::write(&path, serde_json::to_vec_pretty(&sidecar).unwrap()).unwrap();
+    let verified = app
+        .verify_bundle_with_public_key(&output, Some(&public))
+        .unwrap();
+    assert!(!verified.ok);
+    assert_eq!(verified.signature_ok, Some(false));
+
+    sidecar["unexpected"] = serde_json::json!(true);
+    fs::write(&path, serde_json::to_vec_pretty(&sidecar).unwrap()).unwrap();
+    let verified = app
+        .verify_bundle_with_public_key(&output, Some(&public))
+        .unwrap();
+    assert!(!verified.ok);
+    assert_eq!(verified.signature_ok, Some(false));
+}
+
+#[test]
+fn bundle_signing_rejects_malformed_and_wrong_key_types() {
+    let (_live, app) = delivered();
+    let bundle = tempfile::tempdir().unwrap();
+    let output = bundle.path().join("proof");
+    let keys = bundle.path().join("keys");
+    fs::create_dir(&keys).unwrap();
+    let (private, _) = write_test_keys(&keys, 42);
+    app.export_bundle(&output).unwrap();
+
+    let malformed = keys.join("malformed.pem");
+    fs::write(&malformed, "not a PEM key").unwrap();
+    let error = app.sign_bundle(&output, &malformed).unwrap_err();
+    assert!(error.to_string().contains("PKCS#8"));
+    assert!(!output.join("bundle.sig.json").exists());
+
+    app.sign_bundle(&output, &private).unwrap();
+    let verified = app
+        .verify_bundle_with_public_key(&output, Some(&private))
+        .unwrap();
+    assert!(!verified.ok);
+    assert_eq!(verified.signature_ok, Some(false));
+    assert!(
+        verified
+            .problems
+            .iter()
+            .any(|problem| problem.contains("SPKI"))
+    );
+}
+
+#[test]
+fn bundle_signing_uses_canonical_manifest_payload() {
+    let (_live, app) = delivered();
+    let bundle = tempfile::tempdir().unwrap();
+    let output = bundle.path().join("proof");
+    let keys = bundle.path().join("keys");
+    fs::create_dir(&keys).unwrap();
+    let (private, public) = write_test_keys(&keys, 42);
+    app.export_bundle(&output).unwrap();
+    app.sign_bundle(&output, &private).unwrap();
+
+    let path = output.join("manifest.json");
+    let manifest: gts_proof::BundleManifest =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let verified = app
+        .verify_bundle_with_public_key(&output, Some(&public))
+        .unwrap();
+    assert!(verified.ok, "{verified:?}");
+    assert_eq!(verified.signature_ok, Some(true));
+}
+
+#[test]
+fn bundle_signing_rejects_unsigned_keyed_verification_and_resigning() {
+    let (_live, app) = delivered();
+    let bundle = tempfile::tempdir().unwrap();
+    let output = bundle.path().join("proof");
+    let keys = bundle.path().join("keys");
+    fs::create_dir(&keys).unwrap();
+    let (private, public) = write_test_keys(&keys, 42);
+    app.export_bundle(&output).unwrap();
+
+    let unsigned = app
+        .verify_bundle_with_public_key(&output, Some(&public))
+        .unwrap();
+    assert!(!unsigned.ok);
+    assert_eq!(unsigned.signature_ok, Some(false));
+    assert!(
+        unsigned
+            .problems
+            .iter()
+            .any(|problem| problem.contains("unsigned"))
+    );
+
+    app.sign_bundle(&output, &private).unwrap();
+    let error = app.sign_bundle(&output, &private).unwrap_err();
+    assert!(error.to_string().contains("already signed"));
+}
+
+#[test]
+fn bundle_signing_rejects_invalid_bundle_without_sidecar() {
+    let (_live, app) = delivered();
+    let bundle = tempfile::tempdir().unwrap();
+    let output = bundle.path().join("proof");
+    let keys = bundle.path().join("keys");
+    fs::create_dir(&keys).unwrap();
+    let (private, _) = write_test_keys(&keys, 42);
+    app.export_bundle(&output).unwrap();
+    fs::write(output.join("workspace/GUIDE.md"), "tampered").unwrap();
+
+    let error = app.sign_bundle(&output, &private).unwrap_err();
+    assert!(error.to_string().contains("bundle"));
+    assert!(!output.join("bundle.sig.json").exists());
+}
+
 #[test]
 fn bundle_paths_cannot_escape_workspace() {
     assert!(safe_join_for_test(Path::new("/tmp/root"), "../escape").is_err());

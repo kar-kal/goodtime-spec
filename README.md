@@ -223,12 +223,21 @@ in [`docs/host-protocol.md`](docs/host-protocol.md).
 ```bash
 gts export --output dist/proof
 gts verify-bundle dist/proof --json
+
+# Optional origin binding with externally managed PKCS#8 / SPKI PEM keys.
+gts sign-bundle dist/proof --signing-key /secure/bundle-signing.pem
+gts verify-bundle dist/proof --public-key /trusted/bundle-verifying.pem --json
 ```
 
 Bundles contain declarations, event history, the in-scope workspace, content-
 addressed evidence artifacts, and a manifest binding the tree digest, Merkle
 root, event head, and projection version. Verification is offline and never
 reads the live workspace.
+
+Signing writes a detached `bundle.sig.json` over the canonical manifest. The
+private key must stay outside the bundle. A signed bundle fails verification
+without an explicitly supplied trusted public key; unsigned bundles retain the
+existing integrity-only verification behavior.
 
 ## Diagnostics
 

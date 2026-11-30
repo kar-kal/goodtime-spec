@@ -38,6 +38,7 @@ separates what is proven now from what is merely intended.
 | Bounded test execution | per-test deadlines, bounded output, process-tree cleanup, zero-event timeout paths, CLI/broker/adapter propagation | PASS |
 | Cycle renewal | explicit actor-bound capability, exact archive binding, symlink rejection, unique archives, conflict-safe close, real 003 renewal | PASS |
 | Store checkpoint I/O faults | nine helper-process checkpoints; exact old/new graph and event recovery; journal/temp cleanup; full verification | PASS |
+| Bundle signatures | explicit Ed25519 sidecar over canonical manifest; external SPKI trust; wrong/missing key and tamper rejection; CLI smoke | PASS |
 
 ## Open risks
 
@@ -48,7 +49,7 @@ separates what is proven now from what is merely intended.
 | Broad reinclude patterns can reintroduce noise | Users may weaken freshness accidentally | presets or warnings for broad reincludes |
 | Crash and checkpoint-fault testing cover process exit and synchronous I/O errors, not power loss | Filesystem durability under sudden power loss remains uncertain | power-loss fault injection |
 | Artifact retention is unbounded | Evidence storage grows without garbage collection | retention and compaction policy |
-| Bundles are unsigned | Whole-bundle rewrite lacks an external trust anchor | signature or notarization support |
+| Bundle signing key lifecycle is external | Compromised private keys remain trusted until out-of-band revocation | key rotation/revocation or hardware-backed signing |
 | Bundle export copies full trees | Large repositories produce large bundles | compression or streaming export |
 | Windows runner runtime is not locally executed | Cross-compile and leader-exit/PID-death regression exist, but runtime behavior is unverified here | Windows CI execution |
 | Unix detached-before-observation residual | A daemon that detaches between snapshots can escape termination | sandbox or job supervisor if untrusted runners are supported |
@@ -74,6 +75,8 @@ gcp-metadata 8.1.4 with patched gaxios 7.3.1, and the two remaining upstream
 advisories are accepted with revisit triggers. Explicit cycle renewal is also
 complete and created real Run 003 in the same workspace. Run 004 adds a
 nine-checkpoint I/O fault matrix with exact graph/event recovery and bounded
-durability claims. Gate 5 continues with Windows runtime CI, power-loss
-boundaries, and proof-bundle hardening. Additional platforms, execution
-backends, and assurance providers remain optional future work.
+durability claims. Run 005 adds explicit Ed25519 bundle signing with external
+key trust and release CLI smoke coverage. Gate 5 continues with Windows runtime
+CI, power-loss boundaries, artifact retention, and bundle compression. Additional
+platforms, execution backends, and assurance providers remain optional future
+work.

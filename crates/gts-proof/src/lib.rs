@@ -1,5 +1,7 @@
-//! Deterministic Merkle snapshots and bundle manifests.
+//! Deterministic Merkle snapshots, bundle manifests, and detached signatures.
 
+use ed25519_dalek::pkcs8::{DecodePrivateKey, DecodePublicKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use gts_model::EventLog;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -7,9 +9,16 @@ use std::collections::BTreeMap;
 
 pub const SNAPSHOT_SCHEMA: &str = "goodtime-spec/snapshot/v1";
 pub const PROJECTION_VERSION: &str = gts_model::PROJECTION_VERSION;
+pub const BUNDLE_SIGNATURE_SCHEMA: &str = "goodtime-spec/bundle-signature/v1";
+pub const BUNDLE_SIGNATURE_ALGORITHM: &str = "ed25519";
+pub const BUNDLE_SIGNATURE_FILE: &str = "bundle.sig.json";
 
 pub fn sha256_text(text: &str) -> String {
-    gts_model::sha256_hex(text.as_bytes())
+    sha256_bytes(text.as_bytes())
+}
+
+pub fn sha256_bytes(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 pub fn merkle_root(files: &BTreeMap<String, String>) -> String {
@@ -50,6 +59,7 @@ pub fn event_head(events: &EventLog) -> Option<String> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BundleManifest {
     pub schema: String,
     pub projection_version: String,
@@ -85,6 +95,108 @@ impl BundleManifest {
             files,
             artifacts,
         }
+    }
+
+    /// Canonical signed payload: compact Serde JSON in declaration order.
+    pub fn signing_bytes(&self) -> Vec<u8> {
+        serde_json::to_vec(self).expect("bundle manifest serialization is infallible")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BundleSignature {
+    pub schema: String,
+    pub algorithm: String,
+    pub manifest_sha256: String,
+    pub public_key_sha256: String,
+    pub signature: String,
+}
+
+impl BundleSignature {
+    pub fn sign(signing_key: &SigningKey, manifest: &BundleManifest) -> Self {
+        let payload = manifest.signing_bytes();
+        let signature = signing_key.sign(&payload);
+        Self {
+            schema: BUNDLE_SIGNATURE_SCHEMA.into(),
+            algorithm: BUNDLE_SIGNATURE_ALGORITHM.into(),
+            manifest_sha256: sha256_bytes(&payload),
+            public_key_sha256: sha256_bytes(signing_key.verifying_key().as_bytes()),
+            signature: hex_encode(&signature.to_bytes()),
+        }
+    }
+
+    pub fn verify_strict(
+        &self,
+        verifying_key: &VerifyingKey,
+        manifest: &BundleManifest,
+    ) -> Result<(), String> {
+        if self.schema != BUNDLE_SIGNATURE_SCHEMA {
+            return Err("unsupported bundle signature schema".into());
+        }
+        if self.algorithm != BUNDLE_SIGNATURE_ALGORITHM {
+            return Err("unsupported bundle signature algorithm".into());
+        }
+        let payload = manifest.signing_bytes();
+        if self.manifest_sha256 != sha256_bytes(&payload) {
+            return Err("bundle signature manifest hash mismatch".into());
+        }
+        if self.public_key_sha256 != sha256_bytes(verifying_key.as_bytes()) {
+            return Err("bundle signature public key mismatch".into());
+        }
+        let bytes = hex_decode(&self.signature)?;
+        let signature_array: [u8; 64] = bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| "invalid bundle signature length".to_string())?;
+        let signature = Signature::from_bytes(&signature_array);
+        verifying_key
+            .verify_strict(&payload, &signature)
+            .map_err(|error| format!("bundle signature verification failed: {error}"))
+    }
+}
+
+pub fn signing_key_from_pem(pem: &str) -> Result<SigningKey, String> {
+    SigningKey::from_pkcs8_pem(pem).map_err(|error| format!("invalid PKCS#8 signing key: {error}"))
+}
+
+pub fn verifying_key_from_pem(pem: &str) -> Result<VerifyingKey, String> {
+    VerifyingKey::from_public_key_pem(pem)
+        .map_err(|error| format!("invalid SPKI public key: {error}"))
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    output
+}
+
+fn hex_decode(text: &str) -> Result<Vec<u8>, String> {
+    if text.len() % 2 != 0 {
+        return Err("invalid bundle signature encoding".into());
+    }
+    let bytes = text.as_bytes();
+    let mut output = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks_exact(2) {
+        let high =
+            hex_nibble(pair[0]).ok_or_else(|| "invalid bundle signature encoding".to_string())?;
+        let low =
+            hex_nibble(pair[1]).ok_or_else(|| "invalid bundle signature encoding".to_string())?;
+        output.push((high << 4) | low);
+    }
+    Ok(output)
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
     }
 }
 

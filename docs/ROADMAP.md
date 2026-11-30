@@ -82,7 +82,8 @@ No-go: adding a platform requires changing workflow rules.
 - Renew closed archived cycles in-place with exact capability and archive binding (implemented; real Run 003 created).
 - Triage upstream dependency advisories and harden release packaging (plugin 2.4.3; 21 moderate findings from two upstream advisories; gaxios override documented).
 - Extend durability evidence with synchronous Store checkpoint faults (implemented; exact old/new state recovery; power-loss remains open).
-- Add bundle signing, artifact retention, and compression/streaming where required by the threat model.
+- Add explicit Ed25519 bundle signing with externally managed PKCS#8/SPKI keys (implemented; real Run 005).
+- Add artifact retention and compression/streaming where required by the threat model.
 
 Exit evidence: a self-hosted run delivers and verifies independently; hung tests
 terminate without committing evidence; release and dependency checks are recorded.

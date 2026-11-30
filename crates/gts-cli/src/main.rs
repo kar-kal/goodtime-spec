@@ -41,8 +41,15 @@ enum Command {
         #[arg(long)]
         output: PathBuf,
     },
+    SignBundle {
+        bundle: PathBuf,
+        #[arg(long)]
+        signing_key: PathBuf,
+    },
     VerifyBundle {
         bundle: PathBuf,
+        #[arg(long)]
+        public_key: Option<PathBuf>,
     },
     Req {
         #[command(subcommand)]
@@ -608,8 +615,19 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
         Command::Export { output } => {
             emit(cli.json, &app.export_bundle(output).map_err(map_app)?)?;
         }
-        Command::VerifyBundle { bundle } => {
-            let report = app.verify_bundle(bundle).map_err(map_app)?;
+        Command::SignBundle {
+            bundle,
+            signing_key,
+        } => {
+            emit(
+                cli.json,
+                &app.sign_bundle(bundle, signing_key).map_err(map_app)?,
+            )?;
+        }
+        Command::VerifyBundle { bundle, public_key } => {
+            let report = app
+                .verify_bundle_with_public_key(bundle, public_key.as_deref())
+                .map_err(map_app)?;
             emit(cli.json, &report)?;
             if !report.ok {
                 return Err(CliError {

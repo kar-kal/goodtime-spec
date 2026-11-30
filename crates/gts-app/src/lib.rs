@@ -19,9 +19,11 @@ use gts_store::{Snapshot, Store, StoreError};
 use gts_workflow::{Projection, RunStatus, project};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use zeroize::Zeroizing;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
@@ -95,10 +97,24 @@ pub struct BundleExportReport {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct BundleSignatureReport {
+    pub path: String,
+    pub algorithm: String,
+    pub manifest_sha256: String,
+    pub public_key_sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct BundleVerification {
+    /// Total gate: manifest/signature integrity and delivery assessment must pass.
     pub ok: bool,
+    /// Manifest, signature policy, workspace, event, and artifact checks passed.
     pub manifest_ok: bool,
+    /// The offline workflow/assurance replay passed; independent of origin.
     pub delivery_ok: bool,
+    /// `None` for unsigned/no-key verification, `Some(false)` for a failed or
+    /// missing signature requirement, and `Some(true)` for a valid signature.
+    pub signature_ok: Option<bool>,
     pub merkle_root: String,
     pub event_head: Option<String>,
     pub problems: Vec<String>,
@@ -588,28 +604,145 @@ impl App {
         })
     }
 
-    pub fn verify_bundle(&self, bundle: &Path) -> Result<BundleVerification, AppError> {
+    pub fn sign_bundle(
+        &self,
+        bundle: &Path,
+        signing_key: &Path,
+    ) -> Result<BundleSignatureReport, AppError> {
         let bundle = if bundle.is_absolute() {
             bundle.to_path_buf()
         } else {
             self.root.join(bundle)
         };
+        let signing_key = if signing_key.is_absolute() {
+            signing_key.to_path_buf()
+        } else {
+            self.root.join(signing_key)
+        };
+        let signature_path = bundle.join(gts_proof::BUNDLE_SIGNATURE_FILE);
+        if bundle_signature_present(&signature_path) {
+            return Err(reject("bundle already signed"));
+        }
+        if key_inside_bundle(&bundle, &signing_key) {
+            return Err(reject("signing key must be outside the bundle"));
+        }
+        let manifest_bytes =
+            read_regular_file_nofollow(&bundle.join("manifest.json"), MAX_BUNDLE_MANIFEST_BYTES)
+                .map_err(|error| AppError::Io(format!("manifest: {error}")))?;
+        let verified = self.verify_bundle_internal(&bundle, None, Ok(manifest_bytes.clone()))?;
+        if !verified.ok {
+            let mut details = verified.problems.clone();
+            details.extend(
+                verified
+                    .assessment
+                    .failures
+                    .iter()
+                    .map(|failure| format!("{}: {}", failure.rule, failure.detail)),
+            );
+            if details.is_empty() {
+                details.push("delivery assessment failed".into());
+            }
+            return Err(reject(format!(
+                "cannot sign invalid bundle: {}",
+                details.join("; ")
+            )));
+        }
+        let manifest: gts_proof::BundleManifest =
+            serde_json::from_slice(&manifest_bytes).map_err(AppError::Json)?;
+        let key_text = read_secret_text_nofollow(&signing_key, MAX_PEM_KEY_BYTES)
+            .map_err(|error| AppError::Io(format!("signing key: {error}")))?;
+        if key_inside_bundle(&bundle, &signing_key) {
+            return Err(reject("signing key must be outside the bundle"));
+        }
+        let key = gts_proof::signing_key_from_pem(&key_text).map_err(reject)?;
+        let signature = gts_proof::BundleSignature::sign(&key, &manifest);
+        let signature_bytes = serde_json::to_vec_pretty(&signature)?;
+        let mut temp = tempfile::NamedTempFile::new_in(&bundle)
+            .map_err(|error| AppError::Io(format!("signature tempfile: {error}")))?;
+        std::io::Write::write_all(&mut temp, &signature_bytes)
+            .map_err(|error| AppError::Io(format!("signature write: {error}")))?;
+        temp.as_file()
+            .sync_all()
+            .map_err(|error| AppError::Io(format!("signature sync: {error}")))?;
+        match temp.persist_noclobber(&signature_path) {
+            Ok(_) => {}
+            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(reject("bundle already signed"));
+            }
+            Err(error) => {
+                return Err(AppError::Io(format!("signature persist: {}", error.error)));
+            }
+        }
+        Ok(BundleSignatureReport {
+            path: signature_path.display().to_string(),
+            algorithm: signature.algorithm,
+            manifest_sha256: signature.manifest_sha256,
+            public_key_sha256: signature.public_key_sha256,
+        })
+    }
+
+    pub fn verify_bundle(&self, bundle: &Path) -> Result<BundleVerification, AppError> {
+        self.verify_bundle_with_public_key(bundle, None)
+    }
+
+    pub fn verify_bundle_with_public_key(
+        &self,
+        bundle: &Path,
+        public_key: Option<&Path>,
+    ) -> Result<BundleVerification, AppError> {
+        let bundle_path = if bundle.is_absolute() {
+            bundle.to_path_buf()
+        } else {
+            self.root.join(bundle)
+        };
+        let manifest_bytes = read_regular_file_nofollow(
+            &bundle_path.join("manifest.json"),
+            MAX_BUNDLE_MANIFEST_BYTES,
+        )
+        .map_err(|error| format!("manifest: {error}"));
+        self.verify_bundle_internal(bundle, public_key, manifest_bytes)
+    }
+
+    fn verify_bundle_internal(
+        &self,
+        bundle: &Path,
+        public_key: Option<&Path>,
+        manifest_bytes: Result<Vec<u8>, String>,
+    ) -> Result<BundleVerification, AppError> {
+        let bundle = if bundle.is_absolute() {
+            bundle.to_path_buf()
+        } else {
+            self.root.join(bundle)
+        };
+        let public_key = public_key.map(|path| {
+            if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                self.root.join(path)
+            }
+        });
+        let signature_path = bundle.join(gts_proof::BUNDLE_SIGNATURE_FILE);
+        let signature_present = bundle_signature_present(&signature_path);
+        let mut signature_ok = if signature_present || public_key.is_some() {
+            Some(false)
+        } else {
+            None
+        };
         let mut problems = Vec::new();
-        let manifest_path = bundle.join("manifest.json");
-        let manifest: gts_proof::BundleManifest = match std::fs::read(&manifest_path)
-            .map_err(|error| AppError::Io(format!("manifest: {error}")))
-            .and_then(|bytes| serde_json::from_slice(&bytes).map_err(AppError::Json))
+        let manifest: gts_proof::BundleManifest = match manifest_bytes
+            .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| error.to_string()))
         {
             Ok(manifest) => manifest,
             Err(error) => {
-                let assessment = failed_assessment(error.to_string());
+                let assessment = failed_assessment(error.clone());
                 return Ok(BundleVerification {
                     ok: false,
                     manifest_ok: false,
                     delivery_ok: false,
+                    signature_ok,
                     merkle_root: String::new(),
                     event_head: None,
-                    problems: vec![error.to_string()],
+                    problems: vec![error],
                     assessment,
                 });
             }
@@ -619,6 +752,38 @@ impl App {
         }
         if manifest.projection_version != gts_proof::PROJECTION_VERSION {
             problems.push("unsupported projection version".into());
+        }
+        if signature_present {
+            if let Some(public_key) = public_key.as_deref() {
+                let result: Result<(), String> = (|| {
+                    if key_inside_bundle(&bundle, public_key) {
+                        return Err("public key must be outside the bundle".into());
+                    }
+                    let key_bytes = read_regular_file_nofollow(public_key, MAX_PEM_KEY_BYTES)
+                        .map_err(|error| format!("public key: {error}"))?;
+                    let key_text = std::str::from_utf8(&key_bytes)
+                        .map_err(|error| format!("public key: {error}"))?;
+                    let key = gts_proof::verifying_key_from_pem(key_text)?;
+                    let signature_bytes =
+                        read_regular_file_nofollow(&signature_path, MAX_BUNDLE_SIGNATURE_BYTES)
+                            .map_err(|error| format!("signature sidecar: {error}"))?;
+                    let signature: gts_proof::BundleSignature =
+                        serde_json::from_slice(&signature_bytes)
+                            .map_err(|error| format!("signature sidecar: {error}"))?;
+                    signature.verify_strict(&key, &manifest)
+                })();
+                match result {
+                    Ok(()) => signature_ok = Some(true),
+                    Err(error) => {
+                        signature_ok = Some(false);
+                        problems.push(format!("bundle signature invalid: {error}"));
+                    }
+                }
+            } else {
+                problems.push("bundle signature present but no trusted public key supplied".into());
+            }
+        } else if public_key.is_some() {
+            problems.push("bundle is unsigned but a trusted public key was supplied".into());
         }
         let run_text = match std::fs::read_to_string(bundle.join("state/run.nexus")) {
             Ok(text) => text,
@@ -648,6 +813,7 @@ impl App {
                     ok: false,
                     manifest_ok: false,
                     delivery_ok: false,
+                    signature_ok,
                     merkle_root: manifest.merkle_root,
                     event_head: manifest.event_head,
                     problems,
@@ -663,6 +829,7 @@ impl App {
                     ok: false,
                     manifest_ok: false,
                     delivery_ok: false,
+                    signature_ok,
                     merkle_root: manifest.merkle_root,
                     event_head: manifest.event_head,
                     problems,
@@ -685,6 +852,7 @@ impl App {
                     ok: false,
                     manifest_ok: false,
                     delivery_ok: false,
+                    signature_ok,
                     merkle_root: manifest.merkle_root,
                     event_head: manifest.event_head,
                     problems,
@@ -720,6 +888,7 @@ impl App {
             ok: delivery_ok,
             manifest_ok,
             delivery_ok: assessment.ok,
+            signature_ok,
             merkle_root: manifest.merkle_root,
             event_head: manifest.event_head,
             problems,
@@ -3068,6 +3237,77 @@ fn event_report_paths(events: &EventLog) -> Vec<(String, String)> {
     out
 }
 
+const MAX_BUNDLE_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_BUNDLE_SIGNATURE_BYTES: u64 = 64 * 1024;
+const MAX_PEM_KEY_BYTES: u64 = 1024 * 1024;
+
+fn read_regular_file_nofollow(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let file = open_regular_file_nofollow(path)?;
+    if file.metadata().map_err(|error| error.to_string())?.len() > max_bytes {
+        return Err("file exceeds size limit".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > max_bytes {
+        return Err("file exceeds size limit".into());
+    }
+    Ok(bytes)
+}
+
+fn read_secret_text_nofollow(path: &Path, max_bytes: u64) -> Result<Zeroizing<String>, String> {
+    let bytes = Zeroizing::new(read_regular_file_nofollow(path, max_bytes)?);
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|error| format!("invalid UTF-8: {error}"))?
+        .to_string();
+    Ok(Zeroizing::new(text))
+}
+
+fn open_regular_file_nofollow(path: &Path) -> Result<std::fs::File, String> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let metadata = std::fs::symlink_metadata(path).map_err(|error| error.to_string())?;
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err("path is not a regular file".into());
+        }
+    }
+    let file = options.open(path).map_err(|error| error.to_string())?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err("path is not a regular file".into());
+    }
+    Ok(file)
+}
+
+fn bundle_signature_present(path: &Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+    }
+}
+
+fn key_inside_bundle(bundle: &Path, key: &Path) -> bool {
+    match (std::fs::canonicalize(bundle), std::fs::canonicalize(key)) {
+        (Ok(bundle), Ok(key)) => key.starts_with(bundle),
+        _ => false,
+    }
+}
+
 fn safe_join(root: &Path, relative: &str) -> Result<PathBuf, AppError> {
     let path = Path::new(relative);
     if path.is_absolute()
@@ -3194,6 +3434,101 @@ fn validate_semantic_report(
 mod tests {
     use super::*;
     use gts_model::{ActorRole, Profile};
+
+    #[test]
+    fn bundle_verification_binds_supplied_manifest_snapshot() {
+        use ed25519_dalek::SigningKey;
+        use ed25519_dalek::pkcs8::{EncodePrivateKey, EncodePublicKey};
+        use pkcs8::LineEnding;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("work");
+        let keys = temp.path().join("keys");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&keys).unwrap();
+        let app = App::open(&root);
+        let meta = ActorIdentity {
+            role: ActorRole::Meta,
+            session: "meta-1".into(),
+        };
+        let object = ActorIdentity {
+            role: ActorRole::Object,
+            session: "object-1".into(),
+        };
+        let review = ActorIdentity {
+            role: ActorRole::Review,
+            session: "review-1".into(),
+        };
+        let operator = ActorIdentity {
+            role: ActorRole::Operator,
+            session: "operator-1".into(),
+        };
+        app.init("guide", RunKind::Docs, Profile::Standard).unwrap();
+        app.add_requirement(&meta, "The guide SHALL explain setup", "P1")
+            .unwrap();
+        app.clarify_requirement(&meta, "FR-001", "Which setup?", "Local")
+            .unwrap();
+        app.add_scenario(&meta, "FR-001", "new user", "reads guide", "starts locally")
+            .unwrap();
+        app.add_node(
+            &meta,
+            "Write guide",
+            vec!["FR-001".into()],
+            Some("GUIDE.md".into()),
+            vec![],
+        )
+        .unwrap();
+        std::fs::write(root.join("GUIDE.md"), "# Setup\n").unwrap();
+        app.start(&object, "N-001").unwrap();
+        app.produce(&object, "N-001").unwrap();
+        std::fs::create_dir_all(root.join("reviews")).unwrap();
+        std::fs::write(root.join("reviews/N-001.md"), "PASS\n").unwrap();
+        app.review(&review, "N-001", Verdict::Pass, "reviews/N-001.md")
+            .unwrap();
+        app.semantic_exempt(&review, vec!["FR-001".into()], "docs-only", "docs-owner")
+            .unwrap();
+        app.set_delivery(
+            &meta,
+            DeliveryDefinition {
+                final_artifacts: vec!["GUIDE.md".into()],
+                global_acceptance: vec!["reviewed".into()],
+                ..DeliveryDefinition::default()
+            },
+        )
+        .unwrap();
+        app.deliver(&operator).unwrap();
+
+        let signing = SigningKey::from_bytes(&[42; 32]);
+        let private = signing.to_pkcs8_pem(LineEnding::LF).unwrap();
+        let public = signing
+            .verifying_key()
+            .to_public_key_pem(LineEnding::LF)
+            .unwrap();
+        let private_path = keys.join("signing.pem");
+        let public_path = keys.join("verifying.pem");
+        std::fs::write(&private_path, private.as_bytes()).unwrap();
+        std::fs::write(&public_path, public.as_bytes()).unwrap();
+        let output = root.join("proof");
+        app.export_bundle(&output).unwrap();
+        app.sign_bundle(&output, &private_path).unwrap();
+
+        let manifest_path = output.join("manifest.json");
+        let snapshot = std::fs::read(&manifest_path).unwrap();
+        let mut changed: serde_json::Value = serde_json::from_slice(&snapshot).unwrap();
+        changed["run_id"] = serde_json::json!("changed-after-snapshot");
+        std::fs::write(&manifest_path, serde_json::to_vec_pretty(&changed).unwrap()).unwrap();
+
+        let bound = app
+            .verify_bundle_internal(&output, Some(&public_path), Ok(snapshot.clone()))
+            .unwrap();
+        assert!(bound.ok, "{bound:?}");
+        assert_eq!(bound.signature_ok, Some(true));
+        let current = app
+            .verify_bundle_with_public_key(&output, Some(&public_path))
+            .unwrap();
+        assert!(!current.ok);
+        assert_eq!(current.signature_ok, Some(false));
+    }
 
     #[test]
     fn cycle_close_conflict_does_not_create_a_stale_closed_run() {

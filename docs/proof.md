@@ -32,6 +32,43 @@ The manifest is written last and acts as the bundle commit marker.
 workspace file set, tree digest, Merkle root, and artifacts. It then replays the
 assessment entirely from the bundle. It does not read the live workspace.
 
+## Bundle signatures
+
+`gts sign-bundle dist/proof --signing-key key.pem` accepts an external PKCS#8
+PEM private key and writes `bundle.sig.json` atomically. The signed payload is
+the compact Serde JSON serialization of `manifest.json`; formatting whitespace
+is irrelevant, while any manifest field change invalidates the signature. The
+sidecar records the signature schema, Ed25519 algorithm, canonical manifest
+hash, public-key hash, and detached signature. Unknown fields are rejected. The
+manifest is read once as a bounded regular-file snapshot; the same bytes are
+used for verification and signing. Manifests, sidecars, and keys are opened
+without following final-component symlinks and must be regular files, so FIFO
+and device inputs fail closed. Private-key PEM text is held in a zeroizing
+buffer.
+
+`gts verify-bundle dist/proof --public-key public.pem` uses an external SPKI PEM
+public key and strict Ed25519 verification. Keys must remain outside the bundle.
+A signed bundle without a supplied key, an unsigned bundle with a supplied key,
+a wrong key, malformed sidecar, or modified signed payload fails closed. Plain
+`gts verify-bundle dist/proof` continues to verify unsigned bundle integrity.
+Signatures establish origin only when the caller independently trusts the
+public key; key rotation and revocation remain out of band.
+
+Verification status is deliberately layered:
+
+| Field | Meaning |
+|---|---|
+| `signature_ok: null` | Unsigned bundle verified without a key requirement |
+| `signature_ok: false` | A signature was required or expected, but the key was missing, wrong, or invalid |
+| `signature_ok: true` | The detached signature strictly verifies over the canonical manifest |
+| `manifest_ok` | Manifest, signature policy, workspace, event, and artifact integrity checks passed |
+| `delivery_ok` | Offline workflow and assurance replay passed |
+| `ok` | Both `manifest_ok` and `delivery_ok` are true |
+
+A valid signature does not prove that workspace or delivery content is intact.
+For example, a workspace file changed after signing leaves `signature_ok=true`
+but forces `manifest_ok=false`, `delivery_ok=false`, and `ok=false`.
+
 ## Projection version
 
 Every assessment and bundle carries `PROJECTION_VERSION`. Unknown versions are

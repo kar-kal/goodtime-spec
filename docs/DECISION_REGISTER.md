@@ -32,3 +32,4 @@
 | ADR-0028 | Bounded test execution and process-tree cancellation | accepted | PASS | timeout/output/process-tree tests; Windows cross-check; self-hosted delivered Run 001 | Interactive cancellation or unsupported process control becomes required |
 | ADR-0029 | Explicit atomic renewal after an archived cycle close | accepted | PASS | lifecycle/archive/concurrency tests; real 003 renewal; full verification | Concurrent multi-run workspaces or archive rollback become required |
 | ADR-0030 | Store checkpoint I/O fault injection | accepted | PASS | nine-point helper matrix; exact graph/event recovery; full verification | Power-loss evidence or unsupported filesystem semantics appear |
+| ADR-0031 | Explicit Ed25519 signing for export bundles | accepted | PASS | app/CLI tamper and key-binding tests; release CLI smoke; full verification | Key rotation, revocation, or non-local bundle verification becomes required |
