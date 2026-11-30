@@ -43,12 +43,18 @@ separates what is proven now from what is merely intended.
 | Compressed bundles | deterministic streaming tar.gz; bounded safe extraction; multi-member corruption rejection; signed archive repack | PASS |
 | Release packaging | normalized tar/zip, exact SHA256SUMS/manifest, CycloneDX 1.5 SBOM, source guards, staging, optional evidence, signed manifest, manual upload-only CI | PASS |
 | File signatures | generic Ed25519 detached sidecar; exact bytes/tamper/wrong-key/no-clobber CLI tests; signed release manifest | PASS |
+| Evidence subject & federated bundles | `EvidenceSubjectKind`, `gts federate` verifies Ed25519 signature + `delivery_ok`, rejects unsigned/tampered/wrong-key/undelivered/`Object` | PASS |
+| External snapshots & Research/Operation | `SnapshotAttested`, `Research` staleness/tamper checks, `Operation` mandatory preflight + approval gate (`R17`), `Object` denied | PASS |
+| Durable TTL capabilities & broker negotiation | `CapabilityRegistry::open` survives reload, TTL expiry & revocation fail closed, `host.capabilities` & `host.worktree` negotiation | PASS |
+| Two-phase Effect Proxy | `EffectPrepared` -> hash-bound approved gate -> single-use `EffectExecuted`; `Object`, replay, unapproved gate, and digest mismatch fail closed | PASS |
+| Adaptive fragility escalation & ProofReport | prior `Verdict::Fail` escalates node to dual distinct reviewers; `gts report --proof` exports causal proof graph | PASS |
+| Isolated git worktree sharding | parallel `.goodtime/worktrees/` isolation, dirty-tree rejection, clean merge & `tree_sha256` re-anchoring | PASS |
 
 ## Open risks
 
 | Risk | Impact | Required evidence before closure |
 |---|---|---|
-| Capability tokens are process-local | Explicit adapter tokens do not survive process replacement | durable grant broker in a later platform phase |
+| Durable grants rely on local `.goodtime/grants.json` | Cross-process local tokens survive restarts, but remote multi-host workers cannot share local disk | stateless signed/HMAC tokens for remote execution backends |
 | Policy changes are declaration rewrites | Compliance history is not yet first-class | policy-change events if audit requirements demand them |
 | Broad reinclude patterns can reintroduce noise | Users may weaken freshness accidentally | presets or warnings for broad reincludes |
 | Crash and checkpoint-fault testing cover process exit and synchronous I/O errors, not power loss | Filesystem durability under sudden power loss remains uncertain | power-loss fault injection |
@@ -66,7 +72,7 @@ separates what is proven now from what is merely intended.
 
 - Mutation algorithm correctness remains outside the runtime; only execution provenance and report shape are validated.
 - Additional real platform adapters are optional and not a Gate 4 exit requirement.
-- Generic research/operation profiles.
+- Remote/containerized execution backends and automated worktree conflict resolution.
 
 These remain OPEN and must not be presented as existing capabilities.
 

@@ -91,10 +91,37 @@ No-go: adding a platform requires changing workflow rules.
 Exit evidence: a self-hosted run delivers and verifies independently; hung tests
 terminate without committing evidence; release and dependency checks are recorded.
 
+## Gate 6 — Evidence subject abstraction & general profiles (passed)
+
+- Abstract evidence subjects (`WorkspaceTree`, `ExternalSnapshot`, `FederatedBundle`) in `gts-model` (ADR-0036).
+- Attest externally signed, delivered Proof Bundles via `App::federate_bundle` and `gts federate` with fail-closed verification (ADR-0036).
+- Support `RunKind::Research` and `RunKind::Operation` with `SnapshotAttested` provenance and mandatory approval-gate enforcement for `Operation` (ADR-0037).
+
+Exit evidence: `federated_bundle` and `snapshot_profiles` integration/negative tests, plus full `./tools/verify.sh`.
+
+No-go: an unsigned, tampered, or undeliverable federated bundle is accepted, or an `Operation` run delivers without a preflight snapshot and approved gate.
+
+## Gate 7 — Cross-process capabilities & worktree concurrency (passed)
+
+- Add durable file-backed capability grants (`CapabilityRegistry::open`) with bounded TTL expiration and explicit revocation (ADR-0038).
+- Add `CAP_HOST_CAPABILITIES` (`capability.issue` / `capability.revoke`) and `CAP_HOST_WORKTREE` fail-closed negotiation in `gts-broker` (ADR-0038).
+- Implement isolated `git worktree` allocation and reconciliation (`App::allocate_worktree` / `reconcile_worktree`, `gts worktree`) under `.goodtime/worktrees/` (ADR-0041).
+
+Exit evidence: capability durability/TTL/revocation tests, broker negotiation tests, parallel `worktree` isolation/reconcile tests, and full `./tools/verify.sh`.
+
+No-go: expired or revoked tokens succeed, unnegotiated `worktree` spawns bypass isolation, or dirty worktrees reconcile silently.
+
+## Gate 8 — Effect Proxy & adaptive proof reporting (passed)
+
+- Implement two-phase `Effect Proxy` (`EffectPrepared` -> hash-bound approved gate -> `EffectExecuted`) denying `Object` execution and replay (ADR-0039).
+- Add upward-only fragility escalation (`Verdict::Fail` history upgrades node to dual distinct reviewers) and `App::proof_report` / `gts report --proof` (ADR-0040).
+
+Exit evidence: `effect_proxy` and `adaptive_proof` integration/negative tests, plus full `./tools/verify.sh`.
+
+No-go: `Object` can execute prepared effects, modified command digests execute, or adaptive rules downgrade baseline gates.
+
 ## Future work
 
-- Replaceable local/remote execution backends.
-- Third-party assurance providers.
-- Sandbox or signing for higher-risk execution.
-- Generic research/operation profiles.
-- Additional real platform adapters when a concrete need appears.
+- Replaceable remote/container execution backends and stateless remote capability tokens.
+- Automated `goodtime` skill-to-`gts` bridge and OpenCode tool exposure for `federate`/`snapshot`/`effect`/`worktree`.
+- Third-party assurance providers and Windows CI runtime verification.
