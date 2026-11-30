@@ -309,7 +309,9 @@ pub fn project(
             | EventBody::DeclarationMutated { .. }
             | EventBody::ArtifactsPruned { .. }
             | EventBody::FederatedAttested { .. }
-            | EventBody::SnapshotAttested { .. } => {}
+            | EventBody::SnapshotAttested { .. }
+            | EventBody::EffectPrepared { .. }
+            | EventBody::EffectExecuted { .. } => {}
         }
     }
 

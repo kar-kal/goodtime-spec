@@ -1,9 +1,11 @@
 //! Long-lived broker between the application core and a local host plugin.
 
 use gts_app::{App, ApprovalChallenge};
+use gts_capability::CapabilityKind;
 use gts_host_protocol::{
     AppInvokeParams, ApprovalApproveParams, ApprovalChallengeParams, CancelParams,
-    InitializeParams, NotifyParams, PROTOCOL_VERSION, Request, Response, SpawnParams, WaitParams,
+    CapabilityIssueParams, CapabilityRevokeParams, InitializeParams, NotifyParams,
+    PROTOCOL_VERSION, Request, Response, SpawnParams, WaitParams,
 };
 use gts_model::ActorRole;
 use serde_json::{Value, json};
@@ -12,6 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const CAP_HOST_SESSIONS: &str = "host.sessions";
 pub const CAP_HOST_NOTIFICATIONS: &str = "host.notifications";
 pub const CAP_HOST_APPROVALS: &str = "host.approvals";
+pub const CAP_HOST_WORKTREE: &str = "host.worktree";
+pub const CAP_HOST_CAPABILITIES: &str = "host.capabilities";
 pub const CAP_APP_COMMANDS: &str = "app.commands";
 pub const CAP_APP_EVIDENCE: &str = "app.evidence";
 
@@ -86,6 +90,8 @@ impl Broker {
             "notify" => self.notify(request.id, params.clone()),
             "approval.challenge" => self.approval_challenge(request.id, params.clone()),
             "approval.approve" => self.approval_approve(request.id, params.clone()),
+            "capability.issue" => self.capability_issue(request.id, params.clone()),
+            "capability.revoke" => self.capability_revoke(request.id, params.clone()),
             "app.invoke" => self.app_invoke(request.id, params.clone()),
             _ => Response::error(request.id, -32601, format!("unsupported method: {method}")),
         };
@@ -122,7 +128,15 @@ impl Broker {
             request.id,
             json!({
                 "protocol": PROTOCOL_VERSION,
-                "capabilities": [CAP_HOST_SESSIONS, CAP_HOST_NOTIFICATIONS, CAP_HOST_APPROVALS, CAP_APP_COMMANDS, CAP_APP_EVIDENCE],
+                "capabilities": [
+                    CAP_HOST_SESSIONS,
+                    CAP_HOST_NOTIFICATIONS,
+                    CAP_HOST_APPROVALS,
+                    CAP_HOST_WORKTREE,
+                    CAP_HOST_CAPABILITIES,
+                    CAP_APP_COMMANDS,
+                    CAP_APP_EVIDENCE
+                ],
             }),
         )
     }
@@ -149,6 +163,15 @@ impl Broker {
                 return Response::error(id, -32602, format!("invalid spawn params: {error}"));
             }
         };
+        if params
+            .worktree
+            .as_deref()
+            .is_some_and(|worktree| !worktree.trim().is_empty())
+        {
+            if let Err(response) = self.require(id, CAP_HOST_WORKTREE) {
+                return *response;
+            }
+        }
         let role = params.role.unwrap_or(ActorRole::Object);
         match self.app.spawn_session_for_role(
             &params.actor,
@@ -291,6 +314,57 @@ impl Broker {
             &params.approved_by,
         ) {
             Ok(_) => Response::ok(id, json!({"gate": params.gate, "approved": true})),
+            Err(error) => Self::app_error(id, error),
+        }
+    }
+
+    fn capability_issue(&mut self, id: u64, params: Value) -> Response {
+        if let Err(response) = self.require(id, CAP_HOST_CAPABILITIES) {
+            return *response;
+        }
+        let params: CapabilityIssueParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => {
+                return Response::error(id, -32602, format!("invalid capability params: {error}"));
+            }
+        };
+        let kind: CapabilityKind = match serde_json::from_value(Value::String(params.kind)) {
+            Ok(kind) => kind,
+            Err(error) => {
+                return Response::error(id, -32602, format!("unknown capability kind: {error}"));
+            }
+        };
+        match self.app.issue_capability_with_ttl(
+            &params.actor,
+            kind,
+            params.node.as_deref(),
+            params.round,
+            params.tree_sha256.as_deref(),
+            params.subject.as_deref(),
+            &params.operation,
+            &params.scope,
+            params.ttl_secs,
+        ) {
+            Ok((token, expires_at_unix)) => Response::ok(
+                id,
+                json!({"token": token, "expires_at_unix": expires_at_unix}),
+            ),
+            Err(error) => Self::app_error(id, error),
+        }
+    }
+
+    fn capability_revoke(&mut self, id: u64, params: Value) -> Response {
+        if let Err(response) = self.require(id, CAP_HOST_CAPABILITIES) {
+            return *response;
+        }
+        let params: CapabilityRevokeParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => {
+                return Response::error(id, -32602, format!("invalid revoke params: {error}"));
+            }
+        };
+        match self.app.revoke_capability(&params.token) {
+            Ok(()) => Response::ok(id, json!({"revoked": true})),
             Err(error) => Self::app_error(id, error),
         }
     }
@@ -1064,5 +1138,81 @@ mod tests {
         ));
         let unknown = broker.handle(request(3, "unknown", json!({})));
         assert_eq!(unknown.error.unwrap().code, -32601);
+    }
+
+    #[test]
+    fn worktree_spawn_fails_closed_without_negotiated_capability() {
+        let (_dir, mut broker) = setup();
+        init(&mut broker, &[CAP_HOST_SESSIONS]);
+        let denied = broker.handle(request(
+            2,
+            "spawn",
+            json!({
+                "actor": {"role":"meta","session":"meta-1"},
+                "session": "object-1",
+                "node": "N-001",
+                "parent": "meta-1",
+                "worktree": "/tmp/wt-n1"
+            }),
+        ));
+        assert_eq!(denied.error.unwrap().code, -32003);
+    }
+
+    #[test]
+    fn broker_capability_issue_and_revoke_enforce_negotiation_and_persistence() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::open_with_durable_grants(dir.path()).unwrap();
+        let meta = actor(ActorRole::Meta, "meta-1");
+        app.init("demo", RunKind::Docs, Profile::Standard).unwrap();
+        app.add_requirement(&meta, "Guide SHALL exist", "P1")
+            .unwrap();
+        app.clarify_requirement(&meta, "FR-001", "Format?", "Markdown")
+            .unwrap();
+        app.add_scenario(&meta, "FR-001", "written", "reviewed", "ok")
+            .unwrap();
+        app.add_node(&meta, "Write", vec!["FR-001".into()], None, vec![])
+            .unwrap();
+
+        let mut broker = Broker::new(app);
+        init(&mut broker, &[CAP_HOST_SESSIONS]);
+        let denied = broker.handle(request(
+            2,
+            "capability.issue",
+            json!({
+                "actor": {"role":"review","session":"review-1"},
+                "kind": "review",
+                "node": "N-001",
+                "round": 1,
+                "operation": "review",
+                "scope": "node:N-001",
+                "ttl_secs": 60
+            }),
+        ));
+        assert_eq!(denied.error.unwrap().code, -32003);
+
+        // Re-initialize with CAP_HOST_CAPABILITIES.
+        let mut broker = Broker::new(App::open_with_durable_grants(dir.path()).unwrap());
+        init(&mut broker, &[CAP_HOST_CAPABILITIES]);
+        let issued = broker.handle(request(
+            2,
+            "capability.issue",
+            json!({
+                "actor": {"role":"review","session":"review-1"},
+                "kind": "review",
+                "node": "N-001",
+                "round": 1,
+                "operation": "review",
+                "scope": "node:N-001",
+                "ttl_secs": 60
+            }),
+        ));
+        assert!(issued.error.is_none(), "{issued:?}");
+        let token = issued.result.unwrap()["token"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let revoked = broker.handle(request(3, "capability.revoke", json!({ "token": token })));
+        assert!(revoked.error.is_none(), "{revoked:?}");
     }
 }

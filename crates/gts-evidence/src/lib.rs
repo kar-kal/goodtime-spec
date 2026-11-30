@@ -859,6 +859,7 @@ pub fn assess(
     let mut reviews = BTreeMap::new();
     let mut current_review_passes: BTreeMap<(String, u32), BTreeSet<String>> = BTreeMap::new();
     let mut current_review_fails: BTreeSet<(String, u32)> = BTreeSet::new();
+    let mut fragile_nodes: BTreeSet<String> = BTreeSet::new();
     let mut dispositions: BTreeMap<(String, String), (SemanticDisposition, String)> =
         BTreeMap::new();
     let mut approvals = BTreeSet::new();
@@ -882,6 +883,9 @@ pub fn assess(
                 tree_sha256,
                 ..
             } => {
+                if *verdict == Verdict::Fail {
+                    fragile_nodes.insert(node.clone());
+                }
                 reviews.insert(node.clone(), (verdict, report, report_sha256, tree_sha256));
                 if *tree_sha256 == tree.tree_sha256 {
                     let key = (node.clone(), *round);
@@ -987,9 +991,12 @@ pub fn assess(
             .get(&review_key)
             .map(BTreeSet::len)
             .unwrap_or(0);
-        if current_review_fails.contains(&review_key)
-            || passing < gts_workflow::required_reviews(graph.run.profile)
-        {
+        let required_passes = if fragile_nodes.contains(&node.id) {
+            gts_workflow::required_reviews(graph.run.profile).max(2)
+        } else {
+            gts_workflow::required_reviews(graph.run.profile)
+        };
+        if current_review_fails.contains(&review_key) || passing < required_passes {
             failures.push(rule(
                 "R8",
                 format!("{} lacks enough current-tree passing reviews", node.id),

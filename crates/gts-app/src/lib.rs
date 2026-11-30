@@ -4,6 +4,8 @@ mod bundle;
 mod bundle_archive;
 mod declarations;
 mod diagnostics;
+pub use diagnostics::{ProofEffectEntry, ProofNodeEntry, ProofReport, ProofRequirementEntry};
+mod effect;
 mod evidence;
 mod lifecycle;
 mod workflow;
@@ -191,6 +193,25 @@ pub struct SnapshotAttestationReport {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct EffectPlanReport {
+    pub id: String,
+    pub node: String,
+    pub command: Vec<String>,
+    pub effect_sha256: String,
+    pub rollback_hint: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EffectExecutionReport {
+    pub id: String,
+    pub node: String,
+    pub effect_sha256: String,
+    pub gate: String,
+    pub exit_code: i32,
+    pub output_sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct BundleVerification {
     /// Total gate: manifest/signature integrity and delivery assessment must pass.
     pub ok: bool,
@@ -271,6 +292,18 @@ impl App {
             capabilities: Arc::new(CapabilityRegistry::default()),
             operation_id: Mutex::new(None),
         }
+    }
+
+    pub fn open_with_durable_grants(root: impl Into<PathBuf>) -> Result<Self, AppError> {
+        let root = root.into();
+        let registry =
+            CapabilityRegistry::open(root.join(gts_store::STATE_DIR).join("grants.json"))?;
+        Ok(Self {
+            store: Store::new(&root),
+            root,
+            capabilities: Arc::new(registry),
+            operation_id: Mutex::new(None),
+        })
     }
 
     pub fn init(
@@ -424,6 +457,40 @@ impl App {
                 scope: scope.into(),
             },
         )?)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn issue_capability_with_ttl(
+        &self,
+        actor: &ActorIdentity,
+        kind: CapabilityKind,
+        node: Option<&str>,
+        round: Option<u32>,
+        tree: Option<&str>,
+        subject: Option<&str>,
+        operation: &str,
+        scope: &str,
+        ttl_secs: u64,
+    ) -> Result<(String, u64), AppError> {
+        let snapshot = self.snapshot()?;
+        Ok(self.capabilities.issue_with_ttl(
+            actor.clone(),
+            CapabilityRequest {
+                kind,
+                run: snapshot.graph.run.id.clone(),
+                node: node.map(str::to_string),
+                round,
+                tree_sha256: tree.map(str::to_string),
+                subject: subject.map(str::to_string),
+                operation: operation.into(),
+                scope: scope.into(),
+            },
+            ttl_secs,
+        )?)
+    }
+
+    pub fn revoke_capability(&self, token: &str) -> Result<(), AppError> {
+        Ok(self.capabilities.revoke(token)?)
     }
 
     #[allow(clippy::too_many_arguments)]

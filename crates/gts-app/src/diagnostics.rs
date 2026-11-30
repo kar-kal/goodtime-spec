@@ -2,6 +2,47 @@
 
 use super::*;
 
+#[derive(Debug, Clone, Serialize)]
+pub struct ProofRequirementEntry {
+    pub id: String,
+    pub priority: String,
+    pub scenarios: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProofNodeEntry {
+    pub id: String,
+    pub effective_profile: gts_model::Profile,
+    pub escalated: bool,
+    pub escalation_reason: Option<String>,
+    pub current_reviewers: Vec<String>,
+    pub federated_bundles: Vec<String>,
+    pub external_snapshots: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProofEffectEntry {
+    pub id: String,
+    pub node: String,
+    pub effect_sha256: String,
+    pub executed_gate: Option<String>,
+    pub exit_code: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProofReport {
+    pub projection_version: String,
+    pub run_id: String,
+    pub kind: RunKind,
+    pub baseline_profile: gts_model::Profile,
+    pub tree_sha256: String,
+    pub event_head: Option<String>,
+    pub delivery_ok: bool,
+    pub requirements: Vec<ProofRequirementEntry>,
+    pub nodes: Vec<ProofNodeEntry>,
+    pub effects: Vec<ProofEffectEntry>,
+}
+
 impl App {
     pub(super) fn assessment(&self) -> Result<(Snapshot, CheckReport), AppError> {
         let snapshot = self.snapshot()?;
@@ -15,6 +56,140 @@ impl App {
 
     pub fn report(&self) -> Result<CheckReport, AppError> {
         self.check()
+    }
+
+    pub fn proof_report(&self) -> Result<ProofReport, AppError> {
+        let (snapshot, report) = self.assessment()?;
+        let workflow = project(&snapshot.graph, &snapshot.events)?;
+        let mut fragile = BTreeSet::new();
+        let mut current_reviewers: BTreeMap<(String, u32), BTreeSet<String>> = BTreeMap::new();
+        let mut federated: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut snapshots: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut effects: BTreeMap<String, ProofEffectEntry> = BTreeMap::new();
+
+        for event in &snapshot.events.events {
+            match &event.body {
+                EventBody::Review {
+                    node,
+                    round,
+                    verdict,
+                    tree_sha256,
+                    ..
+                } => {
+                    if *verdict == Verdict::Fail {
+                        fragile.insert(node.clone());
+                    } else if *verdict == Verdict::Pass && *tree_sha256 == report.tree_sha256 {
+                        current_reviewers
+                            .entry((node.clone(), *round))
+                            .or_default()
+                            .insert(event.actor.session.clone());
+                    }
+                }
+                EventBody::FederatedAttested {
+                    node,
+                    subject_run_id,
+                    bundle_sha256,
+                    ..
+                } => {
+                    federated
+                        .entry(node.clone())
+                        .or_default()
+                        .push(format!("{subject_run_id}:{bundle_sha256}"));
+                }
+                EventBody::SnapshotAttested {
+                    node,
+                    snapshot_path,
+                    ..
+                } => {
+                    snapshots
+                        .entry(node.clone())
+                        .or_default()
+                        .push(snapshot_path.clone());
+                }
+                EventBody::EffectPrepared {
+                    id,
+                    node,
+                    effect_sha256,
+                    ..
+                } => {
+                    effects.insert(
+                        id.clone(),
+                        ProofEffectEntry {
+                            id: id.clone(),
+                            node: node.clone(),
+                            effect_sha256: effect_sha256.clone(),
+                            executed_gate: None,
+                            exit_code: None,
+                        },
+                    );
+                }
+                EventBody::EffectExecuted {
+                    id,
+                    gate,
+                    exit_code,
+                    ..
+                } => {
+                    if let Some(entry) = effects.get_mut(id) {
+                        entry.executed_gate = Some(gate.clone());
+                        entry.exit_code = Some(*exit_code);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let requirements = snapshot
+            .graph
+            .requirements
+            .iter()
+            .map(|req| ProofRequirementEntry {
+                id: req.id.clone(),
+                priority: req.priority.clone(),
+                scenarios: req.scenarios.len(),
+            })
+            .collect();
+
+        let nodes = snapshot
+            .graph
+            .nodes
+            .iter()
+            .map(|node| {
+                let round = workflow.rounds.get(&node.id).copied().unwrap_or(0);
+                let escalated = fragile.contains(&node.id)
+                    && snapshot.graph.run.profile != gts_model::Profile::Strict;
+                let effective_profile = if escalated {
+                    gts_model::Profile::Strict
+                } else {
+                    snapshot.graph.run.profile
+                };
+                ProofNodeEntry {
+                    id: node.id.clone(),
+                    effective_profile,
+                    escalated,
+                    escalation_reason: escalated
+                        .then(|| "prior review failure requires dual distinct reviewers".into()),
+                    current_reviewers: current_reviewers
+                        .get(&(node.id.clone(), round))
+                        .map(|set| set.iter().cloned().collect())
+                        .unwrap_or_default(),
+                    federated_bundles: federated.remove(&node.id).unwrap_or_default(),
+                    external_snapshots: snapshots.remove(&node.id).unwrap_or_default(),
+                }
+            })
+            .collect();
+
+        Ok(ProofReport {
+            projection_version: gts_model::PROJECTION_VERSION.into(),
+            run_id: snapshot.graph.run.id,
+            kind: snapshot.graph.run.kind,
+            baseline_profile: snapshot.graph.run.profile,
+            tree_sha256: report.tree_sha256,
+            event_head: gts_proof::event_head(&snapshot.events),
+            delivery_ok: report.ok,
+            requirements,
+            nodes,
+            effects: effects.into_values().collect(),
+        })
     }
 
     pub fn next(&self) -> Result<NextReport, AppError> {

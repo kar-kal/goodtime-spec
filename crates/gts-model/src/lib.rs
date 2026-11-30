@@ -382,6 +382,21 @@ pub enum EventBody {
         tree_sha256: String,
         summary: String,
     },
+    EffectPrepared {
+        id: String,
+        node: String,
+        command: Vec<String>,
+        effect_sha256: String,
+        rollback_hint: String,
+    },
+    EffectExecuted {
+        id: String,
+        node: String,
+        effect_sha256: String,
+        gate: String,
+        exit_code: i32,
+        output_sha256: String,
+    },
     Delivered,
 }
 

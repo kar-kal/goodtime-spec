@@ -93,6 +93,10 @@ enum Command {
         #[command(flatten)]
         actor: ActorArgs,
     },
+    Effect {
+        #[command(subcommand)]
+        command: EffectCommand,
+    },
     Req {
         #[command(subcommand)]
         command: ReqCommand,
@@ -207,7 +211,10 @@ enum Command {
         actor: ActorArgs,
     },
     Check,
-    Report,
+    Report {
+        #[arg(long)]
+        proof: bool,
+    },
     Next,
     Doctor,
     Status,
@@ -338,6 +345,30 @@ enum GateCommand {
         operation: String,
         #[arg(long)]
         scope: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum EffectCommand {
+    Prepare {
+        node: String,
+        #[arg(long)]
+        argv: String,
+        #[arg(long)]
+        rollback: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+    Execute {
+        id: String,
+        #[arg(long)]
+        digest: String,
+        #[arg(long)]
+        gate: String,
+        #[arg(long)]
+        capability: Option<String>,
         #[command(flatten)]
         actor: ActorArgs,
     },
@@ -829,6 +860,39 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
             .map_err(map_app)?;
             emit(cli.json, &report)?;
         }
+        Command::Effect { command } => match command {
+            EffectCommand::Prepare {
+                node,
+                argv,
+                rollback,
+                actor,
+            } => {
+                let command: Vec<String> =
+                    serde_json::from_str(argv).map_err(|error| CliError {
+                        code: 2,
+                        message: format!("invalid effect argv JSON: {error}"),
+                    })?;
+                let report = app
+                    .prepare_effect(&actor.identity(), node, command, rollback)
+                    .map_err(map_app)?;
+                emit(cli.json, &report)?;
+            }
+            EffectCommand::Execute {
+                id,
+                digest,
+                gate,
+                capability,
+                actor,
+            } => {
+                let report = if let Some(token) = capability {
+                    app.execute_effect_with_capability(&actor.identity(), id, digest, gate, token)
+                } else {
+                    app.execute_effect(&actor.identity(), id, digest, gate)
+                }
+                .map_err(map_app)?;
+                emit(cli.json, &report)?;
+            }
+        },
         Command::Req { command } => match command {
             ReqCommand::Add {
                 text,
@@ -1261,7 +1325,13 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 });
             }
         }
-        Command::Report => emit(cli.json, &app.report().map_err(map_app)?)?,
+        Command::Report { proof } => {
+            if *proof {
+                emit(cli.json, &app.proof_report().map_err(map_app)?)?;
+            } else {
+                emit(cli.json, &app.report().map_err(map_app)?)?;
+            }
+        }
         Command::Next => emit(cli.json, &app.next().map_err(map_app)?)?,
         Command::Doctor => {
             let report = app.doctor().map_err(map_app)?;

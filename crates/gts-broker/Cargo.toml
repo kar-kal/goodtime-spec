@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 gts-app = { path = "../gts-app" }
+gts-capability = { path = "../gts-capability" }
 gts-host-protocol = { path = "../gts-host-protocol" }
 gts-model = { path = "../gts-model" }
 gts-workflow = { path = "../gts-workflow" }

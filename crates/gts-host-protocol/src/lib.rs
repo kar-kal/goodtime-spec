@@ -76,6 +76,8 @@ pub struct SpawnParams {
     pub node: String,
     pub parent: String,
     #[serde(default)]
+    pub worktree: Option<String>,
+    #[serde(default)]
     pub operation_id: Option<String>,
 }
 
@@ -112,6 +114,32 @@ pub struct AppInvokeParams {
 pub struct ApprovalChallengeParams {
     pub actor: ActorIdentity,
     pub gate: String,
+    #[serde(default)]
+    pub operation_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CapabilityIssueParams {
+    pub actor: ActorIdentity,
+    pub kind: String,
+    #[serde(default)]
+    pub node: Option<String>,
+    #[serde(default)]
+    pub round: Option<u32>,
+    #[serde(default)]
+    pub tree_sha256: Option<String>,
+    #[serde(default)]
+    pub subject: Option<String>,
+    pub operation: String,
+    pub scope: String,
+    pub ttl_secs: u64,
+    #[serde(default)]
+    pub operation_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CapabilityRevokeParams {
+    pub token: String,
     #[serde(default)]
     pub operation_id: Option<String>,
 }

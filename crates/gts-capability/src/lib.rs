@@ -1,9 +1,14 @@
 //! Role checks and typed, single-use capability reservations.
 
 use gts_model::{ActorIdentity, ActorRole, ModelError, Result};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -25,9 +30,12 @@ pub enum Action {
     PruneArtifacts,
     Federate,
     AttestSnapshot,
+    PrepareEffect,
+    ExecuteEffect,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CapabilityKind {
     Review,
     Observe,
@@ -43,9 +51,10 @@ pub enum CapabilityKind {
     ArtifactPrune,
     Federate,
     AttestSnapshot,
+    ExecuteEffect,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapabilityRequest {
     pub kind: CapabilityKind,
     pub run: String,
@@ -69,6 +78,12 @@ pub enum CapabilityError {
     RequestMismatch,
     #[error("capability already consumed")]
     Consumed,
+    #[error("capability expired")]
+    Expired,
+    #[error("capability revoked")]
+    Revoked,
+    #[error("capability store error: {0}")]
+    Store(String),
     #[error(transparent)]
     Model(#[from] ModelError),
 }
@@ -90,6 +105,11 @@ pub fn authorize(
                 ActorRole::Review | ActorRole::Operator | ActorRole::Meta
             )
         }
+        Action::PrepareEffect => matches!(
+            actor.role,
+            ActorRole::Object | ActorRole::Meta | ActorRole::Operator
+        ),
+        Action::ExecuteEffect => matches!(actor.role, ActorRole::Operator | ActorRole::Meta),
         Action::SemanticReview => actor.role == ActorRole::Review,
         Action::Approve => matches!(actor.role, ActorRole::Operator | ActorRole::Meta),
         Action::Escalate
@@ -109,17 +129,28 @@ pub fn authorize(
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Entry {
     actor: ActorIdentity,
     request: CapabilityRequest,
     consumed: bool,
+    #[serde(default)]
+    expires_at_unix: Option<u64>,
+    #[serde(default)]
+    revoked: bool,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct RegistrySnapshot {
+    entries: BTreeMap<String, Entry>,
+    counter: u64,
 }
 
 #[derive(Debug, Default)]
 struct RegistryState {
     entries: BTreeMap<String, Entry>,
     counter: u64,
+    store_path: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -136,9 +167,74 @@ impl Default for CapabilityRegistry {
 }
 
 impl CapabilityRegistry {
+    pub fn open(path: impl AsRef<Path>) -> std::result::Result<Self, CapabilityError> {
+        let path = path.as_ref().to_path_buf();
+        let mut state = RegistryState {
+            entries: BTreeMap::new(),
+            counter: 0,
+            store_path: Some(path.clone()),
+        };
+        if path.exists() {
+            let bytes =
+                fs::read(&path).map_err(|error| CapabilityError::Store(error.to_string()))?;
+            let snapshot: RegistrySnapshot = serde_json::from_slice(&bytes)
+                .map_err(|error| CapabilityError::Store(error.to_string()))?;
+            state.entries = snapshot.entries;
+            state.counter = snapshot.counter;
+        }
+        Ok(Self {
+            inner: Mutex::new(state),
+        })
+    }
+
     pub fn issue(&self, actor: ActorIdentity, request: CapabilityRequest) -> Result<String> {
+        let (token, _) = self
+            .issue_internal(actor, request, None)
+            .map_err(|error| ModelError::Invalid(error.to_string()))?;
+        Ok(token)
+    }
+
+    pub fn issue_with_ttl(
+        &self,
+        actor: ActorIdentity,
+        request: CapabilityRequest,
+        ttl_secs: u64,
+    ) -> std::result::Result<(String, u64), CapabilityError> {
+        if ttl_secs == 0 {
+            return Err(CapabilityError::Model(ModelError::Invalid(
+                "capability ttl_secs must be positive".into(),
+            )));
+        }
+        let expires_at = unix_now().saturating_add(ttl_secs);
+        let (token, _) = self.issue_internal(actor, request, Some(expires_at))?;
+        Ok((token, expires_at))
+    }
+
+    pub fn revoke(&self, token: &str) -> std::result::Result<(), CapabilityError> {
+        let mut state = self.inner.lock().expect("capability registry poisoned");
+        Self::reload_if_durable(&mut state)?;
+        let hash = token_hash(token);
+        let entry = state
+            .entries
+            .get_mut(&hash)
+            .ok_or(CapabilityError::NotFound)?;
+        if entry.consumed {
+            return Err(CapabilityError::Consumed);
+        }
+        entry.revoked = true;
+        Self::persist_if_durable(&state)?;
+        Ok(())
+    }
+
+    fn issue_internal(
+        &self,
+        actor: ActorIdentity,
+        request: CapabilityRequest,
+        expires_at_unix: Option<u64>,
+    ) -> std::result::Result<(String, Option<u64>), CapabilityError> {
         actor.validate()?;
         let mut state = self.inner.lock().expect("capability registry poisoned");
+        Self::reload_if_durable(&mut state)?;
         state.counter += 1;
         let token = loop {
             let mut bytes = [0_u8; 32];
@@ -155,9 +251,12 @@ impl CapabilityRegistry {
                 actor,
                 request,
                 consumed: false,
+                expires_at_unix,
+                revoked: false,
             },
         );
-        Ok(token)
+        Self::persist_if_durable(&state)?;
+        Ok((token, expires_at_unix))
     }
 
     pub fn reserve(
@@ -168,6 +267,7 @@ impl CapabilityRegistry {
     ) -> std::result::Result<CapabilityReservation, CapabilityError> {
         actor.validate()?;
         let mut state = self.inner.lock().expect("capability registry poisoned");
+        Self::reload_if_durable(&mut state)?;
         let hash = match token {
             Some(token) => token_hash(token),
             None => {
@@ -183,6 +283,8 @@ impl CapabilityRegistry {
                         actor: actor.clone(),
                         request: request.clone(),
                         consumed: false,
+                        expires_at_unix: None,
+                        revoked: false,
                     },
                 );
                 hash
@@ -192,6 +294,14 @@ impl CapabilityRegistry {
             .entries
             .get_mut(&hash)
             .ok_or(CapabilityError::NotFound)?;
+        if entry.revoked {
+            return Err(CapabilityError::Revoked);
+        }
+        if let Some(expires_at) = entry.expires_at_unix {
+            if unix_now() >= expires_at {
+                return Err(CapabilityError::Expired);
+            }
+        }
         if entry.consumed {
             return Err(CapabilityError::Consumed);
         }
@@ -202,6 +312,7 @@ impl CapabilityRegistry {
             return Err(CapabilityError::RequestMismatch);
         }
         entry.consumed = true;
+        Self::persist_if_durable(&state)?;
         Ok(CapabilityReservation {
             registry: Arc::clone(self),
             hash,
@@ -211,11 +322,63 @@ impl CapabilityRegistry {
 
     fn restore(&self, hash: &str) {
         if let Ok(mut state) = self.inner.lock() {
+            let _ = Self::reload_if_durable(&mut state);
             if let Some(entry) = state.entries.get_mut(hash) {
                 entry.consumed = false;
+                let _ = Self::persist_if_durable(&state);
             }
         }
     }
+
+    fn reload_if_durable(state: &mut RegistryState) -> std::result::Result<(), CapabilityError> {
+        let Some(path) = state.store_path.as_ref() else {
+            return Ok(());
+        };
+        if !path.exists() {
+            return Ok(());
+        }
+        let bytes = fs::read(path).map_err(|error| CapabilityError::Store(error.to_string()))?;
+        let snapshot: RegistrySnapshot = serde_json::from_slice(&bytes)
+            .map_err(|error| CapabilityError::Store(error.to_string()))?;
+        state.entries = snapshot.entries;
+        state.counter = snapshot.counter;
+        Ok(())
+    }
+
+    fn persist_if_durable(state: &RegistryState) -> std::result::Result<(), CapabilityError> {
+        let Some(path) = state.store_path.as_ref() else {
+            return Ok(());
+        };
+        let Some(parent) = path.parent() else {
+            return Ok(());
+        };
+        if !parent.exists() {
+            fs::create_dir_all(parent)
+                .map_err(|error| CapabilityError::Store(error.to_string()))?;
+        }
+        let snapshot = RegistrySnapshot {
+            entries: state.entries.clone(),
+            counter: state.counter,
+        };
+        let bytes = serde_json::to_vec_pretty(&snapshot)
+            .map_err(|error| CapabilityError::Store(error.to_string()))?;
+        let tmp = parent.join(format!(".grants.tmp.{}", std::process::id()));
+        let mut file =
+            fs::File::create(&tmp).map_err(|error| CapabilityError::Store(error.to_string()))?;
+        file.write_all(&bytes)
+            .map_err(|error| CapabilityError::Store(error.to_string()))?;
+        file.sync_all()
+            .map_err(|error| CapabilityError::Store(error.to_string()))?;
+        fs::rename(&tmp, path).map_err(|error| CapabilityError::Store(error.to_string()))?;
+        Ok(())
+    }
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
 }
 
 pub struct CapabilityReservation {
@@ -314,6 +477,52 @@ mod tests {
     #[test]
     fn review_cannot_mutate_declarations() {
         assert!(authorize(&actor(ActorRole::Review), Action::MutateDeclarations).is_err());
+    }
+
+    #[test]
+    fn durable_grants_survive_reload_and_enforce_ttl_and_revocation() {
+        let dir = tempfile::tempdir().unwrap();
+        let grants = dir.path().join("grants.json");
+        let reviewer = actor(ActorRole::Review);
+
+        let reg1 = Arc::new(CapabilityRegistry::open(&grants).unwrap());
+        let (token, expires_at) = reg1
+            .issue_with_ttl(reviewer.clone(), request(), 60)
+            .unwrap();
+        assert!(expires_at > 0);
+        let (revoked_token, _) = reg1
+            .issue_with_ttl(reviewer.clone(), request(), 60)
+            .unwrap();
+        reg1.revoke(&revoked_token).unwrap();
+
+        // Simulate a separate process opening the same grant store.
+        let reg2 = Arc::new(CapabilityRegistry::open(&grants).unwrap());
+        assert!(matches!(
+            reg2.reserve(Some(&revoked_token), &reviewer, request()),
+            Err(CapabilityError::Revoked)
+        ));
+        let reservation = reg2.reserve(Some(&token), &reviewer, request()).unwrap();
+        reservation.commit();
+
+        // Reloading again sees the token as consumed.
+        let reg3 = Arc::new(CapabilityRegistry::open(&grants).unwrap());
+        assert!(matches!(
+            reg3.reserve(Some(&token), &reviewer, request()),
+            Err(CapabilityError::Consumed)
+        ));
+
+        // Expired token fails closed.
+        let (expired_token, _) = reg3.issue_with_ttl(reviewer.clone(), request(), 1).unwrap();
+        {
+            let mut state = reg3.inner.lock().unwrap();
+            let entry = state.entries.get_mut(&token_hash(&expired_token)).unwrap();
+            entry.expires_at_unix = Some(1);
+            CapabilityRegistry::persist_if_durable(&state).unwrap();
+        }
+        assert!(matches!(
+            reg3.reserve(Some(&expired_token), &reviewer, request()),
+            Err(CapabilityError::Expired)
+        ));
     }
 
     #[test]
