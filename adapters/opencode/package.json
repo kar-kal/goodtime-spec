@@ -10,11 +10,15 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@opencode/plugin": "2.4.2"
+    "@opencode/plugin": "2.4.3"
   },
   "devDependencies": {
     "@types/node": "26.6.11",
     "tsx": "4.23.15",
     "typescript": "7.0.2"
+  },
+  "overrides": {
+    "gaxios": "7.3.1",
+    "gcp-metadata": "8.1.4"
   }
 }

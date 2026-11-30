@@ -6,7 +6,7 @@ retain authorization, idempotency, workflow, and evidence policy.
 
 ## Requirements
 
-- OpenCode V2 (validated with 2.4.2).
+- OpenCode V2 (CLI validated with 2.4.2; plugin SDK 2.4.3).
 - A built `gts` binary containing `plugin-host`.
 - Node.js and npm for development.
 
@@ -63,4 +63,5 @@ npm run test:live
 ```
 
 See `../../docs/host-protocol.md` and `../../docs/adr/0027-opencode-adapter.md`
-for the protocol and architecture decision.
+for the protocol and architecture decision. Dependency audit results and risk
+acceptance are recorded in [`SECURITY.md`](SECURITY.md).

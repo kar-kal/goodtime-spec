@@ -50,6 +50,7 @@ separates what is proven now from what is merely intended.
 | Bundle export copies full trees | Large repositories produce large bundles | compression or streaming export |
 | Windows runner runtime is not locally executed | Cross-compile and leader-exit/PID-death regression exist, but runtime behavior is unverified here | Windows CI execution |
 | Unix detached-before-observation residual | A daemon that detaches between snapshots can escape termination | sandbox or job supervisor if untrusted runners are supported |
+| OpenCode upstream npm dependency chain | 21 moderate package findings from two advisories remain without compatible npm fixes | upstream patch plus adapter typecheck/unit/live regression |
 | Core lifecycle does not directly control OS processes | The OpenCode adapter delegates interruption to platform session APIs; additional backends may differ | backend-specific cancellation conformance as backends are added |
 
 ## Decisions not yet validated
@@ -65,6 +66,9 @@ These remain OPEN and must not be presented as existing capabilities.
 Gate 4 is complete under the revised acceptance. Gate 5's first milestone is
 also complete: Run 001-bounded-test-execution recorded RED/GREEN, independent
 review, mutation evidence, approval, successful check, and delivery through the
-native runtime. Gate 5 continues with Windows runtime CI, dependency triage,
-durability boundaries, and proof-bundle hardening. Additional platforms,
+native runtime. Dependency triage upgraded the plugin to 2.4.3 and reduced
+moderate package findings from 24 to 21; explicit overrides retain
+gcp-metadata 8.1.4 with patched gaxios 7.3.1, and the two remaining upstream
+advisories are accepted with revisit triggers. Gate 5 continues with Windows runtime CI, durability
+boundaries, and proof-bundle hardening. Additional platforms,
 execution backends, and assurance providers remain optional future work.
