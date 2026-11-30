@@ -3,7 +3,7 @@
 use gts_model::{ActorIdentity, ActorRole, ModelError, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -407,6 +407,210 @@ fn token_hash(token: &str) -> String {
     format!("{:x}", Sha256::digest(token.as_bytes()))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatelessTokenPayload {
+    pub id: String,
+    pub key_id: String,
+    pub actor: ActorIdentity,
+    pub request: CapabilityRequest,
+    pub issued_at_unix: u64,
+    pub expires_at_unix: u64,
+}
+
+/// Stateless HMAC-SHA256 capability authority for remote/multi-host workers
+/// that do not share a local `.goodtime/grants.json` file.
+#[derive(Debug, Clone)]
+pub struct StatelessCapabilityAuthority {
+    active_key_id: String,
+    keys: BTreeMap<String, Vec<u8>>,
+    revoked_ids: BTreeSet<String>,
+}
+
+impl StatelessCapabilityAuthority {
+    pub fn new(
+        key_id: impl Into<String>,
+        secret: Vec<u8>,
+    ) -> std::result::Result<Self, CapabilityError> {
+        let key_id = key_id.into();
+        if key_id.trim().is_empty() {
+            return Err(CapabilityError::Store(
+                "stateless key_id cannot be empty".into(),
+            ));
+        }
+        if secret.len() < 16 {
+            return Err(CapabilityError::Store(
+                "stateless HMAC secret must be at least 16 bytes".into(),
+            ));
+        }
+        let mut keys = BTreeMap::new();
+        keys.insert(key_id.clone(), secret);
+        Ok(Self {
+            active_key_id: key_id,
+            keys,
+            revoked_ids: BTreeSet::new(),
+        })
+    }
+
+    pub fn add_verification_key(
+        &mut self,
+        key_id: impl Into<String>,
+        secret: Vec<u8>,
+    ) -> std::result::Result<(), CapabilityError> {
+        let key_id = key_id.into();
+        if key_id.trim().is_empty() || secret.len() < 16 {
+            return Err(CapabilityError::Store(
+                "invalid verification key id or secret length".into(),
+            ));
+        }
+        self.keys.insert(key_id, secret);
+        Ok(())
+    }
+
+    pub fn revoke_key(&mut self, key_id: &str) {
+        self.keys.remove(key_id);
+    }
+
+    pub fn revoke_token_id(&mut self, id: impl Into<String>) {
+        self.revoked_ids.insert(id.into());
+    }
+
+    pub fn issue(
+        &self,
+        actor: ActorIdentity,
+        request: CapabilityRequest,
+        ttl_secs: u64,
+    ) -> std::result::Result<(String, StatelessTokenPayload), CapabilityError> {
+        actor.validate()?;
+        if ttl_secs == 0 {
+            return Err(CapabilityError::Store(
+                "stateless capability ttl_secs must be greater than zero".into(),
+            ));
+        }
+        let secret = self.keys.get(&self.active_key_id).ok_or_else(|| {
+            CapabilityError::Store("active signing key missing or revoked".into())
+        })?;
+        let now = unix_now();
+        let payload = StatelessTokenPayload {
+            id: random_hex(16)?,
+            key_id: self.active_key_id.clone(),
+            actor,
+            request,
+            issued_at_unix: now,
+            expires_at_unix: now.saturating_add(ttl_secs),
+        };
+        let encoded = serde_json::to_vec(&payload)
+            .map_err(|err| CapabilityError::Store(format!("encode stateless token: {err}")))?;
+        let mac = hmac_sha256(secret, &encoded);
+        let token = format!("gts-tok.v1.{}.{}", hex_encode(&encoded), hex_encode(&mac));
+        Ok((token, payload))
+    }
+
+    pub fn verify(
+        &self,
+        token: &str,
+        actor: &ActorIdentity,
+        request: &CapabilityRequest,
+    ) -> std::result::Result<StatelessTokenPayload, CapabilityError> {
+        actor.validate()?;
+        let rest = token
+            .strip_prefix("gts-tok.v1.")
+            .ok_or(CapabilityError::NotFound)?;
+        let (payload_hex, mac_hex) = rest.split_once('.').ok_or(CapabilityError::NotFound)?;
+        let payload_bytes = hex_decode(payload_hex).ok_or(CapabilityError::NotFound)?;
+        let provided_mac = hex_decode(mac_hex).ok_or(CapabilityError::NotFound)?;
+        let payload: StatelessTokenPayload =
+            serde_json::from_slice(&payload_bytes).map_err(|_| CapabilityError::NotFound)?;
+        let secret = self
+            .keys
+            .get(&payload.key_id)
+            .ok_or(CapabilityError::Revoked)?;
+        let expected_mac = hmac_sha256(secret, &payload_bytes);
+        if !ct_eq(&expected_mac, &provided_mac) {
+            return Err(CapabilityError::NotFound);
+        }
+        if self.revoked_ids.contains(&payload.id) {
+            return Err(CapabilityError::Revoked);
+        }
+        let now = unix_now();
+        if now > payload.expires_at_unix {
+            return Err(CapabilityError::Expired);
+        }
+        if &payload.actor != actor {
+            return Err(CapabilityError::ActorMismatch);
+        }
+        if &payload.request != request {
+            return Err(CapabilityError::RequestMismatch);
+        }
+        Ok(payload)
+    }
+}
+
+fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
+    const BLOCK: usize = 64;
+    let mut k_block = [0u8; BLOCK];
+    if key.len() > BLOCK {
+        let hashed = Sha256::digest(key);
+        k_block[..32].copy_from_slice(&hashed);
+    } else {
+        k_block[..key.len()].copy_from_slice(key);
+    }
+    let mut ipad = [0x36u8; BLOCK];
+    let mut opad = [0x5cu8; BLOCK];
+    for i in 0..BLOCK {
+        ipad[i] ^= k_block[i];
+        opad[i] ^= k_block[i];
+    }
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(data);
+    let inner_hash = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_hash);
+    outer.finalize().into()
+}
+
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn random_hex(bytes_len: usize) -> std::result::Result<String, CapabilityError> {
+    let mut buf = vec![0u8; bytes_len];
+    getrandom::getrandom(&mut buf)
+        .map_err(|err| CapabilityError::Store(format!("rng failed: {err}")))?;
+    Ok(hex_encode(&buf))
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn hex_decode(hex: &str) -> Option<Vec<u8>> {
+    if hex.len() % 2 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(hex.len() / 2);
+    for chunk in hex.as_bytes().chunks_exact(2) {
+        let s = std::str::from_utf8(chunk).ok()?;
+        let byte = u8::from_str_radix(s, 16).ok()?;
+        out.push(byte);
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -533,5 +737,53 @@ mod tests {
         assert!(authorize(&actor(ActorRole::Object), Action::SemanticReview).is_err());
         assert!(authorize(&actor(ActorRole::Meta), Action::SemanticReview).is_err());
         assert!(authorize(&actor(ActorRole::Operator), Action::SemanticReview).is_err());
+    }
+
+    #[test]
+    fn stateless_hmac_tokens_verify_across_authorities_and_fail_closed() {
+        let secret_k1 = b"remote-worker-secret-key-0001".to_vec();
+        let secret_k2 = b"remote-worker-secret-key-0002".to_vec();
+        let issuer = StatelessCapabilityAuthority::new("k1", secret_k1.clone()).unwrap();
+        let mut verifier = StatelessCapabilityAuthority::new("k2", secret_k2).unwrap();
+        verifier.add_verification_key("k1", secret_k1).unwrap();
+
+        let reviewer = actor(ActorRole::Review);
+        let (token, payload) = issuer.issue(reviewer.clone(), request(), 60).unwrap();
+        let verified = verifier.verify(&token, &reviewer, &request()).unwrap();
+        assert_eq!(verified, payload);
+
+        // Tampered token fails closed.
+        let mut tampered = token.clone();
+        let last = tampered.pop().unwrap();
+        tampered.push(if last == '0' { '1' } else { '0' });
+        assert!(matches!(
+            verifier.verify(&tampered, &reviewer, &request()),
+            Err(CapabilityError::NotFound)
+        ));
+
+        // Actor and request mismatches fail closed.
+        assert!(matches!(
+            verifier.verify(&token, &actor(ActorRole::Operator), &request()),
+            Err(CapabilityError::ActorMismatch)
+        ));
+        let mut other_req = request();
+        other_req.scope = "other".into();
+        assert!(matches!(
+            verifier.verify(&token, &reviewer, &other_req),
+            Err(CapabilityError::RequestMismatch)
+        ));
+
+        // Token-id revocation and key-id revocation fail closed.
+        let mut revoked_verifier = verifier.clone();
+        revoked_verifier.revoke_token_id(payload.id);
+        assert!(matches!(
+            revoked_verifier.verify(&token, &reviewer, &request()),
+            Err(CapabilityError::Revoked)
+        ));
+        verifier.revoke_key("k1");
+        assert!(matches!(
+            verifier.verify(&token, &reviewer, &request()),
+            Err(CapabilityError::Revoked)
+        ));
     }
 }

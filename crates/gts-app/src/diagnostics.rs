@@ -570,6 +570,12 @@ impl App {
                 warnings.push(format!("final artifact missing: {artifact}"));
             }
         }
+        for warning in broad_reinclude_warnings(&snapshot.graph.scope.reinclude) {
+            warnings.push(warning);
+        }
+        for trash in list_artifact_trash(&self.root) {
+            warnings.push(format!("crash-left artifact trash: {trash}"));
+        }
         Ok(DoctorReport {
             ok: problems.is_empty(),
             problems,

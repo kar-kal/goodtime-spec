@@ -50,18 +50,16 @@ separates what is proven now from what is merely intended.
 | Adaptive fragility escalation & ProofReport | prior `Verdict::Fail` escalates node to dual distinct reviewers; `gts report --proof` exports causal proof graph | PASS |
 | Isolated git worktree sharding | parallel `.goodtime/worktrees/` isolation, dirty-tree rejection, clean merge & `tree_sha256` re-anchoring | PASS |
 | Worktree conflict detection & resolution | fail-closed `manual` default, `WorktreeConflictDetected`/`Resolved` events, isolated `sync`, explicit `ours`/`theirs` strategy | PASS |
+| Stateless HMAC tokens, audit & streaming verify | `StatelessCapabilityAuthority`, `PolicyChanged` event, reinclude/trash warnings & cleanup, `.goodtime/revoked_keys.json`, streaming `.tar.gz` verify, OpenCode `worktree_sync` | PASS |
 
 ## Open risks
 
 | Risk | Impact | Required evidence before closure |
 |---|---|---|
-| Durable grants rely on local `.goodtime/grants.json` | Cross-process local tokens survive restarts, but remote multi-host workers cannot share local disk | stateless signed/HMAC tokens for remote execution backends |
-| Policy changes are declaration rewrites | Compliance history is not yet first-class | policy-change events if audit requirements demand them |
-| Broad reinclude patterns can reintroduce noise | Users may weaken freshness accidentally | presets or warnings for broad reincludes |
+| Durable grants rely on local `.goodtime/grants.json` | Local disk grants work cross-process; `StatelessCapabilityAuthority` (HMAC-SHA256) is implemented in `gts-capability` but not yet wired into a remote runner transport | wire `StatelessCapabilityAuthority` into remote execution backends |
+| Policy changes and reinclude/trash/key hygiene | `PolicyChanged` events, broad-reinclude/trash warnings, `cleanup_artifact_trash`, and local `.goodtime/revoked_keys.json` are implemented; hardware-backed signing and remote key distribution remain external | hardware-backed signing or remote key distribution if required |
 | Crash and checkpoint-fault testing cover process exit and synchronous I/O errors, not power loss | Filesystem durability under sudden power loss remains uncertain | power-loss fault injection |
-| Archived evidence reclamation requires external signed bundles and operator cleanup of crash-left trash | Automatic archival retention is intentionally not implicit | remote retention or automatic trash recovery |
-| Bundle signing key lifecycle is external | Compromised private keys remain trusted until out-of-band revocation | key rotation/revocation or hardware-backed signing |
-| Archive verification needs temporary extraction space | Untrusted archives are bounded but can require up to 8 GiB temporarily | direct streaming verification if required |
+| Archive verification streams workspace hashes without extracting workspace trees | Workspace files are hashed in stream; only `.goodtime/artifacts/` evidence files are staged for `assess_with_tree` | purely in-memory `ArtifactStore` if artifact-only staging is ever eliminated |
 | Release signing key lifecycle is external | Compromised release keys can sign manifests until revoked out of band | key rotation/revocation or hardware-backed signing |
 | Release artifact binaries are not cryptographically reproducible | Source evidence and manifest signatures do not prove bit-identical rebuilds | reproducible-build measurement |
 | Windows runner runtime is not locally executed | Cross-compile and leader-exit/PID-death regression exist, but runtime behavior is unverified here | Windows CI execution |

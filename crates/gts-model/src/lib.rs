@@ -426,6 +426,11 @@ pub enum EventBody {
         strategy: String,
         conflicted_files: Vec<String>,
     },
+    PolicyChanged {
+        key: String,
+        old_value: bool,
+        new_value: bool,
+    },
     Delivered,
 }
 

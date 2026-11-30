@@ -41,6 +41,15 @@ test("evidence execution tools are absent by default and present only by opt-in"
   assert.equal(normal.names.includes("semantic_record"), true)
   assert.equal(normal.names.includes("cycle_renewal_challenge"), true)
   assert.equal(normal.names.includes("cycle_renew"), true)
+  assert.equal(normal.names.includes("worktree_allocate"), true)
+  assert.equal(normal.names.includes("worktree_sync"), true)
+  assert.equal(normal.names.includes("worktree_reconcile"), true)
+  assert.equal(normal.names.includes("federate"), true)
+  assert.equal(normal.names.includes("snapshot"), true)
+  assert.equal(normal.names.includes("effect_prepare"), true)
+  assert.equal(normal.names.includes("effect_execute"), false)
+  assert.equal(normal.names.includes("report_proof"), true)
+  assert.deepEqual(normal.tools.find((tool) => tool.name === "worktree_reconcile")?.input.properties.strategy, { type: "string", enum: ["manual", "ours", "theirs"] })
   assert.deepEqual(normal.tools.find((tool) => tool.name === "test_add")?.input.properties.timeout_secs, { type: "integer", minimum: 1 })
   await normalHandle.close()
   assert.equal(normal.disposed(), 1)
@@ -50,6 +59,7 @@ test("evidence execution tools are absent by default and present only by opt-in"
   assert.equal(enabled.names.includes("observe"), true)
   assert.equal(enabled.names.includes("red"), true)
   assert.equal(enabled.names.includes("semantic_run"), true)
+  assert.equal(enabled.names.includes("effect_execute"), true)
 })
 
 test("runtime pool starts lazily once and closes idempotently", async () => {

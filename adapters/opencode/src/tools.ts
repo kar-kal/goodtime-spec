@@ -44,7 +44,8 @@ const specs: ToolSpec[] = [
   { name: "effect_prepare", description: "Prepare an immutable high-risk effect plan.", properties: { node: string, argv: strings, rollback: string }, required: ["node", "argv", "rollback"], command: "effect.prepare" },
   { name: "effect_execute", description: "Execute a prepared effect bound to an approved gate.", properties: { id: string, digest: string, gate: string, sandbox_delegated: { type: "boolean" } }, required: ["id", "digest", "gate"], command: "effect.execute" },
   { name: "worktree_allocate", description: "Allocate an isolated git worktree for a worker.", properties: { node: string, session: string }, required: ["node", "session"], command: "worktree.allocate" },
-  { name: "worktree_reconcile", description: "Merge and clean up a worker worktree.", properties: { node: string, session: string }, required: ["node", "session"], command: "worktree.reconcile" },
+  { name: "worktree_sync", description: "Sync main workspace HEAD into an isolated worktree to surface or resolve conflicts safely.", properties: { node: string, session: string }, required: ["node", "session"], command: "worktree.sync" },
+  { name: "worktree_reconcile", description: "Merge and clean up a worker worktree.", properties: { node: string, session: string, strategy: { type: "string", enum: ["manual", "ours", "theirs"] } }, required: ["node", "session"], command: "worktree.reconcile" },
 ]
 
 export class RuntimePool {

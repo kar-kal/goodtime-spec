@@ -315,7 +315,8 @@ pub fn project(
             | EventBody::WorktreeAssigned { .. }
             | EventBody::WorktreeReconciled { .. }
             | EventBody::WorktreeConflictDetected { .. }
-            | EventBody::WorktreeConflictResolved { .. } => {}
+            | EventBody::WorktreeConflictResolved { .. }
+            | EventBody::PolicyChanged { .. } => {}
         }
     }
 

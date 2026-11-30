@@ -32,14 +32,47 @@ impl App {
         value: bool,
     ) -> Result<ExecutionPolicy, AppError> {
         authorize(actor, Action::MutateDeclarations)?;
-        self.mutate_graph(actor, move |graph| {
-            match key {
-                PolicyKey::AllowCustomRunner => graph.policy.allow_custom_runner = value,
-                PolicyKey::AllowExternalTests => graph.policy.allow_external_tests = value,
-                PolicyKey::RequireTestFile => graph.policy.require_test_file = value,
+        let mut changed = None;
+        let policy = self.mutate_graph(actor, |graph| {
+            let old_value = match key {
+                PolicyKey::AllowCustomRunner => {
+                    let prev = graph.policy.allow_custom_runner;
+                    graph.policy.allow_custom_runner = value;
+                    prev
+                }
+                PolicyKey::AllowExternalTests => {
+                    let prev = graph.policy.allow_external_tests;
+                    graph.policy.allow_external_tests = value;
+                    prev
+                }
+                PolicyKey::RequireTestFile => {
+                    let prev = graph.policy.require_test_file;
+                    graph.policy.require_test_file = value;
+                    prev
+                }
+            };
+            if old_value != value {
+                changed = Some(old_value);
             }
             Ok(graph.policy.clone())
-        })
+        })?;
+        if let Some(old_value) = changed {
+            let key_name = match key {
+                PolicyKey::AllowCustomRunner => "allow_custom_runner",
+                PolicyKey::AllowExternalTests => "allow_external_tests",
+                PolicyKey::RequireTestFile => "require_test_file",
+            };
+            self.append(
+                actor,
+                EventBody::PolicyChanged {
+                    key: key_name.into(),
+                    old_value,
+                    new_value: value,
+                },
+                true,
+            )?;
+        }
+        Ok(policy)
     }
 
     pub fn add_requirement(

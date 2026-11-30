@@ -15,11 +15,11 @@ The runtime implements `Code`, `Docs`, `Research`, and `Operation` vertical slic
 - red evidence before implementation (`code`);
 - built-in unittest/pytest/go/node/custom command construction with bounded execution;
 - tree-bound test observations, external snapshots (`research` / `operation`), and federated signed bundle attestation;
-- isolated `git worktree` sharding and reconciliation for parallel workers;
+- isolated `git worktree` sharding, conflict sync, and explicit reconciliation strategies for parallel workers;
 - two-phase `Effect Proxy` (`effect prepare` -> hash-bound gate -> single-use `effect execute`);
 - mutation report attestation, docs/research exemptions, and fragility-adaptive dual review;
 - independent review reports with SHA-256 verification and `gts report --proof` causal reports;
-- atomic storage, crash recovery, durable TTL capability grants, and optimistic concurrency;
+- atomic storage, crash recovery, durable TTL & stateless HMAC capability grants, and optimistic concurrency;
 - optional OpenCode V2 adapter with `host.worktree` / `host.sandbox` / `host.collector` negotiation;
 - native agent skill (`skills/goodtime-spec/`) verified against the live `gts` CLI.
 
@@ -237,14 +237,16 @@ Bundles contain declarations, event history, the in-scope workspace, content-
 addressed evidence artifacts, and a manifest binding the tree digest, Merkle
 root, event head, and projection version. Verification is offline and never
 reads the live workspace. Archive inputs are auto-detected, streamed through
-gzip, and extracted only into a private temporary directory after path, type,
-duplicate, entry-count, and size validation. `manifest.json` must be the final
+gzip, and verified in a single streaming pass after path, type, duplicate,
+entry-count, and size validation—workspace files are hashed directly in stream
+without extracting the workspace tree to disk. `manifest.json` must be the final
 tar entry. Signing an archive extracts, signs, and atomically repacks it.
 
 Signing writes a detached `bundle.sig.json` over the canonical manifest. The
 private key must stay outside the bundle. A signed bundle fails verification
-without an explicitly supplied trusted public key; unsigned bundles retain the
-existing integrity-only verification behavior.
+without an explicitly supplied trusted public key or if that key is recorded in
+`.goodtime/revoked_keys.json`; unsigned bundles retain the existing
+integrity-only verification behavior.
 
 ## Artifact retention
 
@@ -307,9 +309,10 @@ gts snapshot N-001 --file preflight.json --summary "preflight + rollback" \
 gts federate N-001 --bundle upstream.tar.gz --public-key upstream.spki.pem \
   --actor review --actor-session review-1
 
-# Parallel worker worktree isolation & reconciliation
+# Parallel worker worktree isolation, conflict sync & reconciliation
 gts worktree allocate N-001 --session object-1 --actor meta --actor-session meta-1
-gts worktree reconcile N-001 --session object-1 --actor meta --actor-session meta-1
+gts worktree sync N-001 --session object-1 --actor meta --actor-session meta-1
+gts worktree reconcile N-001 --session object-1 --strategy manual --actor meta --actor-session meta-1
 
 # Two-phase Effect Proxy (prepare digest -> approve gate -> execute once)
 gts effect prepare N-001 --argv '["sh","-c","true"]' --rollback "noop" \

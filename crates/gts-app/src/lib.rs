@@ -19,7 +19,7 @@ use gts_capability::{
     CapabilityReservation, authorize,
 };
 use gts_evidence::{
-    CheckReport, RuleVerdict, argv_for, assess, capture_tree_scoped, file_hash,
+    CheckReport, RuleVerdict, argv_for, assess, assess_with_tree, capture_tree_scoped, file_hash,
     read_evidence_artifact, run_command, run_test,
 };
 use gts_model::{
@@ -274,6 +274,43 @@ pub struct WorktreeSyncReport {
     pub clean: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub conflicted_files: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TrashCleanupReport {
+    pub removed: Vec<String>,
+}
+
+pub(crate) fn broad_reinclude_warnings(patterns: &[String]) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for pattern in patterns {
+        let trimmed = pattern.trim();
+        let is_broad = matches!(trimmed, "*" | "**" | "**/*" | "./*" | "./**")
+            || (trimmed.starts_with("*.") && !trimmed.contains('/'));
+        if is_broad {
+            warnings.push(format!(
+                "broad reinclude pattern `{trimmed}` may reintroduce noise and weaken freshness"
+            ));
+        }
+    }
+    warnings
+}
+
+pub(crate) fn list_artifact_trash(root: &Path) -> Vec<String> {
+    let artifacts_dir = root.join(gts_store::STATE_DIR).join("artifacts");
+    let Ok(entries) = std::fs::read_dir(&artifacts_dir) else {
+        return Vec::new();
+    };
+    let mut trash = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str.starts_with("gc-") && entry.path().is_dir() {
+            trash.push(format!("{}/artifacts/{name_str}", gts_store::STATE_DIR));
+        }
+    }
+    trash.sort();
+    trash
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -924,5 +961,95 @@ mod tests {
         assert!(matches!(error, AppError::Conflict));
         assert!(!archive.exists());
         assert_eq!(app.status().unwrap()["run_status"], "active");
+    }
+
+    #[test]
+    fn policy_audit_reinclude_warning_trash_cleanup_and_key_revocation() {
+        use ed25519_dalek::SigningKey;
+        use ed25519_dalek::pkcs8::spki::der::pem::LineEnding;
+        use ed25519_dalek::pkcs8::{EncodePrivateKey, EncodePublicKey};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("ws");
+        let keys = dir.path().join("keys");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&keys).unwrap();
+        let app = App::open(&root);
+        let meta = ActorIdentity {
+            role: ActorRole::Meta,
+            session: "meta-1".into(),
+        };
+        let operator = ActorIdentity {
+            role: ActorRole::Operator,
+            session: "operator-1".into(),
+        };
+        app.init("audit", RunKind::Docs, Profile::Light).unwrap();
+
+        // 1. PolicyChanged event is recorded on change.
+        app.set_policy(&meta, PolicyKey::AllowExternalTests, true)
+            .unwrap();
+        let snap = app.snapshot().unwrap();
+        assert!(snap.events.events.iter().any(|e| matches!(
+            &e.body,
+            EventBody::PolicyChanged {
+                key,
+                old_value: false,
+                new_value: true,
+            } if key == "allow_external_tests"
+        )));
+
+        // 2. Broad reinclude and crash-left trash surface in doctor, and trash cleans up.
+        app.update_scope(&meta, None, None, Some(vec!["**/*".into()]))
+            .unwrap();
+        let trash_dir = root.join(".goodtime/artifacts/gc-leftover");
+        std::fs::create_dir_all(&trash_dir).unwrap();
+        let doc = app.doctor().unwrap();
+        assert!(
+            doc.warnings
+                .iter()
+                .any(|w| w.contains("broad reinclude pattern `**/*`"))
+        );
+        assert!(
+            doc.warnings
+                .iter()
+                .any(|w| w.contains("crash-left artifact trash"))
+        );
+        let cleaned = app.cleanup_artifact_trash(&operator).unwrap();
+        assert_eq!(cleaned.removed, vec![".goodtime/artifacts/gc-leftover"]);
+        assert!(!trash_dir.exists());
+
+        // 3. Revoked public key is rejected on file signature verification.
+        let signing = SigningKey::from_bytes(&[7; 32]);
+        let private_path = keys.join("signing.pem");
+        let public_path = keys.join("verifying.pem");
+        std::fs::write(
+            &private_path,
+            signing.to_pkcs8_pem(LineEnding::LF).unwrap().as_bytes(),
+        )
+        .unwrap();
+        std::fs::write(
+            &public_path,
+            signing
+                .verifying_key()
+                .to_public_key_pem(LineEnding::LF)
+                .unwrap()
+                .as_bytes(),
+        )
+        .unwrap();
+        let artifact = root.join("artifact.txt");
+        std::fs::write(&artifact, "hello").unwrap();
+        app.sign_file(&artifact, &private_path, None).unwrap();
+        let ok = app.verify_file(&artifact, &public_path, None).unwrap();
+        assert!(ok.ok);
+
+        app.revoke_public_key(&operator, &public_path).unwrap();
+        let revoked = app.verify_file(&artifact, &public_path, None).unwrap();
+        assert!(!revoked.ok);
+        assert!(
+            revoked
+                .problems
+                .iter()
+                .any(|p| p.contains("public key is revoked"))
+        );
     }
 }

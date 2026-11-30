@@ -300,6 +300,10 @@ impl App {
                 let key_text =
                     std::str::from_utf8(&key_bytes).map_err(|error| error.to_string())?;
                 let key = gts_proof::verifying_key_from_pem(key_text)?;
+                let key_sha256 = gts_proof::sha256_bytes(key.as_bytes());
+                if is_public_key_revoked(&self.root, &key_sha256)? {
+                    return Err(format!("public key is revoked ({key_sha256})"));
+                }
                 let signature: gts_proof::FileSignature = serde_json::from_slice(&signature_bytes)
                     .map_err(|error| format!("signature: {error}"))?;
                 signature.verify_strict(&key, &bytes)
@@ -418,15 +422,7 @@ impl App {
             self.root.join(bundle)
         };
         if bundle_path.is_file() {
-            let temp = tempfile::tempdir()
-                .map_err(|error| AppError::Io(format!("bundle extraction: {error}")))?;
-            bundle_archive::extract_archive(&bundle_path, temp.path()).map_err(AppError::Io)?;
-            let manifest_bytes = read_regular_file_nofollow(
-                &temp.path().join("manifest.json"),
-                MAX_BUNDLE_MANIFEST_BYTES,
-            )
-            .map_err(|error| format!("manifest: {error}"));
-            return self.verify_bundle_internal(temp.path(), public_key, manifest_bytes);
+            return self.verify_bundle_streamed(&bundle_path, public_key);
         }
         let manifest_bytes = read_regular_file_nofollow(
             &bundle_path.join("manifest.json"),
@@ -651,6 +647,10 @@ impl App {
                     let key_text = std::str::from_utf8(&key_bytes)
                         .map_err(|error| format!("public key: {error}"))?;
                     let key = gts_proof::verifying_key_from_pem(key_text)?;
+                    let key_sha256 = gts_proof::sha256_bytes(key.as_bytes());
+                    if is_public_key_revoked(&self.root, &key_sha256)? {
+                        return Err(format!("public key is revoked ({key_sha256})"));
+                    }
                     let signature_bytes =
                         read_regular_file_nofollow(&signature_path, MAX_BUNDLE_SIGNATURE_BYTES)
                             .map_err(|error| format!("signature sidecar: {error}"))?;
@@ -782,6 +782,246 @@ impl App {
         let manifest_ok = problems.is_empty();
         let assessment = if manifest_ok {
             assess(&graph, &events, &workspace)?
+        } else {
+            failed_assessment("bundle manifest or artifact verification failed".into())
+        };
+        let delivery_ok = manifest_ok && assessment.ok;
+        Ok(BundleVerification {
+            ok: delivery_ok,
+            manifest_ok,
+            delivery_ok: assessment.ok,
+            signature_ok,
+            run_id: Some(manifest.run_id.clone()),
+            graph_sha256: Some(manifest.graph_sha256.clone()),
+            events_sha256: Some(manifest.events_sha256.clone()),
+            artifacts: manifest.artifacts.clone(),
+            merkle_root: manifest.merkle_root,
+            event_head: manifest.event_head,
+            problems,
+            assessment,
+        })
+    }
+
+    fn verify_bundle_streamed(
+        &self,
+        bundle_path: &Path,
+        public_key: Option<&Path>,
+    ) -> Result<BundleVerification, AppError> {
+        let streamed = bundle_archive::stream_verify_archive(bundle_path).map_err(AppError::Io)?;
+        let public_key = public_key.map(|path| {
+            if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                self.root.join(path)
+            }
+        });
+        let signature_present = streamed.signature_bytes.is_some();
+        let mut signature_ok = if signature_present || public_key.is_some() {
+            Some(false)
+        } else {
+            None
+        };
+        let mut problems = Vec::new();
+        let manifest_bytes = streamed
+            .manifest_bytes
+            .ok_or_else(|| "manifest: missing manifest.json".to_string());
+        let manifest: gts_proof::BundleManifest = match manifest_bytes
+            .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| error.to_string()))
+        {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                let assessment = failed_assessment(error.clone());
+                return Ok(BundleVerification {
+                    ok: false,
+                    manifest_ok: false,
+                    delivery_ok: false,
+                    signature_ok,
+                    run_id: None,
+                    graph_sha256: None,
+                    events_sha256: None,
+                    artifacts: Vec::new(),
+                    merkle_root: String::new(),
+                    event_head: None,
+                    problems: vec![error],
+                    assessment,
+                });
+            }
+        };
+        if manifest.schema != gts_proof::SNAPSHOT_SCHEMA {
+            problems.push("unsupported snapshot schema".into());
+        }
+        if manifest.projection_version != gts_proof::PROJECTION_VERSION {
+            problems.push("unsupported projection version".into());
+        }
+        if let Some(sig_bytes) = streamed.signature_bytes.as_deref() {
+            if let Some(public_key) = public_key.as_deref() {
+                let result: Result<(), String> = (|| {
+                    if key_inside_bundle(bundle_path, public_key) {
+                        return Err("public key must be outside the bundle".into());
+                    }
+                    let key_bytes = read_regular_file_nofollow(public_key, MAX_PEM_KEY_BYTES)
+                        .map_err(|error| format!("public key: {error}"))?;
+                    let key_text = std::str::from_utf8(&key_bytes)
+                        .map_err(|error| format!("public key: {error}"))?;
+                    let key = gts_proof::verifying_key_from_pem(key_text)?;
+                    let key_sha256 = gts_proof::sha256_bytes(key.as_bytes());
+                    if is_public_key_revoked(&self.root, &key_sha256)? {
+                        return Err(format!("public key is revoked ({key_sha256})"));
+                    }
+                    let signature: gts_proof::BundleSignature =
+                        serde_json::from_slice(sig_bytes)
+                            .map_err(|error| format!("signature sidecar: {error}"))?;
+                    signature.verify_strict(&key, &manifest)
+                })();
+                match result {
+                    Ok(()) => signature_ok = Some(true),
+                    Err(error) => {
+                        signature_ok = Some(false);
+                        problems.push(format!("bundle signature invalid: {error}"));
+                    }
+                }
+            } else {
+                problems.push("bundle signature present but no trusted public key supplied".into());
+            }
+        } else if public_key.is_some() {
+            problems.push("bundle is unsigned but a trusted public key was supplied".into());
+        }
+        let run_text = match streamed
+            .run_bytes
+            .ok_or_else(|| "run.nexus missing".to_string())
+            .and_then(|bytes| String::from_utf8(bytes).map_err(|err| err.to_string()))
+        {
+            Ok(text) => text,
+            Err(error) => {
+                problems.push(format!("run.nexus unreadable: {error}"));
+                String::new()
+            }
+        };
+        let events_text = match streamed
+            .events_bytes
+            .ok_or_else(|| "events.ndjson missing".to_string())
+            .and_then(|bytes| String::from_utf8(bytes).map_err(|err| err.to_string()))
+        {
+            Ok(text) => text,
+            Err(error) => {
+                problems.push(format!("events.ndjson unreadable: {error}"));
+                String::new()
+            }
+        };
+        if gts_proof::sha256_text(&run_text) != manifest.graph_sha256 {
+            problems.push("run.nexus hash mismatch".into());
+        }
+        if gts_proof::sha256_text(&events_text) != manifest.events_sha256 {
+            problems.push("events.ndjson hash mismatch".into());
+        }
+        let graph = match gts_nexus::parse(&run_text) {
+            Ok(graph) => graph,
+            Err(error) => {
+                problems.push(format!("invalid run graph: {error}"));
+                return Ok(BundleVerification {
+                    ok: false,
+                    manifest_ok: false,
+                    delivery_ok: false,
+                    signature_ok,
+                    run_id: Some(manifest.run_id.clone()),
+                    graph_sha256: Some(manifest.graph_sha256.clone()),
+                    events_sha256: Some(manifest.events_sha256.clone()),
+                    artifacts: manifest.artifacts.clone(),
+                    merkle_root: manifest.merkle_root,
+                    event_head: manifest.event_head,
+                    problems,
+                    assessment: failed_assessment("invalid run graph".into()),
+                });
+            }
+        };
+        if manifest.run_id != graph.run.id {
+            problems.push("manifest run id does not match run graph".into());
+        }
+        let events = match gts_store::parse_events(&events_text, &graph.run.id) {
+            Ok(events) => events,
+            Err(error) => {
+                problems.push(format!("invalid event log: {error}"));
+                return Ok(BundleVerification {
+                    ok: false,
+                    manifest_ok: false,
+                    delivery_ok: false,
+                    signature_ok,
+                    run_id: Some(manifest.run_id.clone()),
+                    graph_sha256: Some(manifest.graph_sha256.clone()),
+                    events_sha256: Some(manifest.events_sha256.clone()),
+                    artifacts: manifest.artifacts.clone(),
+                    merkle_root: manifest.merkle_root,
+                    event_head: manifest.event_head,
+                    problems,
+                    assessment: failed_assessment("invalid event log".into()),
+                });
+            }
+        };
+        if let Err(error) = events.validate(&graph.run.id) {
+            problems.push(format!("event chain invalid: {error}"));
+        }
+        if gts_proof::event_head(&events) != manifest.event_head {
+            problems.push("event head mismatch".into());
+        }
+        let tree =
+            match gts_evidence::tree_snapshot_from_files(streamed.workspace_hashes, &graph.scope) {
+                Ok(tree) => tree,
+                Err(error) => {
+                    problems.push(format!("tree reconstruction failed: {error}"));
+                    return Ok(BundleVerification {
+                        ok: false,
+                        manifest_ok: false,
+                        delivery_ok: false,
+                        signature_ok,
+                        run_id: Some(manifest.run_id.clone()),
+                        graph_sha256: Some(manifest.graph_sha256.clone()),
+                        events_sha256: Some(manifest.events_sha256.clone()),
+                        artifacts: manifest.artifacts.clone(),
+                        merkle_root: manifest.merkle_root,
+                        event_head: manifest.event_head,
+                        problems,
+                        assessment: failed_assessment("tree reconstruction failed".into()),
+                    });
+                }
+            };
+        if tree.files != manifest.files {
+            problems.push("workspace file set mismatch".into());
+        }
+        if tree.tree_sha256 != manifest.tree_sha256 {
+            problems.push("tree digest mismatch".into());
+        }
+        if gts_proof::merkle_root(&tree.files) != manifest.merkle_root {
+            problems.push("Merkle root mismatch".into());
+        }
+        let artifact_temp = tempfile::tempdir()
+            .map_err(|error| AppError::Io(format!("artifact staging: {error}")))?;
+        for (rel, bytes) in &streamed.workspace_artifacts {
+            let dest = artifact_temp.path().join(rel);
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|error| AppError::Io(format!("artifact staging dir: {error}")))?;
+            }
+            std::fs::write(&dest, bytes)
+                .map_err(|error| AppError::Io(format!("artifact staging write: {error}")))?;
+        }
+        for hash in &manifest.artifacts {
+            match streamed.artifact_hashes.get(hash) {
+                Some(actual) if actual == hash => {}
+                Some(_) => problems.push(format!("corrupt artifact {hash}")),
+                None => problems.push(format!("missing artifact {hash}")),
+            }
+            if let Some(ws_bytes) = streamed
+                .workspace_artifacts
+                .get(&format!(".goodtime/artifacts/sha256/{hash}"))
+            {
+                if gts_model::sha256_hex(ws_bytes) != *hash {
+                    problems.push(format!("corrupt workspace artifact {hash}"));
+                }
+            }
+        }
+        let manifest_ok = problems.is_empty();
+        let assessment = if manifest_ok {
+            assess_with_tree(&graph, &events, artifact_temp.path(), tree)?
         } else {
             failed_assessment("bundle manifest or artifact verification failed".into())
         };
@@ -1318,5 +1558,90 @@ fn key_inside_bundle(bundle: &Path, key: &Path) -> bool {
     match (std::fs::canonicalize(bundle), std::fs::canonicalize(key)) {
         (Ok(bundle), Ok(key)) => key.starts_with(bundle),
         _ => false,
+    }
+}
+
+const REVOKED_KEYS_FILE: &str = "revoked_keys.json";
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct RevokedKeysFile {
+    revoked_sha256: BTreeSet<String>,
+}
+
+fn revoked_keys_path(root: &Path) -> PathBuf {
+    root.join(gts_store::STATE_DIR).join(REVOKED_KEYS_FILE)
+}
+
+fn is_public_key_revoked(root: &Path, key_sha256: &str) -> Result<bool, String> {
+    let path = revoked_keys_path(root);
+    if !path.exists() {
+        return Ok(false);
+    }
+    let text = std::fs::read_to_string(&path).map_err(|err| format!("revoked keys: {err}"))?;
+    let parsed: RevokedKeysFile =
+        serde_json::from_str(&text).map_err(|err| format!("revoked keys: {err}"))?;
+    Ok(parsed.revoked_sha256.contains(key_sha256))
+}
+
+impl App {
+    pub fn cleanup_artifact_trash(
+        &self,
+        actor: &ActorIdentity,
+    ) -> Result<TrashCleanupReport, AppError> {
+        authorize(actor, Action::PruneArtifacts)?;
+        let _ = self.store.load()?;
+        let mut removed = Vec::new();
+        for rel in list_artifact_trash(&self.root) {
+            let abs = self.root.join(&rel);
+            std::fs::remove_dir_all(&abs)
+                .map_err(|err| AppError::Io(format!("remove trash {rel}: {err}")))?;
+            removed.push(rel);
+        }
+        Ok(TrashCleanupReport { removed })
+    }
+
+    pub fn revoke_public_key(
+        &self,
+        actor: &ActorIdentity,
+        public_key: &Path,
+    ) -> Result<String, AppError> {
+        authorize(actor, Action::MutateDeclarations)?;
+        let key_path = if public_key.is_absolute() {
+            public_key.to_path_buf()
+        } else {
+            self.root.join(public_key)
+        };
+        let key_bytes = read_regular_file_nofollow(&key_path, MAX_PEM_KEY_BYTES)
+            .map_err(|err| AppError::Io(format!("public key: {err}")))?;
+        let key_text =
+            std::str::from_utf8(&key_bytes).map_err(|err| reject(format!("public key: {err}")))?;
+        let key = gts_proof::verifying_key_from_pem(key_text).map_err(reject)?;
+        let key_sha256 = gts_proof::sha256_bytes(key.as_bytes());
+        let path = revoked_keys_path(&self.root);
+        let mut state = if path.exists() {
+            let text = std::fs::read_to_string(&path)
+                .map_err(|err| AppError::Io(format!("read revoked keys: {err}")))?;
+            serde_json::from_str::<RevokedKeysFile>(&text)
+                .map_err(|err| AppError::Io(format!("parse revoked keys: {err}")))?
+        } else {
+            RevokedKeysFile::default()
+        };
+        state.revoked_sha256.insert(key_sha256.clone());
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|err| AppError::Io(format!("create state dir: {err}")))?;
+        }
+        let encoded = serde_json::to_vec_pretty(&state)
+            .map_err(|err| AppError::Io(format!("encode revoked keys: {err}")))?;
+        let tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(&self.root))
+            .map_err(|err| AppError::Io(format!("temp revoked keys: {err}")))?;
+        std::fs::write(tmp.path(), &encoded)
+            .map_err(|err| AppError::Io(format!("write revoked keys: {err}")))?;
+        tmp.as_file()
+            .sync_all()
+            .map_err(|err| AppError::Io(format!("sync revoked keys: {err}")))?;
+        tmp.persist(&path)
+            .map_err(|err| AppError::Io(format!("persist revoked keys: {}", err.error)))?;
+        Ok(key_sha256)
     }
 }

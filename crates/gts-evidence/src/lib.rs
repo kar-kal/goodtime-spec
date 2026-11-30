@@ -185,6 +185,24 @@ pub fn capture_tree_scoped(
             files.insert(rel, gts_model::sha256_hex(&bytes));
         }
     }
+    let commit = git(&root, &["rev-parse", "--verify", "HEAD"])
+        .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string());
+    let mut snapshot = tree_snapshot_from_files(files, scope)?;
+    snapshot.commit = commit;
+    Ok(snapshot)
+}
+
+pub fn tree_snapshot_from_files(
+    raw_files: BTreeMap<String, String>,
+    scope: &EvidenceScope,
+) -> Result<TreeSnapshot, EvidenceError> {
+    let matcher = ScopeMatcher::new(scope)?;
+    let mut files = BTreeMap::new();
+    for (rel, hash) in raw_files {
+        if matcher.holds(&rel) {
+            files.insert(rel, hash);
+        }
+    }
     let mut hasher = sha2::Sha256::new();
     use sha2::Digest;
     for (path, hash) in &files {
@@ -194,12 +212,10 @@ pub fn capture_tree_scoped(
         hasher.update([0]);
     }
     let digest = format!("{:x}", hasher.finalize());
-    let commit = git(&root, &["rev-parse", "--verify", "HEAD"])
-        .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string());
     Ok(TreeSnapshot {
         tree_sha256: digest,
         files,
-        commit,
+        commit: None,
     })
 }
 
@@ -841,8 +857,18 @@ pub fn assess(
     root: &Path,
 ) -> Result<CheckReport, EvidenceError> {
     graph.validate()?;
-    let workflow: Projection = project(graph, events)?;
     let tree = capture_tree_scoped(root, &graph.scope)?;
+    assess_with_tree(graph, events, root, tree)
+}
+
+pub fn assess_with_tree(
+    graph: &RunGraph,
+    events: &EventLog,
+    root: &Path,
+    tree: TreeSnapshot,
+) -> Result<CheckReport, EvidenceError> {
+    graph.validate()?;
+    let workflow: Projection = project(graph, events)?;
     let mut failures = Vec::new();
     let mut warnings = Vec::new();
     if graph.requirements.is_empty() {
@@ -1213,7 +1239,7 @@ pub fn assess(
         }
     }
     for artifact in &graph.delivery.final_artifacts {
-        if !root.join(artifact).exists() {
+        if !tree.files.contains_key(artifact) && !root.join(artifact).exists() {
             failures.push(rule("R10", format!("final artifact missing: {artifact}")));
         }
     }

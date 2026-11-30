@@ -3,7 +3,7 @@ use flate2::Compression;
 use flate2::read::MultiGzDecoder;
 use flate2::write::GzEncoder;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -259,6 +259,148 @@ pub(crate) fn extract_archive(path: &Path, destination: &Path) -> Result<(), Str
     let mut decoder = archive.into_inner();
     io::copy(&mut decoder, &mut ZeroOnly).map_err(|error| error.to_string())?;
     Ok(())
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct StreamedBundle {
+    pub manifest_bytes: Option<Vec<u8>>,
+    pub signature_bytes: Option<Vec<u8>>,
+    pub run_bytes: Option<Vec<u8>>,
+    pub events_bytes: Option<Vec<u8>>,
+    pub workspace_hashes: BTreeMap<String, String>,
+    pub artifact_hashes: BTreeMap<String, String>,
+    pub workspace_artifacts: BTreeMap<String, Vec<u8>>,
+}
+
+fn read_bounded<R: Read>(
+    reader: R,
+    size: u64,
+    limit: usize,
+    name: &str,
+) -> Result<Vec<u8>, String> {
+    if size > limit as u64 {
+        return Err(format!("archive entry {name} exceeds {limit} bytes"));
+    }
+    let mut buf = Vec::with_capacity(size as usize);
+    let read = reader
+        .take(size.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|error| format!("{name}: {error}"))?;
+    if read as u64 != size {
+        return Err(format!("archive entry {name} is truncated"));
+    }
+    Ok(buf)
+}
+
+fn stream_sha256<R: Read>(mut reader: R, size: u64, name: &str) -> Result<String, String> {
+    let mut limited = reader.by_ref().take(size.saturating_add(1));
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut total_read = 0_u64;
+    loop {
+        let n = limited
+            .read(&mut buf)
+            .map_err(|error| format!("{name}: {error}"))?;
+        if n == 0 {
+            break;
+        }
+        total_read = total_read.saturating_add(n as u64);
+        hasher.update(&buf[..n]);
+    }
+    if total_read != size {
+        return Err(format!("archive entry {name} is truncated"));
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+pub(crate) fn stream_verify_archive(path: &Path) -> Result<StreamedBundle, String> {
+    const MAX_STREAM_MANIFEST_BYTES: usize = 64 * 1024 * 1024;
+    const MAX_STREAM_SIGNATURE_BYTES: usize = 64 * 1024;
+    const MAX_STATE_BYTES: usize = 64 * 1024 * 1024;
+    const MAX_EVENTS_BYTES: usize = 128 * 1024 * 1024;
+
+    let file = open_regular_file_nofollow(path)?;
+    let decoder = MultiGzDecoder::new(file);
+    let mut archive = Archive::new(decoder);
+    let mut seen = BTreeSet::new();
+    let mut total = 0_u64;
+    let mut count = 0_usize;
+    let mut last = None;
+    let mut streamed = StreamedBundle::default();
+
+    for entry in archive.entries().map_err(|error| error.to_string())? {
+        count += 1;
+        validate_limits(count, 0, total)?;
+        let entry = entry.map_err(|error| error.to_string())?;
+        let entry_path = entry.path().map_err(|error| error.to_string())?;
+        validate_relative_path(&entry_path)?;
+        let name = entry_path.to_string_lossy().replace('\\', "/");
+        if !seen.insert(name.clone()) {
+            return Err(format!("duplicate archive entry {name}"));
+        }
+        let entry_type = entry.header().entry_type();
+        if !entry_type.is_dir() && !entry_type.is_file() {
+            return Err(format!(
+                "archive entry {name} is not a directory or regular file"
+            ));
+        }
+        let size = entry.header().size().map_err(|error| error.to_string())?;
+        validate_limits(count, size, total)?;
+        total = total
+            .checked_add(size)
+            .ok_or_else(|| "archive total size overflow".to_string())?;
+        if total > MAX_ARCHIVE_TOTAL_BYTES {
+            return Err("archive total size limit exceeded".into());
+        }
+        if entry_type.is_file() {
+            match name.as_str() {
+                "manifest.json" => {
+                    streamed.manifest_bytes =
+                        Some(read_bounded(entry, size, MAX_STREAM_MANIFEST_BYTES, &name)?);
+                }
+                gts_proof::BUNDLE_SIGNATURE_FILE => {
+                    streamed.signature_bytes = Some(read_bounded(
+                        entry,
+                        size,
+                        MAX_STREAM_SIGNATURE_BYTES,
+                        &name,
+                    )?);
+                }
+                "state/run.nexus" => {
+                    streamed.run_bytes = Some(read_bounded(entry, size, MAX_STATE_BYTES, &name)?);
+                }
+                "state/events.ndjson" => {
+                    streamed.events_bytes =
+                        Some(read_bounded(entry, size, MAX_EVENTS_BYTES, &name)?);
+                }
+                _ if name.starts_with("artifacts/sha256/") => {
+                    let hash_name = name.trim_start_matches("artifacts/sha256/").to_string();
+                    let actual = stream_sha256(entry, size, &name)?;
+                    streamed.artifact_hashes.insert(hash_name, actual);
+                }
+                _ if name.starts_with("workspace/.goodtime/artifacts/") => {
+                    let rel = name.trim_start_matches("workspace/").to_string();
+                    let bytes = read_bounded(entry, size, MAX_STATE_BYTES, &name)?;
+                    streamed.workspace_artifacts.insert(rel, bytes);
+                }
+                _ if name.starts_with("workspace/") => {
+                    let rel = name.trim_start_matches("workspace/").to_string();
+                    let actual = stream_sha256(entry, size, &name)?;
+                    streamed.workspace_hashes.insert(rel, actual);
+                }
+                _ => {
+                    let _ = stream_sha256(entry, size, &name)?;
+                }
+            }
+        }
+        last = Some(name);
+    }
+    if last.as_deref() != Some("manifest.json") {
+        return Err("archive manifest.json must be the final entry".into());
+    }
+    let mut decoder = archive.into_inner();
+    io::copy(&mut decoder, &mut ZeroOnly).map_err(|error| error.to_string())?;
+    Ok(streamed)
 }
 
 fn validate_relative_path(path: &Path) -> Result<(), String> {
