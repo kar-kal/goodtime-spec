@@ -39,6 +39,7 @@ review agent explicitly; OpenCode does not provide a built-in `review` agent.
 ```
 
 The plugin exposes `gts` tools through OpenCode Code Mode as `tools.gts.*`.
+Test declarations accept optional `timeout_secs`; the Rust default is 600 seconds.
 Evidence execution tools (`red`, `observe`, and `semantic_run`) are absent
 unless `allowEvidence` is explicitly true. Worker permissions deny edits to
 `.goodtime/`, prevent object workers from editing review reports, and prevent

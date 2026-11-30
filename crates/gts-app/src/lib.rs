@@ -70,6 +70,7 @@ pub struct NewTest {
     pub selector: Option<String>,
     pub external: bool,
     pub custom_argv: Vec<String>,
+    pub timeout_secs: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -671,6 +672,7 @@ impl App {
                 selector: new.selector,
                 external: new.external,
                 custom_argv: new.custom_argv,
+                timeout_secs: new.timeout_secs,
             };
             graph.tests.push(test.clone());
             Ok(test)

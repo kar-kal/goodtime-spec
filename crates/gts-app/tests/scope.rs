@@ -93,6 +93,7 @@ fn scope_change_that_removes_a_file_stales_observations() {
             selector: None,
             external: false,
             custom_argv: vec![],
+            timeout_secs: gts_model::DEFAULT_TEST_TIMEOUT_SECS,
         },
     )
     .unwrap();

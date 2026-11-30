@@ -120,6 +120,21 @@ gts policy set require-test-file false \
 Disabling a permission while existing bindings rely on it rejects the change
 atomically.
 
+## Test execution bounds
+
+Each test declares a positive timeout in seconds; omitted values default to 600.
+Set it when declaring a test:
+
+```bash
+gts test add --text "bounded integration test" --node N-001 \
+  --verifies FR-001 --runner custom --file tests/integration.py \
+  --custom-argv '["python3","-m","pytest","tests/integration.py"]' \
+  --timeout 120 --actor meta --actor-session meta-1
+```
+
+A timeout terminates the runner process tree and commits no red or observation
+evidence. Interactive cancellation is not yet part of the test execution API.
+
 ## Evidence scope
 
 Projects can narrow or extend evidence scope without overriding safety paths:

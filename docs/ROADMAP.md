@@ -75,10 +75,10 @@ sufficient; a second real platform is not an exit requirement.
 
 No-go: adding a platform requires changing workflow rules.
 
-## Gate 5 — Production hardening (next)
+## Gate 5 — Production hardening (in progress)
 
-- Self-host a real milestone through `gts` declarations, roles, evidence, review, delivery, and bundle export.
-- Bound ordinary test execution with timeout and cancellation.
+- Self-host a real milestone through `gts` declarations, roles, evidence, review, delivery, and bundle export (passed for Run 001-bounded-test-execution).
+- Bound ordinary test execution with timeout and process-tree cancellation (implemented; Windows runtime CI remains open).
 - Triage upstream dependency advisories and harden release packaging.
 - Extend durability evidence or explicitly retain the process-crash-only claim.
 - Add bundle signing, artifact retention, and compression/streaming where required by the threat model.

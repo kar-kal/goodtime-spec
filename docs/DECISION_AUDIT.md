@@ -35,6 +35,7 @@ separates what is proven now from what is merely intended.
 | Host protocol | bounded NDJSON JSON-RPC, duplicate-key rejection, version/capability fail-closed | PASS |
 | Broker | fake platform lifecycle, exact actor checks, operation replay, plugin-host EOF | PASS |
 | OpenCode adapter | policy-free TypeScript tools, real child lifecycle, exact operator approval/attestation, terminal revocation, local mock-provider live conformance | PASS |
+| Bounded test execution | per-test deadlines, bounded output, process-tree cleanup, zero-event timeout paths, CLI/broker/adapter propagation | PASS |
 
 ## Open risks
 
@@ -47,7 +48,8 @@ separates what is proven now from what is merely intended.
 | Artifact retention is unbounded | Evidence storage grows without garbage collection | retention and compaction policy |
 | Bundles are unsigned | Whole-bundle rewrite lacks an external trust anchor | signature or notarization support |
 | Bundle export copies full trees | Large repositories produce large bundles | compression or streaming export |
-| Test runners lack timeout/cancellation | A hung test can block the runtime; semantic gates are already bounded | bounded test execution and cancellation tests |
+| Windows runner runtime is not locally executed | Cross-compile and leader-exit/PID-death regression exist, but runtime behavior is unverified here | Windows CI execution |
+| Unix detached-before-observation residual | A daemon that detaches between snapshots can escape termination | sandbox or job supervisor if untrusted runners are supported |
 | Core lifecycle does not directly control OS processes | The OpenCode adapter delegates interruption to platform session APIs; additional backends may differ | backend-specific cancellation conformance as backends are added |
 
 ## Decisions not yet validated
@@ -60,8 +62,9 @@ These remain OPEN and must not be presented as existing capabilities.
 
 ## Next gate
 
-Gate 4 is complete under the revised acceptance: architecture-boundary tests,
-fake-platform broker contracts, and the OpenCode reference adapter with live
-mock-provider conformance. Gate 5 next focuses on production hardening, beginning
-with self-hosting and bounded test execution. Additional platforms, execution
-backends, and assurance providers remain optional future work.
+Gate 4 is complete under the revised acceptance. Gate 5's first milestone is
+also complete: Run 001-bounded-test-execution recorded RED/GREEN, independent
+review, mutation evidence, approval, successful check, and delivery through the
+native runtime. Gate 5 continues with Windows runtime CI, dependency triage,
+durability boundaries, and proof-bundle hardening. Additional platforms,
+execution backends, and assurance providers remain optional future work.

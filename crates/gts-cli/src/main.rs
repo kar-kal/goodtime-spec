@@ -1,8 +1,8 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use gts_app::{App, AppError, NewTest, PolicyKey};
 use gts_model::{
-    ActorIdentity, ActorRole, DeliveryDefinition, Event, Profile, RunKind, RunnerKind,
-    SemanticDisposition, Verdict,
+    ActorIdentity, ActorRole, DEFAULT_TEST_TIMEOUT_SECS, DeliveryDefinition, Event, Profile,
+    RunKind, RunnerKind, SemanticDisposition, Verdict,
 };
 use std::path::PathBuf;
 use std::time::Duration;
@@ -249,6 +249,8 @@ enum TestCommand {
         external: bool,
         #[arg(long)]
         custom_argv: Option<String>,
+        #[arg(long, default_value_t = DEFAULT_TEST_TIMEOUT_SECS)]
+        timeout: u64,
         #[command(flatten)]
         actor: ActorArgs,
     },
@@ -676,6 +678,7 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 selector,
                 external,
                 custom_argv,
+                timeout,
                 actor,
             } => {
                 let verifies = match verifies {
@@ -705,6 +708,7 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                             selector: selector.clone(),
                             external: *external,
                             custom_argv: custom,
+                            timeout_secs: *timeout,
                         },
                     )
                     .map_err(map_app)?;

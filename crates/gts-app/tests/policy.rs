@@ -37,6 +37,7 @@ fn test(runner: RunnerKind, file: Option<&str>, external: bool, argv: Vec<String
         selector: None,
         external,
         custom_argv: argv,
+        timeout_secs: gts_model::DEFAULT_TEST_TIMEOUT_SECS,
     }
 }
 

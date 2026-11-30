@@ -75,7 +75,8 @@ not evaluate workflow or evidence rules itself.
 `red`, `observe`, and `semantic.run` additionally require `app.evidence`.
 Other commands require only `app.commands` and their normal application actor
 permissions. Identical operation-id replays return the original response;
-payload mismatches are rejected.
+payload mismatches are rejected. `test.add` accepts optional positive
+`timeout_secs`; omitted values use the application default.
 
 A review command may include `report_sha256`. The adapter reads the report,
 supplies the exact SHA-256 digest, and `gts-app` verifies the bytes before

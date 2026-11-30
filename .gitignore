@@ -1,5 +1,7 @@
 /target/
 /.goodtime/
 /.goodtime.lock
+/dist/
+/reviews/
 *.log
 .DS_Store

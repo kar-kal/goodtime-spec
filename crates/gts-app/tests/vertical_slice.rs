@@ -77,6 +77,7 @@ class GroupingTest(unittest.TestCase):
             selector: None,
             external: false,
             custom_argv: vec![],
+            timeout_secs: gts_model::DEFAULT_TEST_TIMEOUT_SECS,
         },
     )
     .unwrap();

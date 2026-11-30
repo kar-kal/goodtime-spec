@@ -140,6 +140,15 @@ pub fn parse(input: &str) -> Result<RunGraph> {
                 custom_argv: parse_json_list(
                     optional(&fields, "custom_argv")?.unwrap_or_else(|| "[]".into()),
                 )?,
+                timeout_secs: optional(&fields, "timeout_secs")?
+                    .map(|value| {
+                        value.parse::<u64>().map_err(|_| NexusError::Parse {
+                            line,
+                            message: "timeout_secs must be an unsigned integer".into(),
+                        })
+                    })
+                    .transpose()?
+                    .unwrap_or(gts_model::DEFAULT_TEST_TIMEOUT_SECS),
             }),
             "gate" => gates.push(Gate {
                 id: required(&fields, "id")?,
@@ -279,6 +288,7 @@ pub fn serialize(graph: &RunGraph) -> Result<String> {
                     "custom_argv",
                     serde_json::to_string(&test.custom_argv).expect("argv serialization"),
                 ),
+                ("timeout_secs", test.timeout_secs.to_string()),
             ]),
         ));
     }
@@ -518,6 +528,27 @@ delivery final_artifacts=grouping.py global_acceptance="all scenarios pass" non_
         };
         let text = serialize(&graph).unwrap();
         assert_eq!(parse(&text).unwrap(), graph);
+    }
+
+    #[test]
+    fn test_timeout_defaults_and_roundtrips() {
+        let mut graph = sample();
+        assert_eq!(
+            graph.tests[0].timeout_secs,
+            gts_model::DEFAULT_TEST_TIMEOUT_SECS
+        );
+        graph.tests[0].timeout_secs = 3;
+        let text = serialize(&graph).unwrap();
+        assert!(text.contains("timeout_secs=\"3\""));
+        assert_eq!(parse(&text).unwrap(), graph);
+        graph.tests[0].timeout_secs = 0;
+        assert!(
+            graph
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("timeout_secs")
+        );
     }
 
     #[test]

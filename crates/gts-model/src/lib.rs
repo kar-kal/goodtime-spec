@@ -9,6 +9,7 @@ use std::fmt;
 pub const RUN_SCHEMA: &str = "goodtime-spec/run/v1";
 pub const EVENT_SCHEMA: &str = "goodtime-spec/events/v2";
 pub const PROJECTION_VERSION: &str = "1";
+pub const DEFAULT_TEST_TIMEOUT_SECS: u64 = 600;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {
@@ -209,6 +210,12 @@ pub struct TestDecl {
     pub selector: Option<String>,
     pub external: bool,
     pub custom_argv: Vec<String>,
+    #[serde(default = "default_test_timeout_secs")]
+    pub timeout_secs: u64,
+}
+
+fn default_test_timeout_secs() -> u64 {
+    DEFAULT_TEST_TIMEOUT_SECS
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -593,6 +600,12 @@ impl RunGraph {
             if test.text.trim().is_empty() || test.verifies.is_empty() {
                 return Err(ModelError::Invalid(format!(
                     "{} needs text and at least one verified requirement",
+                    test.id
+                )));
+            }
+            if test.timeout_secs == 0 {
+                return Err(ModelError::Invalid(format!(
+                    "{} timeout_secs must be positive",
                     test.id
                 )));
             }

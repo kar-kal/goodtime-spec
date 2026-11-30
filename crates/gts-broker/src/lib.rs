@@ -468,6 +468,11 @@ impl Broker {
                     selector: arg_opt_str(&args, "selector")?,
                     external: arg_bool_or(&args, "external", false)?,
                     custom_argv: arg_list_or_empty(&args, "custom_argv")?,
+                    timeout_secs: arg_u64_or(
+                        &args,
+                        "timeout_secs",
+                        gts_model::DEFAULT_TEST_TIMEOUT_SECS,
+                    )?,
                 },
             )?)?,
             "gate.add" => serde_json::to_value(self.app.add_gate(
@@ -813,6 +818,22 @@ mod tests {
             }),
         ));
         assert!(wrong.error.is_some());
+        let bounded = broker.handle(request(
+            4,
+            "app.invoke",
+            json!({
+                "actor": {"role":"meta","session":"meta-1"},
+                "command": "test.add",
+                "args": {
+                    "text":"bounded test",
+                    "verifies":["FR-001"],
+                    "runner":"unittest",
+                    "file":"tests/test_demo.py",
+                    "timeout_secs":17
+                }
+            }),
+        ));
+        assert_eq!(bounded.result.unwrap()["timeout_secs"], 17);
     }
 
     #[test]
