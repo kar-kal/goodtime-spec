@@ -23,10 +23,14 @@ test("OpenCode plugin dependency is patched and lockfile/install stay synchroniz
     packages: Record<string, { version?: string; dependencies?: Record<string, string> }>
   }
   const installed = JSON.parse(readFileSync(join(root, "node_modules/@opencode/plugin/package.json"), "utf8")) as { version: string }
+  const gaxios = JSON.parse(readFileSync(join(root, "node_modules/gaxios/package.json"), "utf8")) as { version: string }
+  const metadata = JSON.parse(readFileSync(join(root, "node_modules/gcp-metadata/package.json"), "utf8")) as { version: string }
   const declared = manifest.dependencies["@opencode/plugin"]
   assert.equal(lock.packages[""]?.dependencies?.["@opencode/plugin"], declared)
   assert.equal(lock.packages["node_modules/@opencode/plugin"]?.version, declared)
   assert.equal(installed.version, declared)
+  assert.equal(gaxios.version, "7.3.1")
+  assert.equal(metadata.version, "8.1.4")
   assert.ok(versionAtLeast(declared, [2, 4, 3]), "OpenCode plugin must include the 2.4.3 patch")
   assert.equal(manifest.overrides.gaxios, "7.3.1")
   assert.equal(manifest.overrides["gcp-metadata"], "8.1.4")
