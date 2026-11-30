@@ -14,9 +14,9 @@ const strings = { type: "array", items: { type: "string" } } as const
 const integer = { type: "integer" } as const
 
 const specs: ToolSpec[] = [
-  { name: "init", description: "Create a run.", properties: { name: string, kind: { type: "string", enum: ["code", "docs"] }, profile: { type: "string", enum: ["light", "standard", "strict"] } }, required: ["name"], command: "init" },
-  { name: "cycle_renewal_challenge", description: "Challenge renewal of a closed archived run.", properties: { name: string, kind: { type: "string", enum: ["code", "docs"] }, profile: { type: "string", enum: ["light", "standard", "strict"] } }, required: ["name"], command: "cycle.renewal.challenge" },
-  { name: "cycle_renew", description: "Renew a closed archived run with an exact capability.", properties: { name: string, kind: { type: "string", enum: ["code", "docs"] }, profile: { type: "string", enum: ["light", "standard", "strict"] }, capability: string, details: string }, required: ["name", "capability", "details"], command: "cycle.renew" },
+  { name: "init", description: "Create a run.", properties: { name: string, kind: { type: "string", enum: ["code", "docs", "research", "operation"] }, profile: { type: "string", enum: ["light", "standard", "strict"] } }, required: ["name"], command: "init" },
+  { name: "cycle_renewal_challenge", description: "Challenge renewal of a closed archived run.", properties: { name: string, kind: { type: "string", enum: ["code", "docs", "research", "operation"] }, profile: { type: "string", enum: ["light", "standard", "strict"] } }, required: ["name"], command: "cycle.renewal.challenge" },
+  { name: "cycle_renew", description: "Renew a closed archived run with an exact capability.", properties: { name: string, kind: { type: "string", enum: ["code", "docs", "research", "operation"] }, profile: { type: "string", enum: ["light", "standard", "strict"] }, capability: string, details: string }, required: ["name", "capability", "details"], command: "cycle.renew" },
   { name: "req_add", description: "Add a requirement.", properties: { text: string, priority: string }, required: ["text"], command: "requirement.add" },
   { name: "req_clarify", description: "Clarify a requirement.", properties: { id: string, question: string, answer: string }, required: ["id", "question", "answer"], command: "requirement.clarify" },
   { name: "scenario_add", description: "Add a scenario.", properties: { requirement: string, given: string, when: string, then: string }, required: ["requirement", "given", "when", "then"], command: "scenario.add" },
@@ -36,8 +36,15 @@ const specs: ToolSpec[] = [
   { name: "deliver", description: "Deliver the run.", properties: {}, required: [], command: "deliver" },
   { name: "status", description: "Read run status.", properties: {}, required: [], command: "status" },
   { name: "report", description: "Read evidence report.", properties: {}, required: [], command: "report" },
+  { name: "report_proof", description: "Read causal proof report.", properties: {}, required: [], command: "report.proof" },
   { name: "next", description: "Read next actions.", properties: {}, required: [], command: "next" },
   { name: "check", description: "Run the delivery gate.", properties: {}, required: [], command: "check" },
+  { name: "federate", description: "Attest a signed upstream Proof Bundle.", properties: { node: string, bundle: string, public_key: string }, required: ["node", "bundle", "public_key"], command: "federate" },
+  { name: "snapshot", description: "Attest an external research/preflight snapshot.", properties: { node: string, file: string, summary: string, collector_delegated: { type: "boolean" } }, required: ["node", "file", "summary"], command: "snapshot" },
+  { name: "effect_prepare", description: "Prepare an immutable high-risk effect plan.", properties: { node: string, argv: strings, rollback: string }, required: ["node", "argv", "rollback"], command: "effect.prepare" },
+  { name: "effect_execute", description: "Execute a prepared effect bound to an approved gate.", properties: { id: string, digest: string, gate: string, sandbox_delegated: { type: "boolean" } }, required: ["id", "digest", "gate"], command: "effect.execute" },
+  { name: "worktree_allocate", description: "Allocate an isolated git worktree for a worker.", properties: { node: string, session: string }, required: ["node", "session"], command: "worktree.allocate" },
+  { name: "worktree_reconcile", description: "Merge and clean up a worker worktree.", properties: { node: string, session: string }, required: ["node", "session"], command: "worktree.reconcile" },
 ]
 
 export class RuntimePool {
@@ -163,7 +170,7 @@ export async function registerTools(ctx: Context, options: RuntimeOptions): Prom
       } as Parameters<ToolEditor["add"]>[0])
     }
     for (const spec of specs) {
-      if (!options.allowEvidence && ["red", "observe", "semantic_run"].includes(spec.name)) continue
+      if (!options.allowEvidence && ["red", "observe", "semantic_run", "effect_execute"].includes(spec.name)) continue
       add(spec.name, spec.description, spec.properties, spec.required ?? [], (input, context) => executeApp(spec, input, context, ctx, pool, options))
     }
     add("host_spawn", "Spawn an object or review child.", { role: { type: "string", enum: ["object", "review"] }, task: string, node: string }, ["role", "task", "node"], (input, context) => executeHost("host_spawn", input, context, ctx, pool, options))

@@ -44,3 +44,4 @@
 | ADR-0040 | Risk-adaptive assurance escalation and proof-first causal reporting | accepted | PASS | fragility dual-review escalation and ProofReport tests; clippy | Impact-graph churn heuristics or reviewer identity attestation become required |
 | ADR-0041 | Isolated worktree sharding for parallel object workers | accepted | PASS | parallel worktree isolation, dirty-tree rejection, and reconcile tests; clippy | Remote container sharding or automated conflict resolution become required |
 | ADR-0042 | Native goodtime-spec skill and CLI contract verification | accepted | PASS | 47 live CLI commands checked, 3/3 skill contract tests, clippy | OpenCode adapter tool parity or external skill registry distribution |
+| ADR-0043 | Platform-delegated capabilities and OpenCode parity | accepted | PASS | 10/10 broker tests, sandbox/collector fail-closed, OpenCode typecheck + 14/14 tests | Streaming delegated sandbox callbacks or additional platform adapters |

@@ -16,6 +16,8 @@ pub const CAP_HOST_NOTIFICATIONS: &str = "host.notifications";
 pub const CAP_HOST_APPROVALS: &str = "host.approvals";
 pub const CAP_HOST_WORKTREE: &str = "host.worktree";
 pub const CAP_HOST_CAPABILITIES: &str = "host.capabilities";
+pub const CAP_HOST_SANDBOX: &str = "host.sandbox";
+pub const CAP_HOST_COLLECTOR: &str = "host.collector";
 pub const CAP_APP_COMMANDS: &str = "app.commands";
 pub const CAP_APP_EVIDENCE: &str = "app.evidence";
 
@@ -134,6 +136,8 @@ impl Broker {
                     CAP_HOST_APPROVALS,
                     CAP_HOST_WORKTREE,
                     CAP_HOST_CAPABILITIES,
+                    CAP_HOST_SANDBOX,
+                    CAP_HOST_COLLECTOR,
                     CAP_APP_COMMANDS,
                     CAP_APP_EVIDENCE
                 ],
@@ -390,6 +394,36 @@ impl Broker {
                 return *response;
             }
         }
+        if matches!(
+            params.command.as_str(),
+            "worktree.allocate" | "worktree.reconcile"
+        ) {
+            if let Err(response) = self.require(id, CAP_HOST_WORKTREE) {
+                return *response;
+            }
+        }
+        if params.command == "effect.execute"
+            && params
+                .args
+                .get("sandbox_delegated")
+                .and_then(Value::as_bool)
+                == Some(true)
+        {
+            if let Err(response) = self.require(id, CAP_HOST_SANDBOX) {
+                return *response;
+            }
+        }
+        if params.command == "snapshot"
+            && params
+                .args
+                .get("collector_delegated")
+                .and_then(Value::as_bool)
+                == Some(true)
+        {
+            if let Err(response) = self.require(id, CAP_HOST_COLLECTOR) {
+                return *response;
+            }
+        }
         self.app.set_operation_id(params.operation_id.clone());
         let result = self.invoke_app(&params.actor, &params.command, params.args);
         self.app.set_operation_id(None);
@@ -640,9 +674,44 @@ impl Broker {
             "deliver" => serde_json::to_value(self.app.deliver(actor)?)?,
             "status" => serde_json::to_value(self.app.status()?)?,
             "report" => serde_json::to_value(self.app.report()?)?,
+            "report.proof" => serde_json::to_value(self.app.proof_report()?)?,
             "next" => serde_json::to_value(self.app.next()?)?,
             "check" => serde_json::to_value(self.app.check()?)?,
             "doctor" => serde_json::to_value(self.app.doctor()?)?,
+            "federate" => serde_json::to_value(self.app.federate_bundle(
+                actor,
+                &arg_str(&args, "node")?,
+                std::path::Path::new(&arg_str(&args, "bundle")?),
+                std::path::Path::new(&arg_str(&args, "public_key")?),
+            )?)?,
+            "snapshot" => serde_json::to_value(self.app.attest_snapshot(
+                actor,
+                &arg_str(&args, "node")?,
+                &arg_str(&args, "file")?,
+                &arg_str(&args, "summary")?,
+            )?)?,
+            "effect.prepare" => serde_json::to_value(self.app.prepare_effect(
+                actor,
+                &arg_str(&args, "node")?,
+                arg_list(&args, "argv")?,
+                &arg_str(&args, "rollback")?,
+            )?)?,
+            "effect.execute" => serde_json::to_value(self.app.execute_effect(
+                actor,
+                &arg_str(&args, "id")?,
+                &arg_str(&args, "digest")?,
+                &arg_str(&args, "gate")?,
+            )?)?,
+            "worktree.allocate" => serde_json::to_value(self.app.allocate_worktree(
+                actor,
+                &arg_str(&args, "node")?,
+                &arg_str(&args, "session")?,
+            )?)?,
+            "worktree.reconcile" => serde_json::to_value(self.app.reconcile_worktree(
+                actor,
+                &arg_str(&args, "node")?,
+                &arg_str(&args, "session")?,
+            )?)?,
             _ => {
                 return Err(gts_app::AppError::Rejected(format!(
                     "unsupported app command: {command}"
@@ -1214,5 +1283,107 @@ mod tests {
 
         let revoked = broker.handle(request(3, "capability.revoke", json!({ "token": token })));
         assert!(revoked.error.is_none(), "{revoked:?}");
+    }
+
+    #[test]
+    fn sandbox_and_collector_delegation_fail_closed_and_routes_succeed() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::open(dir.path());
+        let meta = actor(ActorRole::Meta, "meta-1");
+        let operator = actor(ActorRole::Operator, "operator-1");
+        app.init("op", RunKind::Operation, Profile::Standard)
+            .unwrap();
+        app.add_requirement(&meta, "Op SHALL be gated", "P1")
+            .unwrap();
+        app.clarify_requirement(&meta, "FR-001", "What?", "Marker")
+            .unwrap();
+        app.add_scenario(&meta, "FR-001", "prepared", "approved", "executed")
+            .unwrap();
+        app.add_node(&meta, "Run op", vec!["FR-001".into()], None, vec![])
+            .unwrap();
+        app.add_gate(&meta, "N-001", "approval", "Approve op")
+            .unwrap();
+        app.approve(&operator, "G-001", "operator-1").unwrap();
+        std::fs::write(dir.path().join("preflight.json"), r#"{"ok":true}"#).unwrap();
+
+        let mut broker = Broker::new(app);
+        init(&mut broker, &[CAP_APP_COMMANDS]);
+
+        // Delegated collector fails closed without CAP_HOST_COLLECTOR.
+        let denied_collect = broker.handle(request(
+            2,
+            "app.invoke",
+            json!({
+                "actor": {"role":"meta","session":"meta-1"},
+                "command": "snapshot",
+                "args": {"node":"N-001","file":"preflight.json","summary":"preflight","collector_delegated":true}
+            }),
+        ));
+        assert_eq!(denied_collect.error.unwrap().code, -32003);
+
+        // Prepare effect works with CAP_APP_COMMANDS.
+        let prep = broker.handle(request(
+            3,
+            "app.invoke",
+            json!({
+                "actor": {"role":"meta","session":"meta-1"},
+                "command": "effect.prepare",
+                "args": {"node":"N-001","argv":["sh","-c","true"],"rollback":"noop"}
+            }),
+        ));
+        assert!(prep.error.is_none(), "{prep:?}");
+        let prep_res = prep.result.unwrap();
+        let eff_id = prep_res["id"].as_str().unwrap().to_string();
+        let digest = prep_res["effect_sha256"].as_str().unwrap().to_string();
+
+        // Delegated sandbox fails closed without CAP_HOST_SANDBOX.
+        let denied_sandbox = broker.handle(request(
+            4,
+            "app.invoke",
+            json!({
+                "actor": {"role":"operator","session":"operator-1"},
+                "command": "effect.execute",
+                "args": {"id": eff_id, "digest": digest, "gate":"G-001", "sandbox_delegated":true}
+            }),
+        ));
+        assert_eq!(denied_sandbox.error.unwrap().code, -32003);
+
+        // With CAP_HOST_SANDBOX + CAP_HOST_COLLECTOR negotiated, both succeed.
+        let mut broker = Broker::new(App::open(dir.path()));
+        init(
+            &mut broker,
+            &[CAP_APP_COMMANDS, CAP_HOST_SANDBOX, CAP_HOST_COLLECTOR],
+        );
+        let snap = broker.handle(request(
+            2,
+            "app.invoke",
+            json!({
+                "actor": {"role":"meta","session":"meta-1"},
+                "command": "snapshot",
+                "args": {"node":"N-001","file":"preflight.json","summary":"preflight","collector_delegated":true}
+            }),
+        ));
+        assert!(snap.error.is_none(), "{snap:?}");
+        let exec = broker.handle(request(
+            3,
+            "app.invoke",
+            json!({
+                "actor": {"role":"operator","session":"operator-1"},
+                "command": "effect.execute",
+                "args": {"id": eff_id, "digest": digest, "gate":"G-001", "sandbox_delegated":true}
+            }),
+        ));
+        assert!(exec.error.is_none(), "{exec:?}");
+        let proof = broker.handle(request(
+            4,
+            "app.invoke",
+            json!({
+                "actor": {"role":"meta","session":"meta-1"},
+                "command": "report.proof",
+                "args": {}
+            }),
+        ));
+        assert!(proof.error.is_none(), "{proof:?}");
+        assert_eq!(proof.result.unwrap()["effects"][0]["id"], "EFF-001");
     }
 }
