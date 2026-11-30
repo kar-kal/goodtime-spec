@@ -863,6 +863,7 @@ pub fn assess(
         BTreeMap::new();
     let mut approvals = BTreeSet::new();
     let mut needs_plan_revision = false;
+    let mut latest_snapshot: Option<(&str, &str, &str)> = None;
 
     for event in &events.events {
         match &event.body {
@@ -911,6 +912,19 @@ pub fn assess(
             }
             EventBody::EscalationResolved { .. } => needs_plan_revision = true,
             EventBody::PlanRevised { .. } => needs_plan_revision = false,
+            EventBody::SnapshotAttested {
+                subject_kind: gts_model::EvidenceSubjectKind::ExternalSnapshot,
+                snapshot_path,
+                snapshot_sha256,
+                tree_sha256,
+                ..
+            } => {
+                latest_snapshot = Some((
+                    snapshot_path.as_str(),
+                    snapshot_sha256.as_str(),
+                    tree_sha256.as_str(),
+                ));
+            }
             _ => {}
         }
     }
@@ -1038,94 +1052,134 @@ pub fn assess(
         }
     }
 
-    let required_kind = match graph.run.kind {
-        gts_model::RunKind::Code => SemanticKind::Mutation,
-        gts_model::RunKind::Docs => SemanticKind::Exemption,
+    if graph.run.kind == gts_model::RunKind::Operation && graph.gates.is_empty() {
+        failures.push(rule(
+            "R17",
+            "operation run requires at least one declared approval gate",
+        ));
+    }
+
+    let snapshot_valid = match latest_snapshot {
+        Some((snapshot_path, snapshot_sha256, snap_tree)) => {
+            if snap_tree != tree.tree_sha256 {
+                Err(rule("R16", "external snapshot evidence is stale"))
+            } else if file_hash(root, snapshot_path).ok().as_deref() != Some(snapshot_sha256) {
+                Err(rule("R16", "external snapshot file changed or missing"))
+            } else {
+                Ok(true)
+            }
+        }
+        None => Ok(false),
     };
-    for requirement in &graph.requirements {
-        let latest = events.events.iter().rev().find(|event| {
-            matches!(
-                &event.body,
-                EventBody::Semantic { frs, .. } if frs.contains(&requirement.id)
-            )
-        });
-        let Some(event) = latest else {
-            failures.push(rule(
-                "R16",
-                format!("{} has no current semantic evidence", requirement.id),
-            ));
-            continue;
-        };
-        let EventBody::Semantic {
-            provider,
-            kind,
-            frs,
-            tree_sha256,
-            report_sha256,
-            report,
-            ..
-        } = &event.body
-        else {
-            continue;
-        };
-        if *kind != required_kind {
-            failures.push(rule("R16", "semantic kind does not match run kind"));
-        } else if *tree_sha256 != tree.tree_sha256 {
-            failures.push(rule("R16", "semantic evidence is stale"));
-        } else if *kind == SemanticKind::Mutation {
-            match read_evidence_artifact(root, report, report_sha256) {
-                Err(error) => {
-                    failures.push(rule("R16", format!("semantic report unreadable: {error}")))
-                }
-                Ok(bytes) => match serde_json::from_slice::<SemanticReportFile>(&bytes) {
+
+    let required_kind = match graph.run.kind {
+        gts_model::RunKind::Code => Some(SemanticKind::Mutation),
+        gts_model::RunKind::Docs => Some(SemanticKind::Exemption),
+        gts_model::RunKind::Research => match &snapshot_valid {
+            Ok(true) => None,
+            Ok(false) => Some(SemanticKind::Exemption),
+            Err(failure) => {
+                failures.push(failure.clone());
+                None
+            }
+        },
+        gts_model::RunKind::Operation => {
+            match &snapshot_valid {
+                Ok(true) => {}
+                Ok(false) => failures.push(rule(
+                    "R16",
+                    "operation run has no external preflight snapshot",
+                )),
+                Err(failure) => failures.push(failure.clone()),
+            }
+            None
+        }
+    };
+    if let Some(required_kind) = required_kind {
+        for requirement in &graph.requirements {
+            let latest = events.events.iter().rev().find(|event| {
+                matches!(
+                    &event.body,
+                    EventBody::Semantic { frs, .. } if frs.contains(&requirement.id)
+                )
+            });
+            let Some(event) = latest else {
+                failures.push(rule(
+                    "R16",
+                    format!("{} has no current semantic evidence", requirement.id),
+                ));
+                continue;
+            };
+            let EventBody::Semantic {
+                provider,
+                kind,
+                frs,
+                tree_sha256,
+                report_sha256,
+                report,
+                ..
+            } = &event.body
+            else {
+                continue;
+            };
+            if *kind != required_kind {
+                failures.push(rule("R16", "semantic kind does not match run kind"));
+            } else if *tree_sha256 != tree.tree_sha256 {
+                failures.push(rule("R16", "semantic evidence is stale"));
+            } else if *kind == SemanticKind::Mutation {
+                match read_evidence_artifact(root, report, report_sha256) {
                     Err(error) => {
-                        failures.push(rule("R16", format!("semantic report malformed: {error}")))
+                        failures.push(rule("R16", format!("semantic report unreadable: {error}")))
                     }
-                    Ok(parsed) if parsed.frs != *frs => {
-                        failures.push(rule("R16", "semantic report requirements changed"));
-                    }
-                    Ok(parsed) => {
-                        for mutant in &parsed.mutants {
-                            match mutant.status.as_str() {
-                                "killed" => {}
-                                "survived" => {
-                                    let review = dispositions
-                                        .get(&(provider.clone(), mutant.mutant.clone()));
-                                    match review {
-                                        Some((disposition, review_tree))
-                                            if matches!(
-                                                disposition,
-                                                SemanticDisposition::Equivalent
-                                                    | SemanticDisposition::Accepted
-                                            ) && review_tree == tree_sha256 => {}
-                                        Some(_) => failures.push(rule(
-                                            "R16",
-                                            format!(
-                                                "{} has a blocking survivor disposition",
-                                                mutant.mutant
-                                            ),
-                                        )),
-                                        None => failures.push(rule(
-                                            "R16",
-                                            format!(
-                                                "{} has no survivor disposition",
-                                                mutant.mutant
-                                            ),
-                                        )),
+                    Ok(bytes) => match serde_json::from_slice::<SemanticReportFile>(&bytes) {
+                        Err(error) => failures
+                            .push(rule("R16", format!("semantic report malformed: {error}"))),
+                        Ok(parsed) if parsed.frs != *frs => {
+                            failures.push(rule("R16", "semantic report requirements changed"));
+                        }
+                        Ok(parsed) => {
+                            for mutant in &parsed.mutants {
+                                match mutant.status.as_str() {
+                                    "killed" => {}
+                                    "survived" => {
+                                        let review = dispositions
+                                            .get(&(provider.clone(), mutant.mutant.clone()));
+                                        match review {
+                                            Some((disposition, review_tree))
+                                                if matches!(
+                                                    disposition,
+                                                    SemanticDisposition::Equivalent
+                                                        | SemanticDisposition::Accepted
+                                                ) && review_tree == tree_sha256 => {}
+                                            Some(_) => failures.push(rule(
+                                                "R16",
+                                                format!(
+                                                    "{} has a blocking survivor disposition",
+                                                    mutant.mutant
+                                                ),
+                                            )),
+                                            None => failures.push(rule(
+                                                "R16",
+                                                format!(
+                                                    "{} has no survivor disposition",
+                                                    mutant.mutant
+                                                ),
+                                            )),
+                                        }
                                     }
+                                    "no_tests" | "other" => failures.push(rule(
+                                        "R16",
+                                        format!("{} cannot be reviewed away", mutant.mutant),
+                                    )),
+                                    _ => failures.push(rule(
+                                        "R16",
+                                        format!("{} has invalid status", mutant.mutant),
+                                    )),
                                 }
-                                "no_tests" | "other" => failures.push(rule(
-                                    "R16",
-                                    format!("{} cannot be reviewed away", mutant.mutant),
-                                )),
-                                _ => failures.push(rule(
-                                    "R16",
-                                    format!("{} has invalid status", mutant.mutant),
-                                )),
                             }
                         }
-                    }
-                },
+                    },
+                }
             }
         }
     }
@@ -1246,7 +1300,9 @@ fn semantic_assessments(
     }
     let required_kind = match graph.run.kind {
         gts_model::RunKind::Code => SemanticKind::Mutation,
-        gts_model::RunKind::Docs => SemanticKind::Exemption,
+        gts_model::RunKind::Docs | gts_model::RunKind::Research | gts_model::RunKind::Operation => {
+            SemanticKind::Exemption
+        }
     };
     let mut out = Vec::new();
     for (provider, body) in latest {

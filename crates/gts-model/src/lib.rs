@@ -24,6 +24,8 @@ pub type Result<T> = std::result::Result<T, ModelError>;
 pub enum RunKind {
     Code,
     Docs,
+    Research,
+    Operation,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +34,14 @@ pub enum Profile {
     Light,
     Standard,
     Strict,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceSubjectKind {
+    WorkspaceTree,
+    ExternalSnapshot,
+    FederatedBundle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -350,6 +360,26 @@ pub enum EventBody {
         trash_path: Option<String>,
     },
     DeclarationMutated {
+        summary: String,
+    },
+    FederatedAttested {
+        node: String,
+        round: u32,
+        subject_kind: EvidenceSubjectKind,
+        subject_run_id: String,
+        bundle_sha256: String,
+        manifest_sha256: String,
+        merkle_root: String,
+        public_key_sha256: String,
+        tree_sha256: String,
+    },
+    SnapshotAttested {
+        node: String,
+        round: u32,
+        subject_kind: EvidenceSubjectKind,
+        snapshot_path: String,
+        snapshot_sha256: String,
+        tree_sha256: String,
         summary: String,
     },
     Delivered,

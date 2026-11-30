@@ -307,7 +307,9 @@ pub fn project(
             | EventBody::SemanticReviewed { .. }
             | EventBody::Approved { .. }
             | EventBody::DeclarationMutated { .. }
-            | EventBody::ArtifactsPruned { .. } => {}
+            | EventBody::ArtifactsPruned { .. }
+            | EventBody::FederatedAttested { .. }
+            | EventBody::SnapshotAttested { .. } => {}
         }
     }
 

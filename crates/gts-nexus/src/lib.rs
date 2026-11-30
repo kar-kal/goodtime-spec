@@ -70,13 +70,17 @@ pub fn parse(input: &str) -> Result<RunGraph> {
                 run = Some(Run {
                     id: required(&fields, "id")?,
                     name: required(&fields, "name")?,
-                    kind: parse_enum(
-                        required(&fields, "kind")?,
-                        "code",
-                        RunKind::Code,
-                        "docs",
-                        RunKind::Docs,
-                    )?,
+                    kind: match required(&fields, "kind")?.as_str() {
+                        "code" => RunKind::Code,
+                        "docs" => RunKind::Docs,
+                        "research" => RunKind::Research,
+                        "operation" => RunKind::Operation,
+                        other => {
+                            return Err(NexusError::Model(gts_model::ModelError::Invalid(
+                                format!("unknown run kind {other}"),
+                            )));
+                        }
+                    },
                     profile: parse_profile(required(&fields, "profile")?)?,
                     workspace: required(&fields, "workspace")?,
                     created: required(&fields, "created")?,
@@ -407,23 +411,6 @@ fn parse_json_list(value: String) -> Result<Vec<String>> {
         .iter()
         .map(|item| item.as_str().unwrap().to_string())
         .collect())
-}
-
-fn parse_enum<T: Copy>(
-    value: String,
-    first: &str,
-    first_value: T,
-    second: &str,
-    second_value: T,
-) -> Result<T> {
-    match value.as_str() {
-        value if value == first => Ok(first_value),
-        value if value == second => Ok(second_value),
-        _ => Err(NexusError::Parse {
-            line: 0,
-            message: format!("expected {first} or {second}, got {value}"),
-        }),
-    }
 }
 
 fn parse_profile(value: String) -> Result<gts_model::Profile> {

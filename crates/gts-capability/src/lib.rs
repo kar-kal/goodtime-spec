@@ -23,6 +23,8 @@ pub enum Action {
     CloseCycle,
     RenewCycle,
     PruneArtifacts,
+    Federate,
+    AttestSnapshot,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +41,8 @@ pub enum CapabilityKind {
     CycleClose,
     CycleRenewal,
     ArtifactPrune,
+    Federate,
+    AttestSnapshot,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,7 +84,7 @@ pub fn authorize(
         }
         Action::StartWork | Action::ProduceWork => actor.role == ActorRole::Object,
         Action::Review => actor.role == ActorRole::Review,
-        Action::Observe | Action::Semantic => {
+        Action::Observe | Action::Semantic | Action::Federate | Action::AttestSnapshot => {
             matches!(
                 actor.role,
                 ActorRole::Review | ActorRole::Operator | ActorRole::Meta

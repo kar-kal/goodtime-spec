@@ -71,6 +71,28 @@ enum Command {
         #[arg(long)]
         public_key: Option<PathBuf>,
     },
+    Federate {
+        node: String,
+        #[arg(long)]
+        bundle: PathBuf,
+        #[arg(long)]
+        public_key: PathBuf,
+        #[arg(long)]
+        capability: Option<String>,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+    Snapshot {
+        node: String,
+        #[arg(long)]
+        file: String,
+        #[arg(long)]
+        summary: String,
+        #[arg(long)]
+        capability: Option<String>,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
     Req {
         #[command(subcommand)]
         command: ReqCommand,
@@ -538,12 +560,16 @@ impl From<RoleArg> for ActorRole {
 enum KindArg {
     Code,
     Docs,
+    Research,
+    Operation,
 }
 impl From<KindArg> for RunKind {
     fn from(value: KindArg) -> Self {
         match value {
             KindArg::Code => Self::Code,
             KindArg::Docs => Self::Docs,
+            KindArg::Research => Self::Research,
+            KindArg::Operation => Self::Operation,
         }
     }
 }
@@ -766,6 +792,42 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                     message: String::new(),
                 });
             }
+        }
+        Command::Federate {
+            node,
+            bundle,
+            public_key,
+            capability,
+            actor,
+        } => {
+            let report = if let Some(token) = capability {
+                app.federate_bundle_with_capability(
+                    &actor.identity(),
+                    node,
+                    bundle,
+                    public_key,
+                    token,
+                )
+            } else {
+                app.federate_bundle(&actor.identity(), node, bundle, public_key)
+            }
+            .map_err(map_app)?;
+            emit(cli.json, &report)?;
+        }
+        Command::Snapshot {
+            node,
+            file,
+            summary,
+            capability,
+            actor,
+        } => {
+            let report = if let Some(token) = capability {
+                app.attest_snapshot_with_capability(&actor.identity(), node, file, summary, token)
+            } else {
+                app.attest_snapshot(&actor.identity(), node, file, summary)
+            }
+            .map_err(map_app)?;
+            emit(cli.json, &report)?;
         }
         Command::Req { command } => match command {
             ReqCommand::Add {

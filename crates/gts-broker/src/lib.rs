@@ -655,6 +655,8 @@ fn parse_kind(value: &str) -> Result<gts_model::RunKind, gts_app::AppError> {
     match value {
         "code" => Ok(gts_model::RunKind::Code),
         "docs" => Ok(gts_model::RunKind::Docs),
+        "research" => Ok(gts_model::RunKind::Research),
+        "operation" => Ok(gts_model::RunKind::Operation),
         _ => Err(gts_app::AppError::Rejected(
             "kind must be code or docs".into(),
         )),
