@@ -319,6 +319,26 @@ model calls):
 npm --prefix adapters/opencode run test:live
 ```
 
+## Release candidates
+
+Build a deterministic release candidate (Python 3.11+):
+
+```bash
+make release
+# or
+python3 tools/release.py --output dist/release
+```
+
+Each candidate contains the binary, README, licenses, a normalized tar.gz or
+zip archive, `SHA256SUMS`, `release-manifest.json`, and a CycloneDX-shaped
+`sbom.json` covering locked Cargo and npm dependencies. Use
+`--bundle dist/proof.tar.gz --public-key verifying.pem` to include an existing
+signed verification Bundle.
+
+The release workflow is manual-only and uploads artifacts without creating a
+release or publishing packages. Reproducible binary builds and release signing
+remain separate hardening work.
+
 ## Decision governance
 
 Architecture choices are recorded as falsifiable ADRs under `docs/adr/`. Each

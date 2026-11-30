@@ -41,6 +41,7 @@ separates what is proven now from what is merely intended.
 | Bundle signatures | explicit Ed25519 sidecar over canonical manifest; external SPKI trust; wrong/missing key and tamper rejection; CLI smoke | PASS |
 | Artifact retention | exact signed-bundle/archive binding; current/shared protection; atomic trash/event GC; checkpoint/restore fault matrix | PASS |
 | Compressed bundles | deterministic streaming tar.gz; bounded safe extraction; multi-member corruption rejection; signed archive repack | PASS |
+| Release packaging | normalized tar/zip, exact SHA256SUMS/manifest, 413-component SBOM, optional evidence, manual upload-only CI | PASS |
 
 ## Open risks
 
@@ -53,6 +54,10 @@ separates what is proven now from what is merely intended.
 | Archived evidence reclamation requires external signed bundles and operator cleanup of crash-left trash | Automatic archival retention is intentionally not implicit | remote retention or automatic trash recovery |
 | Bundle signing key lifecycle is external | Compromised private keys remain trusted until out-of-band revocation | key rotation/revocation or hardware-backed signing |
 | Archive verification needs temporary extraction space | Untrusted archives are bounded but can require up to 8 GiB temporarily | direct streaming verification if required |
+| Release trust fields are caller-overridable | `--commit`, `--tree`, and `--target` can be supplied explicitly; dirty-tree rejection is the default but the values are not cryptographically bound | sign release manifest or bind it to a signed source Bundle |
+| Release SBOM is CycloneDX-shaped, not schema-validated | Consumers cannot assume formal schema conformance yet | add a schema validator/test in release hardening |
+| Release failure may leave a partial dist directory | Re-running requires manual cleanup | staged temp directory plus atomic rename |
+| Release workflow matrix test does not assert `runs-on: matrix.os` | A single-OS runs-on regression is not caught by the contract test | parse and assert runs-on and matrix linkage |
 | Windows runner runtime is not locally executed | Cross-compile and leader-exit/PID-death regression exist, but runtime behavior is unverified here | Windows CI execution |
 | Unix detached-before-observation residual | A daemon that detaches between snapshots can escape termination | sandbox or job supervisor if untrusted runners are supported |
 | OpenCode upstream npm dependency chain | 21 moderate package findings from two advisories remain without compatible npm fixes | upstream patch plus adapter typecheck/unit/live regression |
@@ -80,6 +85,8 @@ nine-checkpoint I/O fault matrix with exact graph/event recovery and bounded
 durability claims. Run 005 adds explicit Ed25519 bundle signing with external
 key trust and release CLI smoke coverage. Run 006 adds bundle-backed artifact
 retention and deterministic streaming tar.gz bundles with bounded safe
-verification. Gate 5 continues with Windows runtime CI, power-loss boundaries,
-release packaging, and optional remote retention. Additional platforms,
-execution backends, and assurance providers remain optional future work.
+verification. Run 007 adds deterministic release candidates with checksums,
+manifests, SBOM, optional evidence binding, and a manual upload-only workflow.
+Gate 5 continues with Windows runtime CI, power-loss boundaries, release
+signing, and optional remote retention. Additional platforms, execution
+backends, and assurance providers remain optional future work.

@@ -1,0 +1,89 @@
+from pathlib import Path
+import re
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def parse_steps(text: str) -> list[dict[str, str]]:
+    marker = "    steps:\n"
+    if marker not in text:
+        raise AssertionError("workflow has no steps block")
+    body = "\n" + text.split(marker, 1)[1]
+    steps = []
+    for block in body.split("\n      - "):
+        if not block.strip():
+            continue
+        step = {}
+        for line in block.splitlines():
+            match = re.match(r"\s*([A-Za-z0-9_-]+):\s*(.*)$", line)
+            if match and match.group(2):
+                step.setdefault(match.group(1), match.group(2).strip().strip('"'))
+        steps.append(step)
+    return steps
+
+
+class ReleaseWorkflowTests(unittest.TestCase):
+    def test_workflow_is_manual_verify_then_package_upload_only(self):
+        text = (ROOT / ".github/workflows/release.yml").read_text()
+        triggers = text.split("on:", 1)[1].split("permissions:", 1)[0]
+        self.assertEqual(
+            [line.strip() for line in triggers.splitlines() if line.strip()],
+            ["workflow_dispatch:"],
+        )
+        permissions = text.split("permissions:", 1)[1].split("jobs:", 1)[0]
+        self.assertEqual(
+            [line.strip() for line in permissions.splitlines() if line.strip()],
+            ["contents: read"],
+        )
+        for os_name in ("ubuntu-latest", "macos-latest", "windows-latest"):
+            self.assertIn(os_name, text)
+        self.assertEqual(text.count("actions/upload-artifact"), 1)
+
+        steps = parse_steps(text)
+        self.assertEqual(len(steps), 7)
+        actions = [step.get("uses") for step in steps if step.get("uses")]
+        self.assertEqual(
+            actions,
+            [
+                "actions/checkout@v4",
+                "dtolnay/rust-toolchain@stable",
+                "actions/setup-python@v5",
+                "actions/setup-node@v4",
+                "actions/upload-artifact@v4",
+            ],
+        )
+        self.assertEqual(
+            [step.get("name") for step in steps if step.get("name")],
+            ["Verify", "Build release candidate", "Upload release candidate"],
+        )
+        verify, build, upload = steps[-3:]
+        self.assertEqual(verify.get("run"), "./tools/verify.sh")
+        self.assertEqual(verify.get("shell"), "bash")
+        self.assertEqual(
+            build.get("run"),
+            "python3 tools/release.py --output dist/release",
+        )
+        self.assertEqual(build.get("shell"), "bash")
+        self.assertEqual(upload.get("uses"), "actions/upload-artifact@v4")
+        self.assertEqual(upload.get("path"), "dist/release/**/*")
+        self.assertEqual(upload.get("if-no-files-found"), "error")
+
+        normalized = re.sub(r"\s+", " ", text.lower())
+        for forbidden in (
+            "push:",
+            "pull_request:",
+            "contents: write",
+            "id-token: write",
+            "gh release",
+            "release-action",
+            "cargo publish",
+            "npm publish",
+            "git push",
+            "deploy",
+        ):
+            self.assertNotIn(forbidden, normalized)
+
+
+if __name__ == "__main__":
+    unittest.main()

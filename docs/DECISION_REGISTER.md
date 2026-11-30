@@ -35,3 +35,4 @@
 | ADR-0031 | Explicit Ed25519 signing for export bundles | accepted | PASS | app/CLI tamper and key-binding tests; release CLI smoke; full verification | Key rotation, revocation, or non-local bundle verification becomes required |
 | ADR-0032 | Bundle-backed evidence artifact retention | accepted | PASS | exact archive/bundle binding; GC fault matrix; retention safety tests; full verification | Remote retention or automatic trash recovery becomes required |
 | ADR-0033 | Streaming compressed verification bundles | accepted | PASS | deterministic tar.gz roundtrip; safe extraction/tamper tests; CLI smoke; full verification | Extraction limits or streaming verification become insufficient |
+| ADR-0034 | Deterministic release candidates with checksums and SBOM | accepted | PASS | deterministic tar/zip and SHA256SUMS tests; 413-component SBOM; real RC smoke; full verification | Reproducible builds, registry publication, or code signing become required |
