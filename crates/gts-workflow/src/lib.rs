@@ -311,7 +311,9 @@ pub fn project(
             | EventBody::FederatedAttested { .. }
             | EventBody::SnapshotAttested { .. }
             | EventBody::EffectPrepared { .. }
-            | EventBody::EffectExecuted { .. } => {}
+            | EventBody::EffectExecuted { .. }
+            | EventBody::WorktreeAssigned { .. }
+            | EventBody::WorktreeReconciled { .. } => {}
         }
     }
 

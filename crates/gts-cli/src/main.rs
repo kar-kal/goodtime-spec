@@ -97,6 +97,10 @@ enum Command {
         #[command(subcommand)]
         command: EffectCommand,
     },
+    Worktree {
+        #[command(subcommand)]
+        command: WorktreeCommand,
+    },
     Req {
         #[command(subcommand)]
         command: ReqCommand,
@@ -369,6 +373,24 @@ enum EffectCommand {
         gate: String,
         #[arg(long)]
         capability: Option<String>,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum WorktreeCommand {
+    Allocate {
+        node: String,
+        #[arg(long)]
+        session: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+    Reconcile {
+        node: String,
+        #[arg(long)]
+        session: String,
         #[command(flatten)]
         actor: ActorArgs,
     },
@@ -890,6 +912,28 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                     app.execute_effect(&actor.identity(), id, digest, gate)
                 }
                 .map_err(map_app)?;
+                emit(cli.json, &report)?;
+            }
+        },
+        Command::Worktree { command } => match command {
+            WorktreeCommand::Allocate {
+                node,
+                session,
+                actor,
+            } => {
+                let report = app
+                    .allocate_worktree(&actor.identity(), node, session)
+                    .map_err(map_app)?;
+                emit(cli.json, &report)?;
+            }
+            WorktreeCommand::Reconcile {
+                node,
+                session,
+                actor,
+            } => {
+                let report = app
+                    .reconcile_worktree(&actor.identity(), node, session)
+                    .map_err(map_app)?;
                 emit(cli.json, &report)?;
             }
         },

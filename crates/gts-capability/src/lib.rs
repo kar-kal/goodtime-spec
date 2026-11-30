@@ -32,6 +32,7 @@ pub enum Action {
     AttestSnapshot,
     PrepareEffect,
     ExecuteEffect,
+    ManageWorktree,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,7 +118,8 @@ pub fn authorize(
         | Action::RevisePlan
         | Action::CloseCycle
         | Action::RenewCycle
-        | Action::PruneArtifacts => matches!(actor.role, ActorRole::Meta | ActorRole::Operator),
+        | Action::PruneArtifacts
+        | Action::ManageWorktree => matches!(actor.role, ActorRole::Meta | ActorRole::Operator),
     };
     if allowed {
         Ok(())

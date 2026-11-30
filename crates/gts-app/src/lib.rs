@@ -9,6 +9,7 @@ mod effect;
 mod evidence;
 mod lifecycle;
 mod workflow;
+mod worktree;
 
 pub(crate) use bundle::open_regular_file_nofollow;
 
@@ -209,6 +210,24 @@ pub struct EffectExecutionReport {
     pub gate: String,
     pub exit_code: i32,
     pub output_sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorktreeReport {
+    pub node: String,
+    pub session: String,
+    pub path: String,
+    pub branch: String,
+    pub base_commit: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorktreeReconcileReport {
+    pub node: String,
+    pub session: String,
+    pub path: String,
+    pub merged_commit: String,
+    pub tree_sha256: String,
 }
 
 #[derive(Debug, Clone, Serialize)]

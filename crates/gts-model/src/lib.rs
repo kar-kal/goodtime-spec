@@ -397,6 +397,20 @@ pub enum EventBody {
         exit_code: i32,
         output_sha256: String,
     },
+    WorktreeAssigned {
+        node: String,
+        session: String,
+        path: String,
+        branch: String,
+        base_commit: String,
+    },
+    WorktreeReconciled {
+        node: String,
+        session: String,
+        path: String,
+        merged_commit: String,
+        tree_sha256: String,
+    },
     Delivered,
 }
 
