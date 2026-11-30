@@ -41,4 +41,8 @@ rejected rather than silently reinterpreted.
 
 The store has environment-controlled crash points after journal, run, and event
 writes and after journal removal. A child-process test matrix verifies recovery
-at each point. This proves process-exit durability, not sudden power-loss safety.
+at each point. A separate I/O-checkpoint matrix returns errors before and after
+writes/removal and before final directory sync, then verifies exact old or
+complete new graph/event state with no journal or temporary-file debris. These
+checks prove process-exit and synchronous checkpoint-error behavior, not
+sudden power-loss safety.

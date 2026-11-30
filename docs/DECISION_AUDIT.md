@@ -37,6 +37,7 @@ separates what is proven now from what is merely intended.
 | OpenCode adapter | policy-free TypeScript tools, real child lifecycle, exact operator approval/attestation, terminal revocation, local mock-provider live conformance | PASS |
 | Bounded test execution | per-test deadlines, bounded output, process-tree cleanup, zero-event timeout paths, CLI/broker/adapter propagation | PASS |
 | Cycle renewal | explicit actor-bound capability, exact archive binding, symlink rejection, unique archives, conflict-safe close, real 003 renewal | PASS |
+| Store checkpoint I/O faults | nine helper-process checkpoints; exact old/new graph and event recovery; journal/temp cleanup; full verification | PASS |
 
 ## Open risks
 
@@ -45,7 +46,7 @@ separates what is proven now from what is merely intended.
 | Capability tokens are process-local | Explicit adapter tokens do not survive process replacement | durable grant broker in a later platform phase |
 | Policy changes are declaration rewrites | Compliance history is not yet first-class | policy-change events if audit requirements demand them |
 | Broad reinclude patterns can reintroduce noise | Users may weaken freshness accidentally | presets or warnings for broad reincludes |
-| Crash testing covers process exit, not power loss | Filesystem durability under sudden power loss remains uncertain | power-loss fault injection |
+| Crash and checkpoint-fault testing cover process exit and synchronous I/O errors, not power loss | Filesystem durability under sudden power loss remains uncertain | power-loss fault injection |
 | Artifact retention is unbounded | Evidence storage grows without garbage collection | retention and compaction policy |
 | Bundles are unsigned | Whole-bundle rewrite lacks an external trust anchor | signature or notarization support |
 | Bundle export copies full trees | Large repositories produce large bundles | compression or streaming export |
@@ -70,7 +71,9 @@ review, mutation evidence, approval, successful check, and delivery through the
 native runtime. Dependency triage upgraded the plugin to 2.4.3 and reduced
 moderate package findings from 24 to 21; explicit overrides retain
 gcp-metadata 8.1.4 with patched gaxios 7.3.1, and the two remaining upstream
-advisories are accepted with revisit triggers. Explicit cycle renewal is also complete and created real
-Run 003 in the same workspace. Gate 5 continues with Windows runtime CI,
-durability boundaries, and proof-bundle hardening. Additional platforms,
-execution backends, and assurance providers remain optional future work.
+advisories are accepted with revisit triggers. Explicit cycle renewal is also
+complete and created real Run 003 in the same workspace. Run 004 adds a
+nine-checkpoint I/O fault matrix with exact graph/event recovery and bounded
+durability claims. Gate 5 continues with Windows runtime CI, power-loss
+boundaries, and proof-bundle hardening. Additional platforms, execution
+backends, and assurance providers remain optional future work.

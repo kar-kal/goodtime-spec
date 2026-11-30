@@ -246,17 +246,26 @@ impl Store {
             events_ndjson: event_text.to_string(),
         };
         let journal_text = serde_json::to_vec_pretty(&journal)?;
+        maybe_fault("before-journal")?;
         atomic_write(&journal_path, &journal_text)?;
         maybe_crash("after-journal");
+        maybe_fault("after-journal")?;
+        maybe_fault("before-run")?;
         atomic_write(&run_path, journal.run_nexus.as_bytes())?;
         maybe_crash("after-run");
+        maybe_fault("after-run")?;
+        maybe_fault("before-events")?;
         atomic_write(&events_path, journal.events_ndjson.as_bytes())?;
         maybe_crash("after-events");
+        maybe_fault("after-events")?;
+        maybe_fault("before-journal-remove")?;
         if journal_path.exists() {
             std::fs::remove_file(&journal_path)
                 .map_err(|error| StoreError::Io(error.to_string()))?;
         }
         maybe_crash("after-journal-remove");
+        maybe_fault("after-journal-remove")?;
+        maybe_fault("before-dir-sync")?;
         sync_dir(run_path.parent().unwrap())?;
         Ok(())
     }
@@ -353,6 +362,13 @@ pub fn parse_events(text: &str, run_id: &str) -> Result<EventLog, StoreError> {
         run_id: run_id.into(),
         events,
     })
+}
+
+fn maybe_fault(point: &str) -> Result<(), StoreError> {
+    if std::env::var_os("GTS_STORE_FAULT_POINT").as_deref() == Some(std::ffi::OsStr::new(point)) {
+        return Err(StoreError::Io(format!("injected store fault at {point}")));
+    }
+    Ok(())
 }
 
 fn maybe_crash(point: &str) {

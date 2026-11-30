@@ -39,6 +39,7 @@ fn real_process_crash_matrix_recovers_committed_state() {
         let status = Command::new(helper)
             .arg(root)
             .env("GTS_CRASH_POINT", point)
+            .env_remove("GTS_STORE_FAULT_POINT")
             .status()
             .unwrap();
         assert_eq!(status.code(), Some(99), "crash point {point}");
