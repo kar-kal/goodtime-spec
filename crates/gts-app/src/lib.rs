@@ -1,5 +1,7 @@
 //! Application policy: every mutation crosses one validated transaction boundary.
 
+mod bundle_archive;
+
 use gts_artifact::ArtifactStore;
 use gts_capability::{
     Action, CapabilityError, CapabilityKind, CapabilityRegistry, CapabilityRequest,
@@ -94,6 +96,8 @@ pub struct BundleExportReport {
     pub files: usize,
     pub artifacts: usize,
     pub merkle_root: String,
+    pub compressed: bool,
+    pub archive_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -102,6 +106,41 @@ pub struct BundleSignatureReport {
     pub algorithm: String,
     pub manifest_sha256: String,
     pub public_key_sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BundleTrust {
+    pub bundle: PathBuf,
+    pub public_key: PathBuf,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ArchiveBinding {
+    pub run_id: String,
+    pub run_sha256: String,
+    pub events_sha256: String,
+    pub artifacts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ArtifactRetentionPlan {
+    pub tree_sha256: String,
+    pub eligible_runs: Vec<String>,
+    pub archive_bindings: Vec<ArchiveBinding>,
+    pub candidates: Vec<String>,
+    pub retained_current: Vec<String>,
+    pub retained_archived: Vec<String>,
+    pub invalid_entries: Vec<String>,
+    pub candidate_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ArtifactGcReport {
+    pub pruned: Vec<String>,
+    pub reason: String,
+    pub event_seq: u64,
+    pub trash_path: Option<String>,
+    pub cleanup_warning: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -115,6 +154,11 @@ pub struct BundleVerification {
     /// `None` for unsigned/no-key verification, `Some(false)` for a failed or
     /// missing signature requirement, and `Some(true)` for a valid signature.
     pub signature_ok: Option<bool>,
+    /// Run identity read from the verified manifest, when available.
+    pub run_id: Option<String>,
+    pub graph_sha256: Option<String>,
+    pub events_sha256: Option<String>,
+    pub artifacts: Vec<String>,
     pub merkle_root: String,
     pub event_head: Option<String>,
     pub problems: Vec<String>,
@@ -524,84 +568,155 @@ impl App {
             std::fs::read_to_string(&run_path).map_err(|error| AppError::Io(error.to_string()))?;
         let events_text = std::fs::read_to_string(&events_path)
             .map_err(|error| AppError::Io(error.to_string()))?;
-        let workspace = dest.join("workspace");
-        let state = dest.join("state");
-        let artifacts = dest.join("artifacts/sha256");
-        std::fs::create_dir_all(&workspace).map_err(|error| AppError::Io(error.to_string()))?;
-        std::fs::create_dir_all(&state).map_err(|error| AppError::Io(error.to_string()))?;
-        std::fs::create_dir_all(&artifacts).map_err(|error| AppError::Io(error.to_string()))?;
-        std::fs::write(state.join("run.nexus"), &run_text)
-            .map_err(|error| AppError::Io(error.to_string()))?;
-        std::fs::write(state.join("events.ndjson"), &events_text)
-            .map_err(|error| AppError::Io(error.to_string()))?;
-
-        for rel in tree.files.keys() {
-            let target = safe_join(&workspace, rel)?;
+        let (entries, manifest) = self.bundle_entries(&snapshot, &tree, &run_text, &events_text)?;
+        for entry in &entries {
+            let target = safe_join(&dest, &entry.path)?;
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent).map_err(|error| AppError::Io(error.to_string()))?;
             }
-            std::fs::copy(self.root.join(rel), target)
-                .map_err(|error| AppError::Io(format!("{rel}: {error}")))?;
+            match &entry.source {
+                bundle_archive::BundleEntrySource::Bytes(bytes) => {
+                    std::fs::write(target, bytes)
+                        .map_err(|error| AppError::Io(format!("{}: {error}", entry.path)))?;
+                }
+                bundle_archive::BundleEntrySource::File(source) => {
+                    let mut source = open_regular_file_nofollow(source)
+                        .map_err(|error| AppError::Io(format!("{}: {error}", entry.path)))?;
+                    let mut target = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(target)
+                        .map_err(|error| AppError::Io(format!("{}: {error}", entry.path)))?;
+                    std::io::copy(&mut source, &mut target)
+                        .map_err(|error| AppError::Io(format!("{}: {error}", entry.path)))?;
+                    target
+                        .sync_all()
+                        .map_err(|error| AppError::Io(format!("{}: {error}", entry.path)))?;
+                }
+                bundle_archive::BundleEntrySource::VerifiedFile(source, expected) => {
+                    bundle_archive::copy_verified_file(source, expected, &target)
+                        .map_err(|error| AppError::Io(format!("{}: {error}", entry.path)))?;
+                }
+            }
         }
+        Ok(BundleExportReport {
+            path: dest.display().to_string(),
+            files: manifest.files.len(),
+            artifacts: manifest.artifacts.len(),
+            merkle_root: manifest.merkle_root,
+            compressed: false,
+            archive_bytes: None,
+        })
+    }
 
+    pub fn export_bundle_compressed(&self, output: &Path) -> Result<BundleExportReport, AppError> {
+        let dest = if output.is_absolute() {
+            output.to_path_buf()
+        } else {
+            self.root.join(output)
+        };
+        if std::fs::symlink_metadata(&dest).is_ok() {
+            return Err(reject(format!(
+                "bundle destination already exists: {}",
+                dest.display()
+            )));
+        }
+        let snapshot = self.snapshot()?;
+        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let (run_path, events_path, _) = self.store.paths();
+        let run_text =
+            std::fs::read_to_string(&run_path).map_err(|error| AppError::Io(error.to_string()))?;
+        let events_text = std::fs::read_to_string(&events_path)
+            .map_err(|error| AppError::Io(error.to_string()))?;
+        let (entries, manifest) = self.bundle_entries(&snapshot, &tree, &run_text, &events_text)?;
+        let archive_bytes =
+            bundle_archive::write_archive(&dest, &entries, false).map_err(AppError::Io)?;
+        Ok(BundleExportReport {
+            path: dest.display().to_string(),
+            files: manifest.files.len(),
+            artifacts: manifest.artifacts.len(),
+            merkle_root: manifest.merkle_root,
+            compressed: true,
+            archive_bytes: Some(archive_bytes),
+        })
+    }
+
+    fn bundle_entries(
+        &self,
+        snapshot: &Snapshot,
+        tree: &gts_evidence::TreeSnapshot,
+        run_text: &str,
+        events_text: &str,
+    ) -> Result<(Vec<bundle_archive::BundleEntry>, gts_proof::BundleManifest), AppError> {
+        let mut entries = vec![
+            bundle_archive::BundleEntry {
+                path: "state/run.nexus".into(),
+                source: bundle_archive::BundleEntrySource::Bytes(run_text.as_bytes().to_vec()),
+            },
+            bundle_archive::BundleEntry {
+                path: "state/events.ndjson".into(),
+                source: bundle_archive::BundleEntrySource::Bytes(events_text.as_bytes().to_vec()),
+            },
+        ];
+        for rel in tree.files.keys() {
+            entries.push(bundle_archive::BundleEntry {
+                path: format!("workspace/{rel}"),
+                source: bundle_archive::BundleEntrySource::File(self.root.join(rel)),
+            });
+        }
         let store = ArtifactStore::new(&self.root);
         let hashes = event_artifact_hashes(&snapshot.events);
         for hash in &hashes {
-            let bytes = store
-                .get(hash)?
-                .ok_or_else(|| reject(format!("missing artifact {hash}")))?;
-            std::fs::write(artifacts.join(hash), &bytes)
-                .map_err(|error| AppError::Io(error.to_string()))?;
-            let fallback = workspace.join(".goodtime/artifacts/sha256").join(hash);
-            if let Some(parent) = fallback.parent() {
-                std::fs::create_dir_all(parent).map_err(|error| AppError::Io(error.to_string()))?;
-            }
-            std::fs::write(fallback, &bytes).map_err(|error| AppError::Io(error.to_string()))?;
+            entries.push(bundle_archive::BundleEntry {
+                path: format!("artifacts/sha256/{hash}"),
+                source: bundle_archive::BundleEntrySource::VerifiedFile(
+                    store.path(hash),
+                    hash.clone(),
+                ),
+            });
+            entries.push(bundle_archive::BundleEntry {
+                path: format!("workspace/.goodtime/artifacts/sha256/{hash}"),
+                source: bundle_archive::BundleEntrySource::VerifiedFile(
+                    store.path(hash),
+                    hash.clone(),
+                ),
+            });
         }
         for (rel, hash) in event_report_paths(&snapshot.events) {
-            let bytes = store
-                .get(&hash)?
-                .ok_or_else(|| reject(format!("missing artifact {hash}")))?;
-            let target = safe_join(&workspace, &rel)?;
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent).map_err(|error| AppError::Io(error.to_string()))?;
-            }
-            std::fs::write(target, bytes).map_err(|error| AppError::Io(error.to_string()))?;
+            entries.push(bundle_archive::BundleEntry {
+                path: format!("workspace/{rel}"),
+                source: bundle_archive::BundleEntrySource::VerifiedFile(store.path(&hash), hash),
+            });
         }
         for artifact in &snapshot.graph.delivery.final_artifacts {
             let source = self.root.join(artifact);
             if source.is_file() && !tree.files.contains_key(artifact) {
-                let target = safe_join(&workspace, artifact)?;
-                if let Some(parent) = target.parent() {
-                    std::fs::create_dir_all(parent)
-                        .map_err(|error| AppError::Io(error.to_string()))?;
-                }
-                std::fs::copy(source, target).map_err(|error| AppError::Io(error.to_string()))?;
+                entries.push(bundle_archive::BundleEntry {
+                    path: format!("workspace/{artifact}"),
+                    source: bundle_archive::BundleEntrySource::File(source),
+                });
             }
         }
+        let mut unique = BTreeMap::new();
+        for entry in entries {
+            unique.insert(entry.path.clone(), entry);
+        }
+        let mut entries: Vec<_> = unique.into_values().collect();
+        entries.sort_by(|left, right| left.path.cmp(&right.path));
         let manifest = gts_proof::BundleManifest::new(
             &snapshot.graph.run.id,
-            &run_text,
-            &events_text,
+            run_text,
+            events_text,
             &snapshot.events,
             &tree.tree_sha256,
-            tree.files,
+            tree.files.clone(),
             hashes.into_iter().collect(),
         );
-        let root = manifest.merkle_root.clone();
-        let file_count = manifest.files.len();
-        let artifact_count = manifest.artifacts.len();
-        std::fs::write(
-            dest.join("manifest.json"),
-            serde_json::to_vec_pretty(&manifest)?,
-        )
-        .map_err(|error| AppError::Io(error.to_string()))?;
-        Ok(BundleExportReport {
-            path: dest.display().to_string(),
-            files: file_count,
-            artifacts: artifact_count,
-            merkle_root: root,
-        })
+        entries.push(bundle_archive::BundleEntry {
+            path: "manifest.json".into(),
+            source: bundle_archive::BundleEntrySource::Bytes(serde_json::to_vec_pretty(&manifest)?),
+        });
+        Ok((entries, manifest))
     }
 
     pub fn sign_bundle(
@@ -619,6 +734,17 @@ impl App {
         } else {
             self.root.join(signing_key)
         };
+        if bundle.is_file() {
+            let temp = tempfile::tempdir()
+                .map_err(|error| AppError::Io(format!("bundle extraction: {error}")))?;
+            bundle_archive::extract_archive(&bundle, temp.path()).map_err(AppError::Io)?;
+            let mut report = self.sign_bundle(temp.path(), &signing_key)?;
+            let entries =
+                bundle_archive::entries_from_directory(temp.path()).map_err(AppError::Io)?;
+            bundle_archive::write_archive(&bundle, &entries, true).map_err(AppError::Io)?;
+            report.path = bundle.display().to_string();
+            return Ok(report);
+        }
         let signature_path = bundle.join(gts_proof::BUNDLE_SIGNATURE_FILE);
         if bundle_signature_present(&signature_path) {
             return Err(reject("bundle already signed"));
@@ -695,6 +821,17 @@ impl App {
         } else {
             self.root.join(bundle)
         };
+        if bundle_path.is_file() {
+            let temp = tempfile::tempdir()
+                .map_err(|error| AppError::Io(format!("bundle extraction: {error}")))?;
+            bundle_archive::extract_archive(&bundle_path, temp.path()).map_err(AppError::Io)?;
+            let manifest_bytes = read_regular_file_nofollow(
+                &temp.path().join("manifest.json"),
+                MAX_BUNDLE_MANIFEST_BYTES,
+            )
+            .map_err(|error| format!("manifest: {error}"));
+            return self.verify_bundle_internal(temp.path(), public_key, manifest_bytes);
+        }
         let manifest_bytes = read_regular_file_nofollow(
             &bundle_path.join("manifest.json"),
             MAX_BUNDLE_MANIFEST_BYTES,
@@ -740,6 +877,10 @@ impl App {
                     manifest_ok: false,
                     delivery_ok: false,
                     signature_ok,
+                    run_id: None,
+                    graph_sha256: None,
+                    events_sha256: None,
+                    artifacts: Vec::new(),
                     merkle_root: String::new(),
                     event_head: None,
                     problems: vec![error],
@@ -814,6 +955,10 @@ impl App {
                     manifest_ok: false,
                     delivery_ok: false,
                     signature_ok,
+                    run_id: Some(manifest.run_id.clone()),
+                    graph_sha256: Some(manifest.graph_sha256.clone()),
+                    events_sha256: Some(manifest.events_sha256.clone()),
+                    artifacts: manifest.artifacts.clone(),
                     merkle_root: manifest.merkle_root,
                     event_head: manifest.event_head,
                     problems,
@@ -821,6 +966,9 @@ impl App {
                 });
             }
         };
+        if manifest.run_id != graph.run.id {
+            problems.push("manifest run id does not match run graph".into());
+        }
         let events = match gts_store::parse_events(&events_text, &graph.run.id) {
             Ok(events) => events,
             Err(error) => {
@@ -830,6 +978,10 @@ impl App {
                     manifest_ok: false,
                     delivery_ok: false,
                     signature_ok,
+                    run_id: Some(manifest.run_id.clone()),
+                    graph_sha256: Some(manifest.graph_sha256.clone()),
+                    events_sha256: Some(manifest.events_sha256.clone()),
+                    artifacts: manifest.artifacts.clone(),
                     merkle_root: manifest.merkle_root,
                     event_head: manifest.event_head,
                     problems,
@@ -853,6 +1005,10 @@ impl App {
                     manifest_ok: false,
                     delivery_ok: false,
                     signature_ok,
+                    run_id: Some(manifest.run_id.clone()),
+                    graph_sha256: Some(manifest.graph_sha256.clone()),
+                    events_sha256: Some(manifest.events_sha256.clone()),
+                    artifacts: manifest.artifacts.clone(),
                     merkle_root: manifest.merkle_root,
                     event_head: manifest.event_head,
                     problems,
@@ -889,10 +1045,278 @@ impl App {
             manifest_ok,
             delivery_ok: assessment.ok,
             signature_ok,
+            run_id: Some(manifest.run_id.clone()),
+            graph_sha256: Some(manifest.graph_sha256.clone()),
+            events_sha256: Some(manifest.events_sha256.clone()),
+            artifacts: manifest.artifacts.clone(),
             merkle_root: manifest.merkle_root,
             event_head: manifest.event_head,
             problems,
             assessment,
+        })
+    }
+
+    pub fn artifact_retention_plan(
+        &self,
+        bundles: &[BundleTrust],
+    ) -> Result<ArtifactRetentionPlan, AppError> {
+        let snapshot = self.snapshot()?;
+        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let archives = archive_bindings(&self.root)?;
+        let references = references_from_archives(&snapshot.events, &archives);
+        let current_run = snapshot.graph.run.id.clone();
+        let mut eligible_runs = BTreeSet::new();
+        let mut eligible_bindings = BTreeMap::new();
+        for trust in bundles {
+            let verified =
+                self.verify_bundle_with_public_key(&trust.bundle, Some(&trust.public_key))?;
+            if !verified.ok {
+                return Err(reject(format!(
+                    "bundle verification failed: {}",
+                    verified.problems.join("; ")
+                )));
+            }
+            let run_id = verified
+                .run_id
+                .ok_or_else(|| reject("bundle manifest has no run id"))?;
+            if run_id == current_run {
+                return Err(reject(format!("bundle run {run_id} is not archived")));
+            }
+            let matching: Vec<_> = archives
+                .iter()
+                .filter(|binding| binding.run_id == run_id)
+                .collect();
+            if matching.is_empty() {
+                return Err(reject(format!("bundle run {run_id} is not archived")));
+            }
+            let bundle_artifacts: BTreeSet<_> = verified.artifacts.iter().cloned().collect();
+            for binding in matching {
+                if verified.graph_sha256.as_deref() != Some(binding.run_sha256.as_str())
+                    || verified.events_sha256.as_deref() != Some(binding.events_sha256.as_str())
+                {
+                    return Err(reject(format!(
+                        "bundle does not match archived state for {run_id}"
+                    )));
+                }
+                if !binding
+                    .artifacts
+                    .iter()
+                    .all(|hash| bundle_artifacts.contains(hash))
+                {
+                    return Err(reject(format!(
+                        "bundle does not cover archived artifacts for {run_id}"
+                    )));
+                }
+                eligible_bindings.insert(run_id.clone(), binding.clone());
+            }
+            eligible_runs.insert(run_id);
+        }
+
+        let inventory = ArtifactStore::new(&self.root).inventory()?;
+        let mut all_references = BTreeSet::new();
+        for hashes in references.values() {
+            all_references.extend(hashes.iter().cloned());
+        }
+        let mut candidates: BTreeSet<String> = inventory
+            .hashes
+            .iter()
+            .filter(|hash| !all_references.contains(*hash))
+            .cloned()
+            .collect();
+        for (run, hashes) in &references {
+            if run == &current_run {
+                continue;
+            }
+            for hash in hashes {
+                if !inventory.hashes.contains(hash) {
+                    continue;
+                }
+                let all_referencing_runs_eligible = references
+                    .iter()
+                    .filter(|(_, run_hashes)| run_hashes.contains(hash))
+                    .all(|(referencing_run, _)| eligible_runs.contains(referencing_run));
+                if all_referencing_runs_eligible {
+                    candidates.insert(hash.clone());
+                }
+            }
+        }
+        let retained_current = references
+            .get(&current_run)
+            .into_iter()
+            .flatten()
+            .filter(|hash| inventory.hashes.contains(*hash))
+            .cloned()
+            .collect();
+        let retained_archived = references
+            .iter()
+            .filter(|(run, _)| *run != &current_run)
+            .flat_map(|(_, hashes)| hashes.iter())
+            .filter(|hash| inventory.hashes.contains(*hash) && !candidates.contains(*hash))
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let store = ArtifactStore::new(&self.root);
+        let candidate_bytes = candidates
+            .iter()
+            .map(|hash| {
+                std::fs::metadata(store.path(hash))
+                    .map(|metadata| metadata.len())
+                    .map_err(|error| AppError::Io(format!("{hash}: {error}")))
+            })
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .sum();
+        Ok(ArtifactRetentionPlan {
+            tree_sha256: tree.tree_sha256,
+            eligible_runs: eligible_runs.into_iter().collect(),
+            archive_bindings: eligible_bindings.into_values().collect(),
+            candidates: candidates.into_iter().collect(),
+            retained_current,
+            retained_archived,
+            invalid_entries: inventory.invalid_entries,
+            candidate_bytes,
+        })
+    }
+
+    pub fn artifact_gc_challenge(
+        &self,
+        actor: &ActorIdentity,
+        bundles: &[BundleTrust],
+        reason: &str,
+    ) -> Result<LifecycleChallenge, AppError> {
+        authorize(actor, Action::PruneArtifacts)?;
+        if reason.trim().is_empty() {
+            return Err(reject("artifact GC requires a reason"));
+        }
+        let snapshot = self.snapshot()?;
+        let plan = self.artifact_retention_plan(bundles)?;
+        let details = artifact_gc_details(&snapshot, &plan, reason);
+        let request = CapabilityRequest {
+            kind: CapabilityKind::ArtifactPrune,
+            run: snapshot.graph.run.id.clone(),
+            node: None,
+            round: None,
+            tree_sha256: Some(plan.tree_sha256.clone()),
+            subject: Some(snapshot.graph.run.id.clone()),
+            operation: "artifact-gc".into(),
+            scope: details.clone(),
+        };
+        let token = self.capabilities.issue(actor.clone(), request)?;
+        Ok(LifecycleChallenge {
+            token,
+            details,
+            tree_sha256: plan.tree_sha256,
+        })
+    }
+
+    pub fn artifact_gc_apply(
+        &self,
+        actor: &ActorIdentity,
+        bundles: &[BundleTrust],
+        reason: &str,
+    ) -> Result<ArtifactGcReport, AppError> {
+        let challenge = self.artifact_gc_challenge(actor, bundles, reason)?;
+        self.artifact_gc_apply_with_capability(
+            actor,
+            &challenge.token,
+            &challenge.details,
+            bundles,
+            reason,
+        )
+    }
+
+    pub fn artifact_gc_apply_with_capability(
+        &self,
+        actor: &ActorIdentity,
+        token: &str,
+        details: &str,
+        bundles: &[BundleTrust],
+        reason: &str,
+    ) -> Result<ArtifactGcReport, AppError> {
+        authorize(actor, Action::PruneArtifacts)?;
+        if reason.trim().is_empty() {
+            return Err(reject("artifact GC requires a reason"));
+        }
+        let snapshot = self.snapshot()?;
+        if let Some(operation_id) = self.current_operation_id() {
+            if let Some(event) = snapshot
+                .events
+                .events
+                .iter()
+                .find(|event| event.operation_id.as_deref() == Some(operation_id.as_str()))
+            {
+                return artifact_gc_replay_report(event, actor, reason);
+            }
+        }
+        let plan = self.artifact_retention_plan(bundles)?;
+        let expected = artifact_gc_details(&snapshot, &plan, reason);
+        if details != expected {
+            return Err(reject("artifact GC details do not match the current plan"));
+        }
+        let candidates: BTreeSet<String> = plan.candidates.iter().cloned().collect();
+        let reservation = self.reserve_capability(
+            actor,
+            Some(token),
+            CapabilityKind::ArtifactPrune,
+            None,
+            None,
+            Some(&plan.tree_sha256),
+            Some(&snapshot.graph.run.id),
+            "artifact-gc",
+            &expected,
+        )?;
+        let expected_state = snapshot.fingerprint()?;
+        let receipt = self.store.commit_artifact_gc(
+            gts_store::ArtifactGcRequest {
+                graph: &snapshot.graph,
+                expected: &expected_state,
+                actor,
+                operation_id: self.current_operation_id(),
+                reason,
+                candidates: &candidates,
+            },
+            |root, current| {
+                let archives = archive_bindings(root).map_err(|error| error.to_string())?;
+                for expected in &plan.archive_bindings {
+                    let matching: Vec<_> = archives
+                        .iter()
+                        .filter(|binding| binding.run_id == expected.run_id)
+                        .collect();
+                    if matching.is_empty()
+                        || matching.iter().any(|binding| {
+                            binding.run_sha256 != expected.run_sha256
+                                || binding.events_sha256 != expected.events_sha256
+                                || binding.artifacts != expected.artifacts
+                        })
+                    {
+                        return Err(format!("archive binding changed for {}", expected.run_id));
+                    }
+                }
+                let references = references_from_archives(current, &archives);
+                Ok(references
+                    .into_iter()
+                    .filter(|(run, _)| !plan.eligible_runs.contains(run))
+                    .flat_map(|(_, hashes)| hashes)
+                    .collect())
+            },
+        )?;
+        reservation.commit();
+        let event = receipt.event;
+        let pruned = match &event.body {
+            EventBody::ArtifactsPruned { hashes, .. } => hashes.clone(),
+            _ => Vec::new(),
+        };
+        let trash_path = match &event.body {
+            EventBody::ArtifactsPruned { trash_path, .. } => trash_path.clone(),
+            _ => None,
+        };
+        Ok(ArtifactGcReport {
+            pruned,
+            reason: reason.into(),
+            event_seq: event.seq,
+            trash_path,
+            cleanup_warning: receipt.cleanup_warning,
         })
     }
 
@@ -3191,6 +3615,137 @@ fn slug(name: &str) -> String {
     }
 }
 
+fn artifact_gc_replay_report(
+    event: &Event,
+    actor: &ActorIdentity,
+    reason: &str,
+) -> Result<ArtifactGcReport, AppError> {
+    let EventBody::ArtifactsPruned {
+        hashes,
+        reason: recorded,
+        trash_path,
+    } = &event.body
+    else {
+        return Err(reject("artifact GC operation payload mismatch"));
+    };
+    if &event.actor != actor || recorded != reason {
+        return Err(reject("artifact GC operation payload mismatch"));
+    }
+    let cleanup_warning = trash_path
+        .as_ref()
+        .filter(|path| Path::new(path).exists())
+        .map(|path| format!("trash retained: {path}"));
+    Ok(ArtifactGcReport {
+        pruned: hashes.clone(),
+        reason: recorded.clone(),
+        event_seq: event.seq,
+        trash_path: trash_path.clone(),
+        cleanup_warning,
+    })
+}
+
+fn artifact_gc_details(snapshot: &Snapshot, plan: &ArtifactRetentionPlan, reason: &str) -> String {
+    let candidates = serde_json::to_vec(&plan.candidates)
+        .map(|bytes| gts_model::sha256_hex(&bytes))
+        .unwrap_or_default();
+    let bindings = serde_json::to_vec(&plan.archive_bindings)
+        .map(|bytes| gts_model::sha256_hex(&bytes))
+        .unwrap_or_default();
+    format!(
+        "artifact-gc:{}:{reason}:tree:{}:candidates:{candidates}:archives:{bindings}",
+        snapshot.graph.run.id, plan.tree_sha256
+    )
+}
+
+fn references_from_archives(
+    current: &EventLog,
+    archives: &[ArchiveBinding],
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut references = BTreeMap::new();
+    references.insert(current.run_id.clone(), event_artifact_hashes(current));
+    for binding in archives {
+        references
+            .entry(binding.run_id.clone())
+            .or_default()
+            .extend(binding.artifacts.iter().cloned());
+    }
+    references
+}
+
+fn archive_bindings(root: &Path) -> Result<Vec<ArchiveBinding>, AppError> {
+    let state = ensure_plain_directory_chain(root, &[".goodtime"])?;
+    let archive_root = state.join("archive");
+    let metadata = match std::fs::symlink_metadata(&archive_root) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(AppError::Io(format!("archive root: {error}"))),
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(reject("archive root is not a plain directory"));
+    }
+    let mut bindings = Vec::new();
+    for entry in std::fs::read_dir(&archive_root)
+        .map_err(|error| AppError::Io(format!("archive root: {error}")))?
+    {
+        let entry = entry.map_err(|error| AppError::Io(format!("archive entry: {error}")))?;
+        let metadata = std::fs::symlink_metadata(entry.path())
+            .map_err(|error| AppError::Io(format!("archive metadata: {error}")))?;
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err(reject("archive root contains a non-directory entry"));
+        }
+        let run_bytes =
+            read_regular_file_nofollow(&entry.path().join("run.nexus"), MAX_BUNDLE_MANIFEST_BYTES)
+                .map_err(|error| AppError::Io(format!("archived run.nexus: {error}")))?;
+        let event_bytes = read_regular_file_nofollow(
+            &entry.path().join("events.ndjson"),
+            MAX_BUNDLE_MANIFEST_BYTES,
+        )
+        .map_err(|error| AppError::Io(format!("archived events.ndjson: {error}")))?;
+        let run_text = std::str::from_utf8(&run_bytes)
+            .map_err(|error| AppError::Io(format!("archived run.nexus: {error}")))?;
+        let events_text = std::str::from_utf8(&event_bytes)
+            .map_err(|error| AppError::Io(format!("archived events.ndjson: {error}")))?;
+        let graph = gts_nexus::parse(run_text)?;
+        let events = gts_store::parse_events(events_text, &graph.run.id)?;
+        events.validate(&graph.run.id)?;
+        if project(&graph, &events)?.run_status != RunStatus::Delivered {
+            return Err(reject(format!(
+                "archive {} is not a complete delivered snapshot",
+                graph.run.id
+            )));
+        }
+        bindings.push(ArchiveBinding {
+            run_id: graph.run.id.clone(),
+            run_sha256: gts_proof::sha256_bytes(&run_bytes),
+            events_sha256: gts_proof::sha256_bytes(&event_bytes),
+            artifacts: event_artifact_hashes(&events).into_iter().collect(),
+        });
+    }
+    bindings.sort_by(|left, right| {
+        left.run_id
+            .cmp(&right.run_id)
+            .then_with(|| left.run_sha256.cmp(&right.run_sha256))
+            .then_with(|| left.events_sha256.cmp(&right.events_sha256))
+    });
+    Ok(bindings)
+}
+
+fn ensure_plain_directory_chain(root: &Path, components: &[&str]) -> Result<PathBuf, AppError> {
+    let mut current = root.to_path_buf();
+    for component in components {
+        current.push(component);
+        let metadata = std::fs::symlink_metadata(&current)
+            .map_err(|error| AppError::Io(format!("{}: {error}", current.display())))?;
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err(reject(format!(
+                "{} is not a plain directory",
+                current.display()
+            )));
+        }
+    }
+    Ok(current)
+}
+
 fn event_artifact_hashes(events: &EventLog) -> BTreeSet<String> {
     let mut hashes = BTreeSet::new();
     for event in &events.events {
@@ -3264,7 +3819,7 @@ fn read_secret_text_nofollow(path: &Path, max_bytes: u64) -> Result<Zeroizing<St
     Ok(Zeroizing::new(text))
 }
 
-fn open_regular_file_nofollow(path: &Path) -> Result<std::fs::File, String> {
+pub(crate) fn open_regular_file_nofollow(path: &Path) -> Result<std::fs::File, String> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -3528,6 +4083,35 @@ mod tests {
             .unwrap();
         assert!(!current.ok);
         assert_eq!(current.signature_ok, Some(false));
+    }
+
+    #[test]
+    fn artifact_gc_replay_preserves_trash_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let trash = dir.path().join("gc-retained");
+        std::fs::create_dir(&trash).unwrap();
+        let actor = ActorIdentity {
+            role: ActorRole::Operator,
+            session: "operator-1".into(),
+        };
+        let mut events = EventLog::empty("001-test");
+        let event = events
+            .append_with_operation(
+                actor.clone(),
+                EventBody::ArtifactsPruned {
+                    hashes: vec!["a".repeat(64)],
+                    reason: "gc".into(),
+                    trash_path: Some(trash.display().to_string()),
+                },
+                Some("gc-1".into()),
+            )
+            .unwrap();
+        let report = artifact_gc_replay_report(&event, &actor, "gc").unwrap();
+        assert_eq!(report.trash_path, Some(trash.display().to_string()));
+        assert_eq!(
+            report.cleanup_warning,
+            Some(format!("trash retained: {}", trash.display()))
+        );
     }
 
     #[test]

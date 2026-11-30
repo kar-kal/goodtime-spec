@@ -1,8 +1,9 @@
 //! Durable, atomic storage for Nexus declarations and the event log.
 
 use fs2::FileExt;
-use gts_model::{EventLog, RunGraph};
+use gts_model::{ActorIdentity, Event, EventBody, EventLog, RunGraph};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 
@@ -16,6 +17,20 @@ pub const LOCK_FILE: &str = ".goodtime.lock";
 pub struct Snapshot {
     pub graph: RunGraph,
     pub events: EventLog,
+}
+
+pub struct ArtifactGcRequest<'a> {
+    pub graph: &'a RunGraph,
+    pub expected: &'a str,
+    pub actor: &'a ActorIdentity,
+    pub operation_id: Option<String>,
+    pub reason: &'a str,
+    pub candidates: &'a BTreeSet<String>,
+}
+
+pub struct ArtifactGcReceipt {
+    pub event: Event,
+    pub cleanup_warning: Option<String>,
 }
 
 impl Snapshot {
@@ -142,6 +157,158 @@ impl Store {
         check()?;
         self.commit_unlocked(graph, events)?;
         Ok(())
+    }
+
+    pub fn commit_artifact_gc<F>(
+        &self,
+        request: ArtifactGcRequest<'_>,
+        referenced: F,
+    ) -> Result<ArtifactGcReceipt, StoreError>
+    where
+        F: FnOnce(&Path, &EventLog) -> Result<BTreeSet<String>, String>,
+    {
+        let ArtifactGcRequest {
+            graph,
+            expected,
+            actor,
+            operation_id,
+            reason,
+            candidates,
+        } = request;
+        if reason.trim().is_empty() {
+            return Err(StoreError::Io("artifact GC requires a reason".into()));
+        }
+        let _lock = self.lock()?;
+        self.recover()?;
+        let current = self.load_unlocked()?;
+        if current.fingerprint()? != expected {
+            return Err(StoreError::Conflict);
+        }
+        if let Some(operation_id) = &operation_id {
+            if current
+                .events
+                .events
+                .iter()
+                .any(|event| event.operation_id.as_ref() == Some(operation_id))
+            {
+                return Err(StoreError::Conflict);
+            }
+        }
+        let references = referenced(&self.root, &current.events)
+            .map_err(|error| StoreError::Io(format!("artifact references: {error}")))?;
+        if candidates.iter().any(|hash| references.contains(hash)) {
+            return Err(StoreError::Conflict);
+        }
+        if candidates.is_empty() {
+            let mut events = current.events.clone();
+            let event = events.append_with_operation(
+                actor.clone(),
+                EventBody::ArtifactsPruned {
+                    hashes: Vec::new(),
+                    reason: reason.into(),
+                    trash_path: None,
+                },
+                operation_id,
+            )?;
+            if let Err(error) = self.commit_unlocked(graph, &events) {
+                if self.artifact_gc_committed(&event) {
+                    return Ok(ArtifactGcReceipt {
+                        event,
+                        cleanup_warning: None,
+                    });
+                }
+                return Err(error);
+            }
+            return Ok(ArtifactGcReceipt {
+                event,
+                cleanup_warning: None,
+            });
+        }
+
+        let artifact_root =
+            ensure_plain_directory_chain(&self.root, &[STATE_DIR, "artifacts", "sha256"])?;
+        for hash in candidates {
+            if !is_sha256_hex(hash) {
+                return Err(StoreError::Io(format!("invalid artifact hash {hash}")));
+            }
+            let source = artifact_root.join(hash);
+            let metadata = std::fs::symlink_metadata(&source)
+                .map_err(|error| StoreError::Io(format!("{hash}: {error}")))?;
+            if metadata.file_type().is_symlink() || !metadata.is_file() {
+                return Err(StoreError::Io(format!("{hash} is not a regular artifact")));
+            }
+        }
+
+        let trash_parent = artifact_root
+            .parent()
+            .ok_or_else(|| StoreError::Io("artifact root has no parent".into()))?;
+        let trash = tempfile::Builder::new()
+            .prefix("gc-")
+            .tempdir_in(trash_parent)
+            .map_err(|error| StoreError::Io(format!("artifact trash: {error}")))?
+            .keep();
+        for hash in candidates {
+            if let Err(error) = std::fs::rename(artifact_root.join(hash), trash.join(hash)) {
+                let restore =
+                    restore_detail(restore_artifact_trash(&trash, &artifact_root, candidates));
+                return Err(StoreError::Io(format!(
+                    "trash {hash}: {error}; restore: {restore}"
+                )));
+            }
+        }
+
+        let mut events = current.events.clone();
+        let event = match events.append_with_operation(
+            actor.clone(),
+            EventBody::ArtifactsPruned {
+                hashes: candidates.iter().cloned().collect(),
+                reason: reason.into(),
+                trash_path: Some(trash.display().to_string()),
+            },
+            operation_id,
+        ) {
+            Ok(event) => event,
+            Err(error) => {
+                let restore =
+                    restore_detail(restore_artifact_trash(&trash, &artifact_root, candidates));
+                return Err(StoreError::Io(format!("{error}; restore: {restore}")));
+            }
+        };
+        if let Err(error) = self.commit_unlocked(graph, &events) {
+            if self.artifact_gc_committed(&event) {
+                let cleanup_warning = if self.paths().2.exists() {
+                    Some(format!("trash retained: {}", trash.display()))
+                } else {
+                    cleanup_artifact_trash(&trash)
+                };
+                return Ok(ArtifactGcReceipt {
+                    event,
+                    cleanup_warning,
+                });
+            }
+            let restore =
+                restore_detail(restore_artifact_trash(&trash, &artifact_root, candidates));
+            return Err(StoreError::Io(format!("{error}; restore: {restore}")));
+        }
+        Ok(ArtifactGcReceipt {
+            event,
+            cleanup_warning: cleanup_artifact_trash(&trash),
+        })
+    }
+
+    fn artifact_gc_committed(&self, event: &Event) -> bool {
+        if self.paths().2.exists() {
+            return true;
+        }
+        self.load_unlocked()
+            .map(|snapshot| {
+                snapshot
+                    .events
+                    .events
+                    .last()
+                    .is_some_and(|current| current.hash == event.hash)
+            })
+            .unwrap_or(false)
     }
 
     pub fn backup(&self, run_id: &str, run: &str, events: &str) -> Result<PathBuf, StoreError> {
@@ -375,6 +542,79 @@ fn maybe_crash(point: &str) {
     if std::env::var_os("GTS_CRASH_POINT").as_deref() == Some(std::ffi::OsStr::new(point)) {
         std::process::exit(99);
     }
+}
+
+fn restore_detail(result: Result<(), String>) -> String {
+    result.err().unwrap_or_else(|| "none".into())
+}
+
+fn restore_artifact_trash(
+    trash: &Path,
+    artifact_root: &Path,
+    candidates: &BTreeSet<String>,
+) -> Result<(), String> {
+    if std::env::var_os("GTS_STORE_GC_RESTORE_FAIL").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        return Err(format!(
+            "injected restore failure; trash {} retained",
+            trash.display()
+        ));
+    }
+    let mut errors = Vec::new();
+    for hash in candidates {
+        let source = trash.join(hash);
+        match std::fs::symlink_metadata(&source) {
+            Ok(_) => {
+                if let Err(error) = std::fs::rename(&source, artifact_root.join(hash)) {
+                    errors.push(format!("{hash}: {error}"));
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => errors.push(format!("{hash}: {error}")),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(format!(
+            "trash {} retained; restore failures: {}",
+            trash.display(),
+            errors.join("; ")
+        ));
+    }
+    std::fs::remove_dir_all(trash).map_err(|error| {
+        format!(
+            "trash {} restored but cleanup failed: {error}",
+            trash.display()
+        )
+    })
+}
+
+fn cleanup_artifact_trash(trash: &Path) -> Option<String> {
+    match std::fs::remove_dir_all(trash) {
+        Ok(()) => None,
+        Err(_) => Some(format!("trash retained: {}", trash.display())),
+    }
+}
+
+fn ensure_plain_directory_chain(root: &Path, components: &[&str]) -> Result<PathBuf, StoreError> {
+    let mut current = root.to_path_buf();
+    for component in components {
+        current.push(component);
+        let metadata = std::fs::symlink_metadata(&current)
+            .map_err(|error| StoreError::Io(format!("{}: {error}", current.display())))?;
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err(StoreError::Io(format!(
+                "{} is not a plain directory",
+                current.display()
+            )));
+        }
+    }
+    Ok(current)
+}
+
+fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {

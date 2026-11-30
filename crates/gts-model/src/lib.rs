@@ -343,6 +343,12 @@ pub enum EventBody {
         reason: String,
         archive: String,
     },
+    ArtifactsPruned {
+        hashes: Vec<String>,
+        reason: String,
+        #[serde(default)]
+        trash_path: Option<String>,
+    },
     DeclarationMutated {
         summary: String,
     },

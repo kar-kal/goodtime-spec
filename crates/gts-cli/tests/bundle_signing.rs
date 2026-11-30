@@ -100,6 +100,42 @@ fn write_keys(root: &Path) {
 }
 
 #[test]
+fn cli_compressed_bundle_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let keys = tempfile::tempdir().unwrap();
+    delivered(dir.path());
+    write_keys(keys.path());
+    let private = keys.path().join("signing.pem");
+    let public = keys.path().join("verifying.pem");
+    let exported = run(
+        dir.path(),
+        &["export", "--output", "proof.tar.gz", "--compress"],
+    );
+    assert_eq!(exported["compressed"], true);
+    assert!(dir.path().join("proof.tar.gz").is_file());
+    run(
+        dir.path(),
+        &[
+            "sign-bundle",
+            "proof.tar.gz",
+            "--signing-key",
+            private.to_str().unwrap(),
+        ],
+    );
+    let verified = run(
+        dir.path(),
+        &[
+            "verify-bundle",
+            "proof.tar.gz",
+            "--public-key",
+            public.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(verified["ok"], true);
+    assert_eq!(verified["signature_ok"], true);
+}
+
+#[test]
 fn cli_signs_and_verifies_bundle_with_external_key() {
     let dir = tempfile::tempdir().unwrap();
     let keys = tempfile::tempdir().unwrap();

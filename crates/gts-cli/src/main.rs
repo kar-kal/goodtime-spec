@@ -40,11 +40,17 @@ enum Command {
     Export {
         #[arg(long)]
         output: PathBuf,
+        #[arg(long)]
+        compress: bool,
     },
     SignBundle {
         bundle: PathBuf,
         #[arg(long)]
         signing_key: PathBuf,
+    },
+    Artifact {
+        #[command(subcommand)]
+        command: ArtifactCommand,
     },
     VerifyBundle {
         bundle: PathBuf,
@@ -179,6 +185,30 @@ enum Command {
         reason: String,
         #[command(flatten)]
         actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ArtifactCommand {
+    Plan {
+        #[arg(long = "bundle")]
+        bundles: Vec<PathBuf>,
+        #[arg(long = "public-key")]
+        public_keys: Vec<PathBuf>,
+    },
+    Prune {
+        #[arg(long = "bundle")]
+        bundles: Vec<PathBuf>,
+        #[arg(long = "public-key")]
+        public_keys: Vec<PathBuf>,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        reason: Option<String>,
+        #[arg(long)]
+        details: Option<String>,
+        #[command(flatten)]
+        actor: Option<ActorArgs>,
     },
 }
 
@@ -612,8 +642,14 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
         Command::Migrate { dry_run, backup } => {
             emit(cli.json, &app.migrate(*dry_run, *backup).map_err(map_app)?)?;
         }
-        Command::Export { output } => {
-            emit(cli.json, &app.export_bundle(output).map_err(map_app)?)?;
+        Command::Export { output, compress } => {
+            let report = if *compress {
+                app.export_bundle_compressed(output)
+            } else {
+                app.export_bundle(output)
+            }
+            .map_err(map_app)?;
+            emit(cli.json, &report)?;
         }
         Command::SignBundle {
             bundle,
@@ -624,6 +660,60 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 &app.sign_bundle(bundle, signing_key).map_err(map_app)?,
             )?;
         }
+        Command::Artifact { command } => match command {
+            ArtifactCommand::Plan {
+                bundles,
+                public_keys,
+            } => {
+                let trusts = bundle_trusts(bundles.clone(), public_keys.clone())?;
+                emit(
+                    cli.json,
+                    &app.artifact_retention_plan(&trusts).map_err(map_app)?,
+                )?;
+            }
+            ArtifactCommand::Prune {
+                bundles,
+                public_keys,
+                apply,
+                reason,
+                details,
+                actor,
+            } => {
+                let trusts = bundle_trusts(bundles.clone(), public_keys.clone())?;
+                if !apply {
+                    emit(
+                        cli.json,
+                        &app.artifact_retention_plan(&trusts).map_err(map_app)?,
+                    )?;
+                } else {
+                    let reason = reason.clone().ok_or_else(|| CliError {
+                        code: 2,
+                        message: "artifact prune --apply requires --reason".into(),
+                    })?;
+                    let actor = actor.as_ref().ok_or_else(|| CliError {
+                        code: 2,
+                        message: "artifact prune --apply requires --actor".into(),
+                    })?;
+                    let report = if let Some(token) = actor.capability() {
+                        let details = details.as_deref().ok_or_else(|| CliError {
+                            code: 2,
+                            message: "artifact prune capability requires --details".into(),
+                        })?;
+                        app.artifact_gc_apply_with_capability(
+                            &actor.identity(),
+                            token,
+                            details,
+                            &trusts,
+                            &reason,
+                        )
+                    } else {
+                        app.artifact_gc_apply(&actor.identity(), &trusts, &reason)
+                    }
+                    .map_err(map_app)?;
+                    emit(cli.json, &report)?;
+                }
+            }
+        },
         Command::VerifyBundle { bundle, public_key } => {
             let report = app
                 .verify_bundle_with_public_key(bundle, public_key.as_deref())
@@ -1179,6 +1269,23 @@ fn split(value: &str) -> Vec<String> {
         .filter(|item| !item.is_empty())
         .map(str::to_string)
         .collect()
+}
+
+fn bundle_trusts(
+    bundles: Vec<PathBuf>,
+    public_keys: Vec<PathBuf>,
+) -> Result<Vec<gts_app::BundleTrust>, CliError> {
+    if bundles.len() != public_keys.len() {
+        return Err(CliError {
+            code: 2,
+            message: "--bundle and --public-key must be paired".into(),
+        });
+    }
+    Ok(bundles
+        .into_iter()
+        .zip(public_keys)
+        .map(|(bundle, public_key)| gts_app::BundleTrust { bundle, public_key })
+        .collect())
 }
 
 fn split_opt(value: &Option<String>) -> Vec<String> {

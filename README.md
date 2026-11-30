@@ -224,6 +224,10 @@ in [`docs/host-protocol.md`](docs/host-protocol.md).
 gts export --output dist/proof
 gts verify-bundle dist/proof --json
 
+# Stream a deterministic gzip tar archive without a full temporary tree.
+gts export --output dist/proof.tar.gz --compress
+gts verify-bundle dist/proof.tar.gz --json
+
 # Optional origin binding with externally managed PKCS#8 / SPKI PEM keys.
 gts sign-bundle dist/proof --signing-key /secure/bundle-signing.pem
 gts verify-bundle dist/proof --public-key /trusted/bundle-verifying.pem --json
@@ -232,12 +236,54 @@ gts verify-bundle dist/proof --public-key /trusted/bundle-verifying.pem --json
 Bundles contain declarations, event history, the in-scope workspace, content-
 addressed evidence artifacts, and a manifest binding the tree digest, Merkle
 root, event head, and projection version. Verification is offline and never
-reads the live workspace.
+reads the live workspace. Archive inputs are auto-detected, streamed through
+gzip, and extracted only into a private temporary directory after path, type,
+duplicate, entry-count, and size validation. `manifest.json` must be the final
+tar entry. Signing an archive extracts, signs, and atomically repacks it.
 
 Signing writes a detached `bundle.sig.json` over the canonical manifest. The
 private key must stay outside the bundle. A signed bundle fails verification
 without an explicitly supplied trusted public key; unsigned bundles retain the
 existing integrity-only verification behavior.
+
+## Artifact retention
+
+Retention planning is read-only:
+
+```bash
+gts artifact plan \
+  --bundle dist/archived-proof \
+  --public-key /trusted/archived-verifying.pem --json
+
+# Same plan through the prune command; --apply is intentionally required.
+gts artifact prune \
+  --bundle dist/archived-proof \
+  --public-key /trusted/archived-verifying.pem --json
+```
+
+Current-run references are always retained. Archived evidence becomes eligible
+only when every referencing archived run has a supplied bundle that verifies
+with the trusted public key, matches the archive's exact run/event bytes, and
+covers all archived artifacts. Archive logs must validate and project to
+`Delivered`, including valid post-delivery evidence refreshes. Shared references
+remain retained while any current or non-eligible run still uses them. Unreferenced regular SHA-256 files are orphan candidates; symlinks
+and non-regular entries are never followed.
+
+Deletion is explicit and audited:
+
+```bash
+gts artifact prune \
+  --bundle dist/archived-proof \
+  --public-key /trusted/archived-verifying.pem \
+  --apply --reason "archive verified and retention window ended" \
+  --actor operator --actor-session operator-1 --json
+```
+
+Apply uses an exact single-use capability and an `ArtifactsPruned` event. Under
+the workspace lock it revalidates references and archive digests, moves
+candidates to unique trash, commits the event, and removes trash only after
+commit. Pre-journal failures restore files; post-journal failures retain trash
+for recovery. Restore or cleanup problems are reported rather than hidden.
 
 ## Diagnostics
 

@@ -26,6 +26,22 @@ Merkle root is the portable snapshot identity.
 
 The manifest is written last and acts as the bundle commit marker.
 
+## Compressed archives
+
+`gts export --output dist/proof.tar.gz --compress` streams the same entries
+through gzip into a same-directory temporary file and publishes the archive
+atomically. Tar metadata is normalized and repeated exports are byte-identical
+for unchanged inputs. Directory export remains available and unchanged.
+
+`verify-bundle` and `sign-bundle` auto-detect archive files. Extraction accepts
+only unique relative normal paths and directory/regular-file entries. Symlinks,
+hardlinks, devices, FIFOs, traversal, duplicate paths, non-final manifests, and
+corrupt/truncated gzip fail closed. Limits are 200,000 entries, 1 GiB per file,
+and 8 GiB total uncompressed bytes. All gzip members are consumed and trailing
+data is rejected. Artifact files are streamed through the writer while their
+SHA-256 is checked. The archive is only a transport container; all manifest,
+Merkle, event, artifact, delivery, and signature checks still run.
+
 ## Independent verification
 
 `gts verify-bundle dist/proof` validates the manifest, state hashes, event chain,

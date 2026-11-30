@@ -22,6 +22,7 @@ pub enum Action {
     RevisePlan,
     CloseCycle,
     RenewCycle,
+    PruneArtifacts,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +38,7 @@ pub enum CapabilityKind {
     PlanRevision,
     CycleClose,
     CycleRenewal,
+    ArtifactPrune,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,7 +92,8 @@ pub fn authorize(
         | Action::ResolveEscalation
         | Action::RevisePlan
         | Action::CloseCycle
-        | Action::RenewCycle => matches!(actor.role, ActorRole::Meta | ActorRole::Operator),
+        | Action::RenewCycle
+        | Action::PruneArtifacts => matches!(actor.role, ActorRole::Meta | ActorRole::Operator),
     };
     if allowed {
         Ok(())

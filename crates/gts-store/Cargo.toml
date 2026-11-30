@@ -9,6 +9,10 @@ license.workspace = true
 name = "gts-store-crash-helper"
 path = "src/bin/crash_helper.rs"
 
+[[bin]]
+name = "gts-store-gc-helper"
+path = "src/bin/gc_helper.rs"
+
 [dependencies]
 gts-model = { path = "../gts-model" }
 gts-nexus = { path = "../gts-nexus" }

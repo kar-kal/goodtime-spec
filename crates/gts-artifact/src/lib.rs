@@ -1,5 +1,6 @@
 //! Content-addressed evidence storage.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
@@ -13,6 +14,12 @@ pub enum ArtifactError {
 #[derive(Debug, Clone)]
 pub struct ArtifactStore {
     root: PathBuf,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ArtifactInventory {
+    pub hashes: BTreeSet<String>,
+    pub invalid_entries: Vec<String>,
 }
 
 impl ArtifactStore {
@@ -81,6 +88,49 @@ impl ArtifactStore {
     pub fn verify(&self, hash: &str) -> Result<bool, ArtifactError> {
         Ok(self.get(hash)?.is_some())
     }
+
+    pub fn inventory(&self) -> Result<ArtifactInventory, ArtifactError> {
+        let mut root = self.root.clone();
+        for component in [".goodtime", "artifacts", "sha256"] {
+            root.push(component);
+            let metadata = match std::fs::symlink_metadata(&root) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return Ok(ArtifactInventory::default());
+                }
+                Err(error) => return Err(ArtifactError::Io(error.to_string())),
+            };
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                return Err(ArtifactError::Io(format!(
+                    "{} is not a plain directory",
+                    root.display()
+                )));
+            }
+        }
+        let mut inventory = ArtifactInventory::default();
+        for entry in
+            std::fs::read_dir(&root).map_err(|error| ArtifactError::Io(error.to_string()))?
+        {
+            let entry = entry.map_err(|error| ArtifactError::Io(error.to_string()))?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let metadata = std::fs::symlink_metadata(entry.path())
+                .map_err(|error| ArtifactError::Io(format!("{name}: {error}")))?;
+            if metadata.file_type().is_file() && is_sha256_hex(&name) {
+                inventory.hashes.insert(name);
+            } else {
+                inventory.invalid_entries.push(name);
+            }
+        }
+        inventory.invalid_entries.sort();
+        Ok(inventory)
+    }
+}
+
+fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 #[cfg(test)]

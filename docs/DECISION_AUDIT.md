@@ -39,6 +39,8 @@ separates what is proven now from what is merely intended.
 | Cycle renewal | explicit actor-bound capability, exact archive binding, symlink rejection, unique archives, conflict-safe close, real 003 renewal | PASS |
 | Store checkpoint I/O faults | nine helper-process checkpoints; exact old/new graph and event recovery; journal/temp cleanup; full verification | PASS |
 | Bundle signatures | explicit Ed25519 sidecar over canonical manifest; external SPKI trust; wrong/missing key and tamper rejection; CLI smoke | PASS |
+| Artifact retention | exact signed-bundle/archive binding; current/shared protection; atomic trash/event GC; checkpoint/restore fault matrix | PASS |
+| Compressed bundles | deterministic streaming tar.gz; bounded safe extraction; multi-member corruption rejection; signed archive repack | PASS |
 
 ## Open risks
 
@@ -48,9 +50,9 @@ separates what is proven now from what is merely intended.
 | Policy changes are declaration rewrites | Compliance history is not yet first-class | policy-change events if audit requirements demand them |
 | Broad reinclude patterns can reintroduce noise | Users may weaken freshness accidentally | presets or warnings for broad reincludes |
 | Crash and checkpoint-fault testing cover process exit and synchronous I/O errors, not power loss | Filesystem durability under sudden power loss remains uncertain | power-loss fault injection |
-| Artifact retention is unbounded | Evidence storage grows without garbage collection | retention and compaction policy |
+| Archived evidence reclamation requires external signed bundles and operator cleanup of crash-left trash | Automatic archival retention is intentionally not implicit | remote retention or automatic trash recovery |
 | Bundle signing key lifecycle is external | Compromised private keys remain trusted until out-of-band revocation | key rotation/revocation or hardware-backed signing |
-| Bundle export copies full trees | Large repositories produce large bundles | compression or streaming export |
+| Archive verification needs temporary extraction space | Untrusted archives are bounded but can require up to 8 GiB temporarily | direct streaming verification if required |
 | Windows runner runtime is not locally executed | Cross-compile and leader-exit/PID-death regression exist, but runtime behavior is unverified here | Windows CI execution |
 | Unix detached-before-observation residual | A daemon that detaches between snapshots can escape termination | sandbox or job supervisor if untrusted runners are supported |
 | OpenCode upstream npm dependency chain | 21 moderate package findings from two advisories remain without compatible npm fixes | upstream patch plus adapter typecheck/unit/live regression |
@@ -76,7 +78,8 @@ advisories are accepted with revisit triggers. Explicit cycle renewal is also
 complete and created real Run 003 in the same workspace. Run 004 adds a
 nine-checkpoint I/O fault matrix with exact graph/event recovery and bounded
 durability claims. Run 005 adds explicit Ed25519 bundle signing with external
-key trust and release CLI smoke coverage. Gate 5 continues with Windows runtime
-CI, power-loss boundaries, artifact retention, and bundle compression. Additional
-platforms, execution backends, and assurance providers remain optional future
-work.
+key trust and release CLI smoke coverage. Run 006 adds bundle-backed artifact
+retention and deterministic streaming tar.gz bundles with bounded safe
+verification. Gate 5 continues with Windows runtime CI, power-loss boundaries,
+release packaging, and optional remote retention. Additional platforms,
+execution backends, and assurance providers remain optional future work.
