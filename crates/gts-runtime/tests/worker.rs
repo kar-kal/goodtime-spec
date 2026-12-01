@@ -270,3 +270,82 @@ fn remote_worker_rejects_id_reuse_with_a_different_payload() {
         .unwrap_err();
     assert!(error.to_string().contains("different payload"), "{error}");
 }
+
+#[test]
+fn remote_worker_replays_from_a_durable_journal_after_restart() {
+    let workspace = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let journal = state.path().join("journal");
+    let count = workspace.path().join("count");
+    let command = vec![
+        env!("CARGO_BIN_EXE_gts-worker").into(),
+        "--journal-dir".into(),
+        journal.display().to_string(),
+    ];
+    let argv = vec![
+        "sh".into(),
+        "-c".into(),
+        format!("printf x >> {}; printf ok", count.display()),
+    ];
+    let first = RemoteTestRunner::new(command.clone());
+    first
+        .run_command_with_id(
+            99,
+            &argv,
+            workspace.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+    drop(first);
+    let second = RemoteTestRunner::new(command);
+    let output = second
+        .run_command_with_id(
+            99,
+            &argv,
+            workspace.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+    assert_eq!(output.stdout, b"ok");
+    assert_eq!(std::fs::read_to_string(count).unwrap(), "x");
+}
+
+#[cfg(unix)]
+#[test]
+fn remote_worker_retries_transport_failures_with_the_same_id() {
+    use std::os::unix::fs::PermissionsExt;
+    let workspace = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let marker = state.path().join("retried");
+    let journal = state.path().join("journal");
+    let count = workspace.path().join("count");
+    let script = state.path().join("flaky-worker.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nif [ ! -f '{}' ]; then touch '{}'; exit 1; fi\nexec '{}' --journal-dir '{}'\n",
+            marker.display(),
+            marker.display(),
+            env!("CARGO_BIN_EXE_gts-worker"),
+            journal.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let runner = RemoteTestRunner::new(vec![script.display().to_string()]).with_retries(1);
+    let argv = vec![
+        "sh".into(),
+        "-c".into(),
+        format!("printf x >> {}; printf ok", count.display()),
+    ];
+    let output = runner
+        .run_command_with_id(
+            100,
+            &argv,
+            workspace.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+    assert_eq!(output.stdout, b"ok");
+    assert_eq!(std::fs::read_to_string(count).unwrap(), "x");
+}

@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-12-01
 - Validation: PASS
+- Follow-up: ADR-0072 adds a durable journal and transport retries.
 
 ## Context
 

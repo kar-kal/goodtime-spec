@@ -337,6 +337,7 @@ pub struct RemoteTestRunner {
     command: Vec<String>,
     timeout: Duration,
     max_response_bytes: usize,
+    retries: usize,
     pool: WorkerPool,
     next_id: AtomicU64,
     active: Mutex<HashMap<u64, Arc<Mutex<Option<Child>>>>>,
@@ -348,6 +349,7 @@ impl RemoteTestRunner {
             command,
             timeout: DEFAULT_TIMEOUT,
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
+            retries: 0,
             pool: WorkerPool::new(DEFAULT_POOL_SIZE),
             next_id: AtomicU64::new(1),
             active: Mutex::new(HashMap::new()),
@@ -366,6 +368,11 @@ impl RemoteTestRunner {
 
     pub fn with_max_response_bytes(mut self, max: usize) -> Self {
         self.max_response_bytes = max.max(1);
+        self
+    }
+
+    pub fn with_retries(mut self, retries: usize) -> Self {
+        self.retries = retries;
         self
     }
 
@@ -406,43 +413,52 @@ impl RemoteTestRunner {
             id,
             request,
         };
-        let mut lease = self.pool.acquire(&self.command, self.max_response_bytes)?;
-        let child = lease.connection().child_handle();
-        if let Ok(mut active) = self.active.lock() {
-            active.insert(id, child);
-        }
-        let result = lease
-            .connection()
-            .request(&request, self.timeout)
-            .and_then(|response| {
-                if response.protocol != WORKER_PROTOCOL {
-                    return Err(EvidenceError::Runner(format!(
-                        "unsupported worker protocol: {}",
-                        response.protocol
-                    )));
+        let mut attempt = 0;
+        loop {
+            let mut lease = self.pool.acquire(&self.command, self.max_response_bytes)?;
+            let child = lease.connection().child_handle();
+            if let Ok(mut active) = self.active.lock() {
+                active.insert(id, child);
+            }
+            let transport = lease.connection().request(&request, self.timeout);
+            if let Ok(mut active) = self.active.lock() {
+                active.remove(&id);
+            }
+            let response = match transport {
+                Ok(response) => response,
+                Err(error) => {
+                    lease.discard();
+                    if attempt < self.retries {
+                        attempt += 1;
+                        continue;
+                    }
+                    return Err(error);
                 }
-                if response.id != id {
-                    return Err(EvidenceError::Runner(format!(
-                        "worker response id {} does not match request {id}",
-                        response.id
-                    )));
-                }
-                if !response.ok {
-                    return Err(EvidenceError::Runner(
-                        response
-                            .error
-                            .unwrap_or_else(|| "worker reported failure".into()),
-                    ));
-                }
+            };
+            let validated = if response.protocol != WORKER_PROTOCOL {
+                Err(EvidenceError::Runner(format!(
+                    "unsupported worker protocol: {}",
+                    response.protocol
+                )))
+            } else if response.id != id {
+                Err(EvidenceError::Runner(format!(
+                    "worker response id {} does not match request {id}",
+                    response.id
+                )))
+            } else if !response.ok {
+                Err(EvidenceError::Runner(
+                    response
+                        .error
+                        .unwrap_or_else(|| "worker reported failure".into()),
+                ))
+            } else {
                 Ok(response)
-            });
-        if let Ok(mut active) = self.active.lock() {
-            active.remove(&id);
+            };
+            if validated.is_err() {
+                lease.discard();
+            }
+            return validated;
         }
-        if result.is_err() {
-            lease.discard();
-        }
-        result
     }
 }
 

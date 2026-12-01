@@ -2,8 +2,10 @@ use gts_runtime::worker::{
     WORKER_PROTOCOL, WorkerCommandOutput, WorkerRequest, WorkerRequestKind, WorkerResponse,
     hex_encode,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -11,7 +13,119 @@ const MAX_CACHED_RESPONSES: usize = 1024;
 const MAX_CACHED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_CACHE_ENTRY_BYTES: usize = 4 * 1024 * 1024;
 
+#[derive(Serialize, Deserialize)]
+struct JournalEntry {
+    payload_sha256: String,
+    response: WorkerResponse,
+}
+
+struct Journal {
+    dir: PathBuf,
+}
+
+impl Journal {
+    fn open(dir: PathBuf) -> Result<Self, String> {
+        std::fs::create_dir_all(&dir).map_err(|error| format!("journal dir: {error}"))?;
+        Ok(Self { dir })
+    }
+
+    fn response_path(&self, id: u64) -> PathBuf {
+        self.dir.join(format!("{id}.response.json"))
+    }
+
+    fn started_path(&self, id: u64) -> PathBuf {
+        self.dir.join(format!("{id}.started"))
+    }
+
+    fn lookup(&self, id: u64, payload_sha256: &str) -> Result<Option<WorkerResponse>, String> {
+        let response_path = self.response_path(id);
+        if let Ok(bytes) = std::fs::read(&response_path) {
+            let entry: JournalEntry = serde_json::from_slice(&bytes)
+                .map_err(|error| format!("journal response: {error}"))?;
+            if entry.payload_sha256 != payload_sha256 {
+                return Err("request id reused with a different payload".into());
+            }
+            return Ok(Some(entry.response));
+        }
+        let started_path = self.started_path(id);
+        if let Ok(bytes) = std::fs::read(&started_path) {
+            let started = String::from_utf8_lossy(&bytes);
+            if started.trim() != payload_sha256 {
+                return Err("request id reused with a different payload".into());
+            }
+            return Err(
+                "request id was started but no response was journaled; refusing replay".into(),
+            );
+        }
+        Ok(None)
+    }
+
+    fn mark_started(&self, id: u64, payload_sha256: &str) -> Result<(), String> {
+        let path = self.started_path(id);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => file
+                .write_all(payload_sha256.as_bytes())
+                .and_then(|()| file.sync_all())
+                .map_err(|error| format!("journal started: {error}")),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let bytes =
+                    std::fs::read(&path).map_err(|error| format!("journal started: {error}"))?;
+                if String::from_utf8_lossy(&bytes).trim() == payload_sha256 {
+                    Ok(())
+                } else {
+                    Err("request id reused with a different payload".into())
+                }
+            }
+            Err(error) => Err(format!("journal started: {error}")),
+        }
+    }
+
+    fn store(
+        &self,
+        id: u64,
+        payload_sha256: &str,
+        response: &WorkerResponse,
+    ) -> Result<(), String> {
+        let entry = JournalEntry {
+            payload_sha256: payload_sha256.into(),
+            response: response.clone(),
+        };
+        let bytes =
+            serde_json::to_vec(&entry).map_err(|error| format!("journal entry: {error}"))?;
+        let path = self.response_path(id);
+        let temp = self.dir.join(format!(".{id}.{}.tmp", std::process::id()));
+        std::fs::write(&temp, bytes).map_err(|error| format!("journal write: {error}"))?;
+        std::fs::rename(&temp, &path).map_err(|error| format!("journal rename: {error}"))?;
+        let _ = std::fs::remove_file(self.started_path(id));
+        Ok(())
+    }
+}
+
+fn journal_from_args() -> Result<Option<Journal>, String> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--journal-dir" {
+            let path = args
+                .next()
+                .ok_or_else(|| "--journal-dir requires a path".to_string())?;
+            return Journal::open(Path::new(&path).to_path_buf()).map(Some);
+        }
+    }
+    Ok(None)
+}
+
 fn main() -> ExitCode {
+    let journal = match journal_from_args() {
+        Ok(journal) => journal,
+        Err(error) => {
+            eprintln!("worker journal: {error}");
+            return ExitCode::from(1);
+        }
+    };
     let stdin = std::io::stdin();
     let mut reader = stdin.lock();
     let mut line = String::new();
@@ -63,6 +177,31 @@ fn main() -> ExitCode {
             }
             continue;
         }
+        if let Some(journal) = &journal {
+            match journal.lookup(id, &payload_hash) {
+                Ok(Some(cached)) => {
+                    if write_response(&cached).is_err() {
+                        return ExitCode::from(1);
+                    }
+                    continue;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    let response = WorkerResponse::failure(id, error);
+                    if write_response(&response).is_err() {
+                        return ExitCode::from(1);
+                    }
+                    continue;
+                }
+            }
+            if let Err(error) = journal.mark_started(id, &payload_hash) {
+                let response = WorkerResponse::failure(id, error);
+                if write_response(&response).is_err() {
+                    return ExitCode::from(1);
+                }
+                continue;
+            }
+        }
         let response = match request.request {
             WorkerRequestKind::Test {
                 graph,
@@ -98,6 +237,12 @@ fn main() -> ExitCode {
                 Err(error) => WorkerResponse::failure(id, error.to_string()),
             },
         };
+        if let Some(journal) = &journal {
+            if let Err(error) = journal.store(id, &payload_hash, &response) {
+                eprintln!("worker journal: {error}");
+                return ExitCode::from(1);
+            }
+        }
         let response_bytes = serde_json::to_vec(&response)
             .map(|bytes| bytes.len())
             .unwrap_or(0);
