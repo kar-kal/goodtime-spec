@@ -42,7 +42,8 @@
   worker token authentication, signed authority/worker identity, action-scoped
   enrollment grants with live and push revocation, authority trust anchors, a
   derived worker registry, multi-run authority composition over isolated roots,
-  a versioned remote store adapter, a versioned grant control channel, run/node scopes,
+  a versioned remote store adapter, an evaluated trust-anchor path for hardware
+  keys and SSO, a versioned grant control channel, run/node scopes,
   signed execution receipts, remote workspace handles, kernel
   test/effect composition, a crash-consistent worker journal with status
   reporting and fsync-boundary fault evidence, remote-capable bundle sinks and

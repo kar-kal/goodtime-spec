@@ -195,7 +195,7 @@ destination, and operator-visible worker state.
 Status: passed at the process-crash and fsync-boundary level. Hardware power-loss
 evidence is explicitly out of scope for this gate and remains a revisit trigger.
 
-## Gate 12 — Trust and scale (in progress)
+## Gate 12 — Trust and scale (passed)
 
 - Add a principal/worker registry with trust anchors and key rotation/revocation
   distribution. (Implemented: derived `WorkerRegistryReport`, trusted grant
@@ -208,9 +208,15 @@ evidence is explicitly out of scope for this gate and remains a revisit trigger.
   remain a later adapter.)
 - Keep local single-run mode as the default.
 - Evaluate hardware-backed keys and platform SSO as optional trust anchors.
+  (Evaluated in `docs/TRUST_ANCHOR_EVALUATION.md` and ADR-0092: software
+  Ed25519 remains the default; hardware requires an `AuthoritySigner` port and
+  native Ed25519; SSO is operator authentication, not an evidence signer.)
 
 Exit evidence: key rotation and revocation across runners, multiple runs sharing
 one authority, and no cross-tenant evidence access.
+
+Status: passed. The trust-anchor evaluation is complete; hardware and SSO
+integration are optional follow-ups rather than required gate items.
 
 ## Gate 13 — Productization
 
