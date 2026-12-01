@@ -213,6 +213,16 @@ gts start N-001 --lease lease.json --lease-use lease-use.json \
   --actor object --actor-session worker-1
 ```
 
+Rotate the local authority key after a compromise or scheduled change:
+
+```bash
+gts lease rotate --actor meta --actor-session meta-1
+```
+
+The rotation event is signed by the previous key, old leases remain valid for
+their issued time, and `gts-verify --authority-key <initial-key>` walks the
+rotation chain when replaying a bundle.
+
 Withdraw an unused or in-flight lease:
 
 ```bash

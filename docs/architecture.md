@@ -24,6 +24,8 @@
   application authorization.
 - Lease revocation is an event; `start` and `produce` fail closed after
   revocation, while `gts-verify` checks revocation ordering offline.
+- Authority rotation is a signed chain; historical lease issuers remain valid
+  before their rotation, and `gts-verify` walks the chain from an initial key.
 - `gts-port`: platform-neutral capability contracts.
 - `gts-host-protocol`: versioned stdio JSON-RPC DTOs and framing.
 - `gts-broker`: policy delegation, capability negotiation and idempotency.
