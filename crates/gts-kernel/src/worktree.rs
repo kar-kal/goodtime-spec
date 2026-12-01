@@ -154,7 +154,7 @@ impl App {
         let abs_str = abs_path.to_string_lossy().into_owned();
         git_run(&self.root, &["worktree", "remove", &abs_str])?;
         git_run(&self.root, &["branch", "-d", &branch])?;
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         if let Some(ref strat) = resolved_strategy {
             self.append(
                 actor,

@@ -1,7 +1,9 @@
-use gts_evidence::{CommandOutput, EvidenceError};
-use gts_kernel::{App, Clock, NewTest, StorePort, TestRunner};
+use gts_artifact::{ArtifactError, ArtifactInventory};
+use gts_evidence::{CommandOutput, EvidenceError, TreeSnapshot};
+use gts_kernel::{App, ArtifactPort, Clock, NewTest, StorePort, TestRunner, TreePort};
 use gts_model::{
-    ActorIdentity, ActorRole, EventLog, ObservationData, Profile, RunGraph, RunKind, RunnerKind,
+    ActorIdentity, ActorRole, EventLog, EvidenceScope, ObservationData, Profile, RunGraph, RunKind,
+    RunnerKind,
 };
 use gts_store::{ArtifactGcReceipt, ArtifactGcRequest, Snapshot, StoreError};
 use std::collections::BTreeSet;
@@ -237,4 +239,87 @@ fn store_port_runs_the_kernel_without_local_state() {
         !dir.path().join(".goodtime").exists(),
         "memory store must not create local state"
     );
+}
+
+struct FixedTree;
+
+impl TreePort for FixedTree {
+    fn capture(&self, _root: &Path, _scope: &EvidenceScope) -> Result<TreeSnapshot, EvidenceError> {
+        Ok(TreeSnapshot {
+            tree_sha256: "b".repeat(64),
+            files: Default::default(),
+            commit: None,
+        })
+    }
+}
+
+#[derive(Default)]
+struct FixedArtifacts {
+    stored: Mutex<Vec<Vec<u8>>>,
+}
+
+impl ArtifactPort for FixedArtifacts {
+    fn put_bytes(&self, bytes: &[u8]) -> Result<String, ArtifactError> {
+        self.stored.lock().unwrap().push(bytes.to_vec());
+        Ok("a".repeat(64))
+    }
+
+    fn inventory(&self) -> Result<ArtifactInventory, ArtifactError> {
+        Ok(ArtifactInventory::default())
+    }
+
+    fn path(&self, hash: &str) -> PathBuf {
+        PathBuf::from(format!("memory/artifacts/{hash}"))
+    }
+
+    fn size(&self, _hash: &str) -> Result<u64, ArtifactError> {
+        Ok(0)
+    }
+}
+
+#[test]
+fn tree_and_artifact_ports_drive_review_hashing() {
+    let dir = tempfile::tempdir().unwrap();
+    let artifacts = Arc::new(FixedArtifacts::default());
+    let app = App::open(dir.path())
+        .with_tree(Arc::new(FixedTree))
+        .with_artifacts(artifacts.clone());
+    let meta = actor(ActorRole::Meta, "meta-1");
+    let object = actor(ActorRole::Object, "object-1");
+    let review = actor(ActorRole::Review, "review-1");
+    app.init("ports", RunKind::Docs, Profile::Standard).unwrap();
+    app.add_requirement(&meta, "The guide SHALL exist", "P1")
+        .unwrap();
+    app.add_node(
+        &meta,
+        "Write guide",
+        vec!["FR-001".into()],
+        Some("GUIDE.md".into()),
+        vec![],
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("GUIDE.md"), "# Guide\n").unwrap();
+    app.start(&object, "N-001").unwrap();
+    app.produce(&object, "N-001").unwrap();
+    std::fs::create_dir_all(dir.path().join("reviews")).unwrap();
+    std::fs::write(dir.path().join("reviews/N-001.md"), "PASS\n").unwrap();
+    let event = app
+        .review(
+            &review,
+            "N-001",
+            gts_model::Verdict::Pass,
+            "reviews/N-001.md",
+        )
+        .unwrap();
+    let gts_model::EventBody::Review {
+        report_sha256,
+        tree_sha256,
+        ..
+    } = event.body
+    else {
+        panic!("expected review event");
+    };
+    assert_eq!(report_sha256, "a".repeat(64));
+    assert_eq!(tree_sha256, "b".repeat(64));
+    assert_eq!(artifacts.stored.lock().unwrap()[0], b"PASS\n");
 }

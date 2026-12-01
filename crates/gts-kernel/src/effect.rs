@@ -90,7 +90,7 @@ impl App {
         let (node, _, _, _) =
             validate_effect_execution(&snapshot, effect_id, expected_effect_sha256, gate)?;
 
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let operation = format!("effect:{effect_id}:{expected_effect_sha256}:{gate}");
         let scope = format!("node:{node}");
         let request = CapabilityRequest {
@@ -125,7 +125,7 @@ impl App {
         ensure_active(&workflow)?;
         let (node, command, effect_sha256, timeout_secs) =
             validate_effect_execution(&snapshot, effect_id, expected_effect_sha256, gate)?;
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let operation = format!("effect:{effect_id}:{expected_effect_sha256}:{gate}");
         let scope = format!("node:{node}");
         let reservation = self.reserve_capability(

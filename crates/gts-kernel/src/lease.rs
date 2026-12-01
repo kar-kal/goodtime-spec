@@ -75,7 +75,7 @@ impl App {
         } else {
             request.actions
         };
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let round = workflow.rounds.get(&request.node).copied().unwrap_or(0) + 1;
         let issued = chrono::DateTime::parse_from_rfc3339(&self.clock.now())
             .map_err(|error| reject(format!("clock returned an invalid timestamp: {error}")))?

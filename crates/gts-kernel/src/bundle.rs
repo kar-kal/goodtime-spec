@@ -25,7 +25,7 @@ impl App {
         }
         std::fs::create_dir_all(&dest).map_err(|error| AppError::Io(error.to_string()))?;
         let snapshot = self.snapshot()?;
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let (run_path, events_path, _) = self.store.paths();
         let run_text =
             std::fs::read_to_string(&run_path).map_err(|error| AppError::Io(error.to_string()))?;
@@ -85,7 +85,7 @@ impl App {
             )));
         }
         let snapshot = self.snapshot()?;
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let (run_path, events_path, _) = self.store.paths();
         let run_text =
             std::fs::read_to_string(&run_path).map_err(|error| AppError::Io(error.to_string()))?;
@@ -127,20 +127,19 @@ impl App {
                 source: bundle_archive::BundleEntrySource::File(self.root.join(rel)),
             });
         }
-        let store = ArtifactStore::new(&self.root);
         let hashes = event_artifact_hashes(&snapshot.events);
         for hash in &hashes {
             entries.push(bundle_archive::BundleEntry {
                 path: format!("artifacts/sha256/{hash}"),
                 source: bundle_archive::BundleEntrySource::VerifiedFile(
-                    store.path(hash),
+                    self.artifacts.path(hash),
                     hash.clone(),
                 ),
             });
             entries.push(bundle_archive::BundleEntry {
                 path: format!("workspace/.goodtime/artifacts/sha256/{hash}"),
                 source: bundle_archive::BundleEntrySource::VerifiedFile(
-                    store.path(hash),
+                    self.artifacts.path(hash),
                     hash.clone(),
                 ),
             });
@@ -148,7 +147,10 @@ impl App {
         for (rel, hash) in event_report_paths(&snapshot.events) {
             entries.push(bundle_archive::BundleEntry {
                 path: format!("workspace/{rel}"),
-                source: bundle_archive::BundleEntrySource::VerifiedFile(store.path(&hash), hash),
+                source: bundle_archive::BundleEntrySource::VerifiedFile(
+                    self.artifacts.path(&hash),
+                    hash,
+                ),
             });
         }
         for artifact in &snapshot.graph.delivery.final_artifacts {
@@ -447,7 +449,7 @@ impl App {
         if snapshot.graph.node(node).is_none() {
             return Err(reject(format!("unknown node {node}")));
         }
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let operation = format!("federate:{}:{}", bundle.display(), public_key.display());
         let scope = format!("node:{node}");
         let request = CapabilityRequest {
@@ -528,7 +530,7 @@ impl App {
             (parsed.manifest_sha256, sig)
         };
         let signature: gts_proof::BundleSignature = serde_json::from_slice(&sig_bytes)?;
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let operation = format!("federate:{}:{}", bundle.display(), public_key.display());
         let scope = format!("node:{node}");
         let reservation = self.reserve_capability(
@@ -577,7 +579,7 @@ impl App {
         bundles: &[BundleTrust],
     ) -> Result<ArtifactRetentionPlan, AppError> {
         let snapshot = self.snapshot()?;
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let archives = archive_bindings(&self.root)?;
         let references = references_from_archives(&snapshot.events, &archives);
         let current_run = snapshot.graph.run.id.clone();
@@ -628,7 +630,7 @@ impl App {
             eligible_runs.insert(run_id);
         }
 
-        let inventory = ArtifactStore::new(&self.root).inventory()?;
+        let inventory = self.artifacts.inventory()?;
         let mut all_references = BTreeSet::new();
         for hashes in references.values() {
             all_references.extend(hashes.iter().cloned());
@@ -672,12 +674,11 @@ impl App {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let store = ArtifactStore::new(&self.root);
         let candidate_bytes = candidates
             .iter()
             .map(|hash| {
-                std::fs::metadata(store.path(hash))
-                    .map(|metadata| metadata.len())
+                self.artifacts
+                    .size(hash)
                     .map_err(|error| AppError::Io(format!("{hash}: {error}")))
             })
             .collect::<Result<Vec<_>, _>>()?

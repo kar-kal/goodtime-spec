@@ -119,7 +119,7 @@ impl App {
             workspace: ".".into(),
             created: self.clock.now(),
         });
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         Ok((snapshot, graph, archive_binding, tree.tree_sha256))
     }
 
@@ -308,7 +308,7 @@ impl App {
         if state.status != "pending" || decision.trim().is_empty() {
             return Err(reject("escalation is not pending or decision is empty"));
         }
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let request = CapabilityRequest {
             kind: CapabilityKind::Escalation,
             run: snapshot.graph.run.id.clone(),
@@ -357,7 +357,7 @@ impl App {
         if state.status != "pending" || decision.trim().is_empty() {
             return Err(reject("escalation is not pending or decision is empty"));
         }
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let expected = format!(
             "escalation:{escalation}:{decision}:tree:{}",
             tree.tree_sha256
@@ -403,7 +403,7 @@ impl App {
             return Err(reject("plan revision needs reason and summary"));
         }
         let snapshot = self.snapshot()?;
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let request = CapabilityRequest {
             kind: CapabilityKind::PlanRevision,
             run: snapshot.graph.run.id.clone(),
@@ -444,7 +444,7 @@ impl App {
             return Err(reject("plan revision needs reason and summary"));
         }
         let snapshot = self.snapshot()?;
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let expected = format!("plan-revision:{reason}:{summary}:tree:{}", tree.tree_sha256);
         if token.is_some() && details != expected {
             return Err(reject(
@@ -490,7 +490,7 @@ impl App {
             return Err(reject("cycle close requires a reason"));
         }
         let snapshot = self.snapshot()?;
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let request = CapabilityRequest {
             kind: CapabilityKind::CycleClose,
             run: snapshot.graph.run.id.clone(),
@@ -532,7 +532,7 @@ impl App {
         if workflow.run_status == RunStatus::Closed {
             return Err(reject("run is already closed"));
         }
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let expected = format!(
             "cycle-close:{}:{reason}:tree:{}",
             snapshot.graph.run.id, tree.tree_sha256
@@ -603,7 +603,7 @@ impl App {
             .iter()
             .find(|item| item.id == gate)
             .ok_or_else(|| reject(format!("unknown gate {gate}")))?;
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let request = CapabilityRequest {
             kind: CapabilityKind::Approval,
             run: snapshot.graph.run.id.clone(),
@@ -653,7 +653,7 @@ impl App {
             .iter()
             .find(|item| item.id == gate)
             .ok_or_else(|| reject(format!("unknown gate {gate}")))?;
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let expected = format!(
             "gate:{gate}:{}:{}:tree:{}",
             declaration.operation, declaration.scope, tree.tree_sha256

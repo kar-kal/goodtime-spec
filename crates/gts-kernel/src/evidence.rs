@@ -102,8 +102,8 @@ impl App {
         let parsed: SemanticReport = serde_json::from_slice(&bytes)
             .map_err(|error| reject(format!("invalid semantic report: {error}")))?;
         validate_semantic_report(&snapshot.graph, &parsed, &self.root)?;
-        ArtifactStore::new(&self.root).put_bytes(&bytes)?;
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        self.artifacts.put_bytes(&bytes)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let provider = next_provider(&snapshot.events, "SEM-")?;
         let reservation = self.reserve_capability(
             actor,
@@ -174,7 +174,7 @@ impl App {
                 "report already exists: {report}; the gate must produce it"
             )));
         }
-        let before_tree = capture_tree_scoped(&self.root, &before.graph.scope)?;
+        let before_tree = self.tree.capture(&self.root, &before.graph.scope)?;
         let output = match self.test_runner.run_command(&argv, &self.root, timeout) {
             Ok(output) => output,
             Err(gts_evidence::EvidenceError::TimedOut) => {
@@ -182,7 +182,7 @@ impl App {
             }
             Err(error) => return Err(error.into()),
         };
-        let after_tree = capture_tree_scoped(&self.root, &before.graph.scope)?;
+        let after_tree = self.tree.capture(&self.root, &before.graph.scope)?;
         if after_tree.tree_sha256 != before_tree.tree_sha256 {
             return Err(reject(
                 "semantic gate changed project files; nothing recorded",
@@ -204,12 +204,12 @@ impl App {
         let parsed: SemanticReport = serde_json::from_slice(&bytes)
             .map_err(|error| reject(format!("invalid semantic report: {error}")))?;
         validate_semantic_report(&after.graph, &parsed, &self.root)?;
-        ArtifactStore::new(&self.root).put_bytes(&bytes)?;
+        self.artifacts.put_bytes(&bytes)?;
         let provider = next_provider(&after.events, "SEM-")?;
         let mut combined = Vec::new();
         combined.extend_from_slice(&output.stdout);
         combined.extend_from_slice(&output.stderr);
-        ArtifactStore::new(&self.root).put_bytes(&combined)?;
+        self.artifacts.put_bytes(&combined)?;
         let reservation = self.reserve_capability(
             actor,
             token,
@@ -285,7 +285,7 @@ impl App {
             return Err(reject("reviewed-by must match the actor session"));
         }
         let snapshot = self.snapshot()?;
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let event = snapshot.events.events.iter().rev().find(|event| {
             matches!(&event.body, EventBody::Semantic { provider: id, .. } if id == provider)
         }).ok_or_else(|| reject(format!("unknown semantic provider {provider}")))?;
@@ -389,11 +389,11 @@ impl App {
                 return Err(reject(format!("unknown requirement {fr}")));
             }
         }
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let provider = next_provider(&snapshot.events, "SEM-")?;
         let report = serde_json::json!({ "frs": frs, "reason": reason, "owner": owner });
         let report_bytes = serde_json::to_vec(&report)?;
-        ArtifactStore::new(&self.root).put_bytes(&report_bytes)?;
+        self.artifacts.put_bytes(&report_bytes)?;
         let reservation = self.reserve_capability(
             actor,
             token,
@@ -456,7 +456,7 @@ impl App {
         if snapshot.graph.node(node).is_none() {
             return Err(reject(format!("unknown node {node}")));
         }
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let operation = format!("snapshot:{snapshot_path}");
         let scope = format!("node:{node}");
         let request = CapabilityRequest {
@@ -498,8 +498,8 @@ impl App {
         let round = workflow.rounds.get(node).copied().unwrap_or(0);
         let bytes = read_inside(&self.root, snapshot_path)?;
         let snapshot_sha256 = gts_proof::sha256_bytes(&bytes);
-        ArtifactStore::new(&self.root).put_bytes(&bytes)?;
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        self.artifacts.put_bytes(&bytes)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let operation = format!("snapshot:{snapshot_path}");
         let scope = format!("node:{node}");
         let reservation = self.reserve_capability(

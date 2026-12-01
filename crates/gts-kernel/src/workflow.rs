@@ -49,7 +49,7 @@ impl App {
         let round = workflow.rounds.get(node).copied().unwrap_or(0) + 1;
         let tree = match &lease {
             Some(execution) => {
-                let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+                let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
                 self.verify_work_lease_execution(
                     execution,
                     crate::lease::WorkLeaseBinding {
@@ -302,8 +302,9 @@ impl App {
         }
         let workflow = project(&snapshot.graph, &snapshot.events)?;
         let round = workflow.rounds.get(node).copied().unwrap_or(0);
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
-        let (report_hash, _report_bytes) = read_report_hash(&self.root, report)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
+        let (report_hash, _report_bytes) =
+            read_report_hash(&self.root, report, self.artifacts.as_ref())?;
         if expected_report_sha256.is_some_and(|expected| expected != report_hash) {
             return Err(reject("review report hash does not match attestation"));
         }
@@ -657,7 +658,7 @@ impl App {
         if workflow.run_status != RunStatus::Delivered {
             return Err(reject("only a delivered run can be reopened"));
         }
-        let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let reservation = self.reserve_capability(
             actor,
             token,

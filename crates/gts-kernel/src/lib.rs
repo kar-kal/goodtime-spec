@@ -10,7 +10,8 @@ pub use gts_identity::{ReviewAttestation, WorkLease, WorkLeaseExecution, WorkLea
 pub use gts_verify::BundleVerification;
 pub use lease::WorkLeaseRequest;
 pub use ports::{
-    CheckFn, Clock, FileStore, LocalTestRunner, ReferenceFn, StorePort, SystemClock, TestRunner,
+    ArtifactPort, CheckFn, Clock, FileStore, LocalArtifacts, LocalTestRunner, LocalTree,
+    ReferenceFn, StorePort, SystemClock, TestRunner, TreePort,
 };
 mod effect;
 mod evidence;
@@ -20,14 +21,11 @@ mod ports;
 mod workflow;
 mod worktree;
 
-use gts_artifact::ArtifactStore;
 use gts_capability::{
     Action, CapabilityError, CapabilityKind, CapabilityRegistry, CapabilityRequest,
     CapabilityReservation, authorize,
 };
-use gts_evidence::{
-    CheckReport, argv_for, assess, capture_tree_scoped, file_hash, read_evidence_artifact,
-};
+use gts_evidence::{CheckReport, argv_for, assess, file_hash, read_evidence_artifact};
 use gts_model::{
     ActorIdentity, DeliveryDefinition, Event, EventBody, EventLog, EvidenceScope, EvidenceStrength,
     EvidenceSubjectKind, ExecutionPolicy, Gate, ModelError, Node, ObservationData, Requirement,
@@ -368,11 +366,14 @@ pub struct App {
     operation_id: Mutex<Option<String>>,
     clock: Arc<dyn Clock>,
     test_runner: Arc<dyn TestRunner>,
+    tree: Arc<dyn TreePort>,
+    artifacts: Arc<dyn ArtifactPort>,
 }
 
 impl App {
     pub fn open(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
+        let artifacts = Arc::new(LocalArtifacts::new(&root));
         Self {
             store: Arc::new(FileStore::new(&root)),
             root,
@@ -380,6 +381,8 @@ impl App {
             operation_id: Mutex::new(None),
             clock: Arc::new(SystemClock),
             test_runner: Arc::new(LocalTestRunner),
+            tree: Arc::new(LocalTree),
+            artifacts,
         }
     }
 
@@ -398,10 +401,21 @@ impl App {
         self
     }
 
+    pub fn with_tree(mut self, tree: Arc<dyn TreePort>) -> Self {
+        self.tree = tree;
+        self
+    }
+
+    pub fn with_artifacts(mut self, artifacts: Arc<dyn ArtifactPort>) -> Self {
+        self.artifacts = artifacts;
+        self
+    }
+
     pub fn open_with_durable_grants(root: impl Into<PathBuf>) -> Result<Self, AppError> {
         let root = root.into();
         let registry =
             CapabilityRegistry::open(root.join(gts_store::STATE_DIR).join("grants.json"))?;
+        let artifacts = Arc::new(LocalArtifacts::new(&root));
         Ok(Self {
             store: Arc::new(FileStore::new(&root)),
             root,
@@ -409,6 +423,8 @@ impl App {
             operation_id: Mutex::new(None),
             clock: Arc::new(SystemClock),
             test_runner: Arc::new(LocalTestRunner),
+            tree: Arc::new(LocalTree),
+            artifacts,
         })
     }
 
@@ -695,7 +711,7 @@ impl App {
                 &events,
                 &expected,
                 Box::new(|| -> Result<(), AppError> {
-                    let current = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+                    let current = self.tree.capture(&self.root, &snapshot.graph.scope)?;
                     if current.tree_sha256 != expected_tree {
                         return Err(reject("workspace changed during operation; retry"));
                     }
@@ -745,9 +761,13 @@ fn read_inside(root: &Path, relative: &str) -> Result<Vec<u8>, AppError> {
     std::fs::read(canonical).map_err(|error| AppError::Io(error.to_string()))
 }
 
-fn read_report_hash(root: &Path, relative: &str) -> Result<(String, Vec<u8>), AppError> {
+fn read_report_hash(
+    root: &Path,
+    relative: &str,
+    artifacts: &dyn ArtifactPort,
+) -> Result<(String, Vec<u8>), AppError> {
     let bytes = read_inside(root, relative)?;
-    let hash = ArtifactStore::new(root).put_bytes(&bytes)?;
+    let hash = artifacts.put_bytes(&bytes)?;
     Ok((hash, bytes))
 }
 

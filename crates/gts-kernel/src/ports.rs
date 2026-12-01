@@ -1,7 +1,8 @@
 //! Kernel I/O ports: clock and test execution.
 
-use gts_evidence::{CommandOutput, EvidenceError};
-use gts_model::{EventLog, ObservationData, RunGraph};
+use gts_artifact::{ArtifactError, ArtifactInventory, ArtifactStore};
+use gts_evidence::{CommandOutput, EvidenceError, TreeSnapshot};
+use gts_model::{EventLog, EvidenceScope, ObservationData, RunGraph};
 use gts_store::{ArtifactGcReceipt, ArtifactGcRequest, Snapshot, Store, StoreError};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -97,6 +98,60 @@ impl StorePort for FileStore {
 
     fn paths(&self) -> (PathBuf, PathBuf, PathBuf) {
         self.inner.paths()
+    }
+}
+
+pub trait TreePort: Send + Sync {
+    fn capture(&self, root: &Path, scope: &EvidenceScope) -> Result<TreeSnapshot, EvidenceError>;
+}
+
+pub struct LocalTree;
+
+impl TreePort for LocalTree {
+    fn capture(&self, root: &Path, scope: &EvidenceScope) -> Result<TreeSnapshot, EvidenceError> {
+        gts_evidence::capture_tree_scoped(root, scope)
+    }
+}
+
+pub trait ArtifactPort: Send + Sync {
+    fn put_bytes(&self, bytes: &[u8]) -> Result<String, ArtifactError>;
+
+    fn inventory(&self) -> Result<ArtifactInventory, ArtifactError>;
+
+    fn path(&self, hash: &str) -> PathBuf;
+
+    fn size(&self, hash: &str) -> Result<u64, ArtifactError>;
+}
+
+pub struct LocalArtifacts {
+    store: ArtifactStore,
+}
+
+impl LocalArtifacts {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self {
+            store: ArtifactStore::new(root),
+        }
+    }
+}
+
+impl ArtifactPort for LocalArtifacts {
+    fn put_bytes(&self, bytes: &[u8]) -> Result<String, ArtifactError> {
+        self.store.put_bytes(bytes)
+    }
+
+    fn inventory(&self) -> Result<ArtifactInventory, ArtifactError> {
+        self.store.inventory()
+    }
+
+    fn path(&self, hash: &str) -> PathBuf {
+        self.store.path(hash)
+    }
+
+    fn size(&self, hash: &str) -> Result<u64, ArtifactError> {
+        std::fs::metadata(self.store.path(hash))
+            .map(|metadata| metadata.len())
+            .map_err(|error| ArtifactError::Io(error.to_string()))
     }
 }
 
