@@ -1,6 +1,8 @@
 //! Remote test-runner protocol and pooled persistent workers.
 
+use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use gts_evidence::{CommandOutput, EvidenceError};
+use gts_identity::{IdentityError, public_key_pem, verifying_key_from_pem};
 use gts_kernel::TestRunner;
 use gts_model::{ObservationData, RunGraph};
 use serde::{Deserialize, Serialize};
@@ -25,6 +27,10 @@ pub struct WorkerRequest {
     pub id: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authority_public_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
     #[serde(flatten)]
     pub request: WorkerRequestKind,
 }
@@ -59,6 +65,10 @@ pub struct WorkerResponse {
     pub id: u64,
     pub ok: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_public_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observation: Option<ObservationData>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<WorkerCommandOutput>,
@@ -72,6 +82,8 @@ impl WorkerResponse {
             protocol: WORKER_PROTOCOL.into(),
             id,
             ok: true,
+            worker_public_key: None,
+            signature: None,
             observation: Some(observation),
             command: None,
             error: None,
@@ -83,6 +95,8 @@ impl WorkerResponse {
             protocol: WORKER_PROTOCOL.into(),
             id,
             ok: true,
+            worker_public_key: None,
+            signature: None,
             observation: None,
             command: Some(command),
             error: None,
@@ -94,11 +108,53 @@ impl WorkerResponse {
             protocol: WORKER_PROTOCOL.into(),
             id,
             ok: false,
+            worker_public_key: None,
+            signature: None,
             observation: None,
             command: None,
             error: Some(error.into()),
         }
     }
+}
+
+#[derive(Serialize)]
+struct SignedWorkerRequest<'a> {
+    protocol: &'a str,
+    id: u64,
+    auth: &'a Option<String>,
+    request: &'a WorkerRequestKind,
+}
+
+#[derive(Serialize)]
+struct SignedWorkerResponse<'a> {
+    protocol: &'a str,
+    id: u64,
+    ok: bool,
+    observation: &'a Option<ObservationData>,
+    command: &'a Option<WorkerCommandOutput>,
+    error: &'a Option<String>,
+}
+
+pub fn request_payload(request: &WorkerRequest) -> Result<Vec<u8>, IdentityError> {
+    serde_json::to_vec(&SignedWorkerRequest {
+        protocol: &request.protocol,
+        id: request.id,
+        auth: &request.auth,
+        request: &request.request,
+    })
+    .map_err(|error| IdentityError::Encoding(error.to_string()))
+}
+
+pub fn response_payload(response: &WorkerResponse) -> Result<Vec<u8>, IdentityError> {
+    serde_json::to_vec(&SignedWorkerResponse {
+        protocol: &response.protocol,
+        id: response.id,
+        ok: response.ok,
+        observation: &response.observation,
+        command: &response.command,
+        error: &response.error,
+    })
+    .map_err(|error| IdentityError::Encoding(error.to_string()))
 }
 
 struct WorkerConnection {
@@ -351,6 +407,8 @@ pub struct RemoteTestRunner {
     max_response_bytes: usize,
     retries: usize,
     auth_token: Option<String>,
+    authority_key: Option<SigningKey>,
+    worker_keys: Vec<VerifyingKey>,
     pool: WorkerPool,
     next_id: AtomicU64,
     active: Mutex<HashMap<u64, Arc<Mutex<Option<Child>>>>>,
@@ -364,6 +422,8 @@ impl RemoteTestRunner {
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
             retries: 0,
             auth_token: None,
+            authority_key: None,
+            worker_keys: Vec::new(),
             pool: WorkerPool::new(DEFAULT_POOL_SIZE),
             next_id: AtomicU64::new(1),
             active: Mutex::new(HashMap::new()),
@@ -393,6 +453,26 @@ impl RemoteTestRunner {
     pub fn with_auth_token(mut self, token: impl Into<String>) -> Self {
         self.auth_token = Some(token.into());
         self
+    }
+
+    pub fn with_authority_key(mut self, key: SigningKey) -> Self {
+        self.authority_key = Some(key);
+        self
+    }
+
+    pub fn with_authority_key_pem(mut self, pem: &str) -> Result<Self, IdentityError> {
+        self.authority_key = Some(gts_identity::signing_key_from_pem(pem)?);
+        Ok(self)
+    }
+
+    pub fn with_worker_key(mut self, key: VerifyingKey) -> Self {
+        self.worker_keys.push(key);
+        self
+    }
+
+    pub fn with_worker_key_pem(mut self, pem: &str) -> Result<Self, IdentityError> {
+        self.worker_keys.push(verifying_key_from_pem(pem)?);
+        Ok(self)
     }
 
     pub fn allocate_request_id(&self) -> u64 {
@@ -427,12 +507,24 @@ impl RemoteTestRunner {
     }
 
     fn call(&self, id: u64, request: WorkerRequestKind) -> Result<WorkerResponse, EvidenceError> {
-        let request = WorkerRequest {
+        let mut request = WorkerRequest {
             protocol: WORKER_PROTOCOL.into(),
             id,
             auth: self.auth_token.clone(),
+            authority_public_key: None,
+            signature: None,
             request,
         };
+        if let Some(key) = &self.authority_key {
+            let payload = request_payload(&request)
+                .map_err(|error| EvidenceError::Runner(error.to_string()))?;
+            let signature = key.sign(&payload);
+            request.authority_public_key = Some(
+                public_key_pem(&key.verifying_key())
+                    .map_err(|error| EvidenceError::Runner(error.to_string()))?,
+            );
+            request.signature = Some(hex_encode(&signature.to_bytes()));
+        }
         let mut attempt = 0;
         loop {
             let mut lease = self.pool.acquire(
@@ -459,7 +551,16 @@ impl RemoteTestRunner {
                     return Err(error);
                 }
             };
-            let validated = if response.protocol != WORKER_PROTOCOL {
+            let signature_ok = if self.worker_keys.is_empty() {
+                Ok(())
+            } else {
+                verify_worker_response(&response, &self.worker_keys)
+            };
+            let validated = if let Err(error) = signature_ok {
+                Err(EvidenceError::Runner(format!(
+                    "worker response signature invalid: {error}"
+                )))
+            } else if response.protocol != WORKER_PROTOCOL {
                 Err(EvidenceError::Runner(format!(
                     "unsupported worker protocol: {}",
                     response.protocol
@@ -561,6 +662,34 @@ impl TestRunner for RemoteTestRunner {
         self.run_command_with_id(self.allocate_request_id(), argv, root, timeout)
     }
 }
+fn verify_worker_response(
+    response: &WorkerResponse,
+    allowed: &[VerifyingKey],
+) -> Result<(), IdentityError> {
+    let public_key = response
+        .worker_public_key
+        .as_deref()
+        .ok_or_else(|| IdentityError::Invalid("worker response is unsigned".into()))?;
+    let signature = response
+        .signature
+        .as_deref()
+        .ok_or_else(|| IdentityError::Invalid("worker response is unsigned".into()))?;
+    let key = verifying_key_from_pem(public_key)?;
+    if !allowed.contains(&key) {
+        return Err(IdentityError::Invalid(
+            "worker response key is not trusted".into(),
+        ));
+    }
+    let payload = response_payload(response)?;
+    let bytes = hex_decode(signature).map_err(|error| IdentityError::Invalid(error.to_string()))?;
+    let array: [u8; 64] = bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| IdentityError::Invalid("worker signature length".into()))?;
+    key.verify_strict(&payload, &ed25519_dalek::Signature::from_bytes(&array))
+        .map_err(|error| IdentityError::Crypto(format!("worker signature invalid: {error}")))
+}
+
 pub fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut output = String::with_capacity(bytes.len() * 2);

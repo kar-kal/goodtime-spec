@@ -28,6 +28,10 @@ struct Cli {
     worker_journal: Option<PathBuf>,
     #[arg(long = "worker-retries", global = true)]
     worker_retries: Option<usize>,
+    #[arg(long = "worker-authority-key", global = true)]
+    worker_authority_key: Option<PathBuf>,
+    #[arg(long = "worker-public-key", global = true)]
+    worker_public_key: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -796,6 +800,28 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
         }
         if let Ok(token) = std::env::var("GTS_WORKER_TOKEN") {
             runner = runner.with_auth_token(token);
+        }
+        if let Some(path) = &cli.worker_authority_key {
+            let pem = std::fs::read_to_string(path).map_err(|error| CliError {
+                code: 1,
+                message: format!("{}: {error}", path.display()),
+            })?;
+            runner = runner
+                .with_authority_key_pem(&pem)
+                .map_err(|error| CliError {
+                    code: 1,
+                    message: error.to_string(),
+                })?;
+        }
+        if let Some(path) = &cli.worker_public_key {
+            let pem = std::fs::read_to_string(path).map_err(|error| CliError {
+                code: 1,
+                message: format!("{}: {error}", path.display()),
+            })?;
+            runner = runner.with_worker_key_pem(&pem).map_err(|error| CliError {
+                code: 1,
+                message: error.to_string(),
+            })?;
         }
         app = app.with_test_runner(std::sync::Arc::new(runner));
     }

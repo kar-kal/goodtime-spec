@@ -1,6 +1,8 @@
+use ed25519_dalek::{Signature, Signer};
+use gts_identity::{public_key_pem, signing_key_from_pem, verifying_key_from_pem};
 use gts_runtime::worker::{
     WORKER_PROTOCOL, WorkerCommandOutput, WorkerRequest, WorkerRequestKind, WorkerResponse,
-    hex_encode,
+    hex_decode, hex_encode, request_payload, response_payload,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -212,11 +214,37 @@ fn main() -> ExitCode {
         }
     };
     let expected_token = std::env::var("GTS_WORKER_TOKEN").ok();
-    if expected_token.is_some() {
-        // The worker is single-threaded here; remove the secret before any test
-        // or command subprocess can inherit it.
-        unsafe { std::env::remove_var("GTS_WORKER_TOKEN") };
+    let authority_key = std::env::var("GTS_WORKER_AUTHORITY_KEY").ok();
+    let worker_private_key = std::env::var("GTS_WORKER_PRIVATE_KEY").ok();
+    for secret in [
+        "GTS_WORKER_TOKEN",
+        "GTS_WORKER_AUTHORITY_KEY",
+        "GTS_WORKER_PRIVATE_KEY",
+    ] {
+        // The worker is single-threaded here; remove secrets before any test or
+        // command subprocess can inherit them.
+        unsafe { std::env::remove_var(secret) };
     }
+    let authority_key = match authority_key {
+        Some(pem) => match verifying_key_from_pem(&pem) {
+            Ok(key) => Some(key),
+            Err(error) => {
+                eprintln!("worker authority key: {error}");
+                return ExitCode::from(1);
+            }
+        },
+        None => None,
+    };
+    let worker_key = match worker_private_key {
+        Some(pem) => match signing_key_from_pem(&pem) {
+            Ok(key) => Some(key),
+            Err(error) => {
+                eprintln!("worker private key: {error}");
+                return ExitCode::from(1);
+            }
+        },
+        None => None,
+    };
     let stdin = std::io::stdin();
     let mut reader = stdin.lock();
     let mut line = String::new();
@@ -236,7 +264,7 @@ fn main() -> ExitCode {
             Ok(request) => request,
             Err(error) => {
                 let response = WorkerResponse::failure(0, format!("worker request: {error}"));
-                if write_response(&response).is_err() {
+                if write_response_signed(&response, worker_key.as_ref()).is_err() {
                     return ExitCode::from(1);
                 }
                 continue;
@@ -247,15 +275,38 @@ fn main() -> ExitCode {
                 request.id,
                 format!("unsupported worker protocol: {}", request.protocol),
             );
-            if write_response(&response).is_err() {
+            if write_response_signed(&response, worker_key.as_ref()).is_err() {
                 return ExitCode::from(1);
             }
             continue;
         }
+        if let Some(authority) = &authority_key {
+            let verified = (|| {
+                let public_key = request.authority_public_key.as_deref()?;
+                let signature = request.signature.as_deref()?;
+                let payload = request_payload(&request).ok()?;
+                let key = verifying_key_from_pem(public_key).ok()?;
+                if &key != authority {
+                    return None;
+                }
+                let bytes = hex_decode(signature).ok()?;
+                let array: [u8; 64] = bytes.as_slice().try_into().ok()?;
+                key.verify_strict(&payload, &Signature::from_bytes(&array))
+                    .ok()
+            })()
+            .is_some();
+            if !verified {
+                let response = WorkerResponse::failure(request.id, "unauthorized worker signature");
+                if write_response_signed(&response, worker_key.as_ref()).is_err() {
+                    return ExitCode::from(1);
+                }
+                continue;
+            }
+        }
         if let Some(expected) = &expected_token {
             if request.auth.as_deref() != Some(expected) {
                 let response = WorkerResponse::failure(request.id, "unauthorized worker request");
-                if write_response(&response).is_err() {
+                if write_response_signed(&response, worker_key.as_ref()).is_err() {
                     return ExitCode::from(1);
                 }
                 continue;
@@ -267,7 +318,7 @@ fn main() -> ExitCode {
             if seen_hash != &payload_hash {
                 let response =
                     WorkerResponse::failure(id, "request id reused with a different payload");
-                if write_response(&response).is_err() {
+                if write_response_signed(&response, worker_key.as_ref()).is_err() {
                     return ExitCode::from(1);
                 }
                 continue;
@@ -288,7 +339,7 @@ fn main() -> ExitCode {
                 Ok(None) => {}
                 Err(error) => {
                     let response = WorkerResponse::failure(id, error);
-                    if write_response(&response).is_err() {
+                    if write_response_signed(&response, worker_key.as_ref()).is_err() {
                         return ExitCode::from(1);
                     }
                     continue;
@@ -296,7 +347,7 @@ fn main() -> ExitCode {
             }
             if let Err(error) = journal.mark_started(id, &payload_hash) {
                 let response = WorkerResponse::failure(id, error);
-                if write_response(&response).is_err() {
+                if write_response_signed(&response, worker_key.as_ref()).is_err() {
                     return ExitCode::from(1);
                 }
                 continue;
@@ -337,6 +388,7 @@ fn main() -> ExitCode {
                 Err(error) => WorkerResponse::failure(id, error.to_string()),
             },
         };
+        let response = sign_response(response, worker_key.as_ref());
         if let Some(journal) = &journal {
             if let Err(error) = journal.store(id, &payload_hash, &response) {
                 eprintln!("worker journal: {error}");
@@ -356,11 +408,33 @@ fn main() -> ExitCode {
             cache.insert(id, (payload_hash, response.clone()));
             cache_bytes += response_bytes;
         }
-        if write_response(&response).is_err() {
+        if write_response_signed(&response, worker_key.as_ref()).is_err() {
             return ExitCode::from(1);
         }
     }
     ExitCode::SUCCESS
+}
+
+fn sign_response(
+    mut response: WorkerResponse,
+    worker_key: Option<&ed25519_dalek::SigningKey>,
+) -> WorkerResponse {
+    if let Some(worker_key) = worker_key {
+        if let Ok(payload) = response_payload(&response) {
+            let signature = worker_key.sign(&payload);
+            response.worker_public_key = public_key_pem(&worker_key.verifying_key()).ok();
+            response.signature = Some(hex_encode(&signature.to_bytes()));
+        }
+    }
+    response
+}
+
+fn write_response_signed(
+    response: &WorkerResponse,
+    worker_key: Option<&ed25519_dalek::SigningKey>,
+) -> Result<(), ()> {
+    let response = sign_response(response.clone(), worker_key);
+    write_response(&response)
 }
 
 fn write_response(response: &WorkerResponse) -> Result<(), ()> {

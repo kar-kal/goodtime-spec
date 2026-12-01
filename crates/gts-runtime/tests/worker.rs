@@ -466,3 +466,100 @@ fn worker_token_is_not_inherited_by_command_children() {
     assert_eq!(output.exit_code, 0);
     assert_eq!(output.stdout, b"clean");
 }
+
+#[cfg(unix)]
+fn signed_worker(
+    dir: &std::path::Path,
+    authority_public: &str,
+    worker_private: &str,
+) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let authority_path = dir.join("authority.spki.pem");
+    let worker_path = dir.join("worker.pk8.pem");
+    std::fs::write(&authority_path, authority_public).unwrap();
+    std::fs::write(&worker_path, worker_private).unwrap();
+    let script = dir.join("signed-worker.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nGTS_WORKER_AUTHORITY_KEY=\"$(cat '{}')\" GTS_WORKER_PRIVATE_KEY=\"$(cat '{}')\" exec '{}'\n",
+            authority_path.display(),
+            worker_path.display(),
+            env!("CARGO_BIN_EXE_gts-worker")
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
+#[cfg(unix)]
+#[test]
+fn signed_worker_verifies_authority_and_response_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let authority = gts_identity::generate_keys().unwrap();
+    let worker = gts_identity::generate_keys().unwrap();
+    let script = signed_worker(dir.path(), &authority.public_pem, &worker.private_pem);
+    let runner = RemoteTestRunner::new(vec![script.display().to_string()])
+        .with_authority_key_pem(&authority.private_pem)
+        .unwrap()
+        .with_worker_key_pem(&worker.public_pem)
+        .unwrap();
+    let output = runner
+        .run_command(
+            &["sh".into(), "-c".into(), "printf signed".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+    assert_eq!(output.stdout, b"signed");
+}
+
+#[cfg(unix)]
+#[test]
+fn signed_worker_rejects_an_untrusted_authority() {
+    let dir = tempfile::tempdir().unwrap();
+    let trusted = gts_identity::generate_keys().unwrap();
+    let untrusted = gts_identity::generate_keys().unwrap();
+    let worker = gts_identity::generate_keys().unwrap();
+    let script = signed_worker(dir.path(), &trusted.public_pem, &worker.private_pem);
+    let runner = RemoteTestRunner::new(vec![script.display().to_string()])
+        .with_authority_key_pem(&untrusted.private_pem)
+        .unwrap()
+        .with_worker_key_pem(&worker.public_pem)
+        .unwrap();
+    let error = runner
+        .run_command(
+            &["true".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("unauthorized"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn signed_worker_rejects_an_untrusted_response_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let authority = gts_identity::generate_keys().unwrap();
+    let worker = gts_identity::generate_keys().unwrap();
+    let other = gts_identity::generate_keys().unwrap();
+    let script = signed_worker(dir.path(), &authority.public_pem, &worker.private_pem);
+    let runner = RemoteTestRunner::new(vec![script.display().to_string()])
+        .with_authority_key_pem(&authority.private_pem)
+        .unwrap()
+        .with_worker_key_pem(&other.public_pem)
+        .unwrap();
+    let error = runner
+        .run_command(
+            &["true".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("signature invalid"),
+        "unexpected error: {error}"
+    );
+}
