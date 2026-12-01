@@ -13,6 +13,7 @@ members = [
   "crates/gts-store",
   "crates/gts-app",
   "crates/gts-verify",
+  "crates/gts-identity",
   "crates/gts-cli",
 ]
 resolver = "2"

@@ -527,6 +527,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "gts-identity"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "ed25519-dalek",
+ "getrandom 0.2.17",
+ "pkcs8",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
 name = "gts-model"
 version = "0.1.0"
 dependencies = [
