@@ -78,6 +78,7 @@ tests are the current evidence for the affected claims.
 | Attested reviews survive offline bundle verification | `signed_review_attestation_survives_standalone_verification`; `signed_review_verifies_and_tampering_fails` | PASS |
 | Strict execution requires a signed, tree-bound work lease | `signed_work_lease_allows_strict_start_and_produce`; `strict_start_and_produce_require_a_work_lease`; `work_lease_rejects_a_stale_tree_and_wrong_session`; `work_lease_rejects_a_foreign_authority_or_tampered_proof`; `work_lease_that_is_already_expired_cannot_start_work` | PASS |
 | Leased execution survives offline bundle verification under a pinned authority | `leased_start_survives_standalone_verification_with_a_pinned_authority`; `cli_issues_a_lease_and_starts_strict_work_with_it` | PASS |
+| Platform workers can issue and present work leases through the broker | `strict_broker_start_requires_a_signed_work_lease`; adapter lease schema test | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.

@@ -78,6 +78,44 @@ command to `gts-app`. Object and review actors must use a session registered by
 `spawn`; node-bound commands must target that session's node. The broker does
 not evaluate workflow or evidence rules itself.
 
+### Work leases
+
+Strict execution requires a signed work lease. A Meta or Operator issues it
+through the same command path:
+
+```json
+{
+  "actor": { "role": "meta", "session": "meta-1" },
+  "command": "lease.issue",
+  "args": {
+    "node": "N-001",
+    "worker": "worker@example",
+    "worker_session": "platform-child-1",
+    "worker_key": "-----BEGIN PUBLIC KEY-----...",
+    "actions": ["start", "produce"],
+    "ttl_seconds": 3600
+  }
+}
+```
+
+The worker signs a `WorkLeaseUse` proof with its private key outside the broker,
+then passes both objects to the forwarded start command:
+
+```json
+{
+  "actor": { "role": "object", "session": "platform-child-1" },
+  "command": "start",
+  "args": {
+    "node": "N-001",
+    "lease": { "schema": "goodtime-spec/work-lease/v1", "...": "..." },
+    "lease_use": { "schema": "goodtime-spec/work-lease-use/v1", "...": "..." }
+  }
+}
+```
+
+`lease` and `lease_use` must be supplied together. The broker does not generate
+or hold worker private keys and does not bypass `Action::IssueLease`.
+
 `red`, `observe`, and `semantic.run` additionally require `app.evidence`.
 Other commands require only `app.commands` and their normal application actor
 permissions. Identical operation-id replays return the original response;
