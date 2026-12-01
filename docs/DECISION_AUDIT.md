@@ -91,6 +91,7 @@ tests are the current evidence for the affected claims.
 | Observations can execute in a separate worker process | `remote_worker_returns_a_typed_observation`; `remote_worker_errors_are_reported` | PASS |
 | Remote command execution returns output and hash for semantic/effect paths | `remote_worker_returns_command_output_and_hash`; `remote_worker_command_errors_are_reported` | PASS |
 | Remote workers are persistent and transport-timeout bounded | `remote_worker_handles_multiple_requests_on_one_connection`; `remote_worker_transport_timeout_fails_closed` | PASS |
+| Worker pools execute parallel requests with id matching | `remote_worker_pool_handles_parallel_calls` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.

@@ -20,6 +20,8 @@ struct Cli {
     worker_command: Option<PathBuf>,
     #[arg(long = "worker-timeout-secs", global = true)]
     worker_timeout_secs: Option<u64>,
+    #[arg(long = "worker-pool-size", global = true)]
+    worker_pool_size: Option<usize>,
     #[command(subcommand)]
     command: Command,
 }

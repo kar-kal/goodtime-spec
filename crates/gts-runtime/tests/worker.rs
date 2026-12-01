@@ -117,3 +117,35 @@ fn remote_worker_transport_timeout_fails_closed() {
         .unwrap_err();
     assert!(error.to_string().contains("timed out"), "{error}");
 }
+
+#[test]
+fn remote_worker_pool_handles_parallel_calls() {
+    use std::sync::{Arc, Barrier};
+    let dir = tempfile::tempdir().unwrap();
+    let runner = Arc::new(
+        RemoteTestRunner::new(vec![env!("CARGO_BIN_EXE_gts-worker").into()]).with_pool_size(2),
+    );
+    let barrier = Arc::new(Barrier::new(2));
+    let mut handles = Vec::new();
+    for index in 0..2 {
+        let runner = runner.clone();
+        let barrier = barrier.clone();
+        let root = dir.path().to_path_buf();
+        handles.push(std::thread::spawn(move || {
+            barrier.wait();
+            runner
+                .run_command(
+                    &["sh".into(), "-c".into(), format!("printf pool-{index}")],
+                    &root,
+                    std::time::Duration::from_secs(5),
+                )
+                .unwrap()
+        }));
+    }
+    let mut outputs = handles
+        .into_iter()
+        .map(|handle| handle.join().unwrap().stdout)
+        .collect::<Vec<_>>();
+    outputs.sort();
+    assert_eq!(outputs, vec![b"pool-0".to_vec(), b"pool-1".to_vec()]);
+}

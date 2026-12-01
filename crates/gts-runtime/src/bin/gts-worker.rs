@@ -23,7 +23,7 @@ fn main() -> ExitCode {
         let request: WorkerRequest = match serde_json::from_str(line.trim()) {
             Ok(request) => request,
             Err(error) => {
-                let response = WorkerResponse::failure(format!("worker request: {error}"));
+                let response = WorkerResponse::failure(0, format!("worker request: {error}"));
                 if write_response(&response).is_err() {
                     return ExitCode::from(1);
                 }
@@ -31,15 +31,16 @@ fn main() -> ExitCode {
             }
         };
         if request.protocol != WORKER_PROTOCOL {
-            let response = WorkerResponse::failure(format!(
-                "unsupported worker protocol: {}",
-                request.protocol
-            ));
+            let response = WorkerResponse::failure(
+                request.id,
+                format!("unsupported worker protocol: {}", request.protocol),
+            );
             if write_response(&response).is_err() {
                 return ExitCode::from(1);
             }
             continue;
         }
+        let id = request.id;
         let response = match request.request {
             WorkerRequestKind::Test {
                 graph,
@@ -47,8 +48,8 @@ fn main() -> ExitCode {
                 workspace,
                 ..
             } => match gts_evidence::run_test(std::path::Path::new(&workspace), &graph, &test_id) {
-                Ok(observation) => WorkerResponse::test(observation),
-                Err(error) => WorkerResponse::failure(error.to_string()),
+                Ok(observation) => WorkerResponse::test(id, observation),
+                Err(error) => WorkerResponse::failure(id, error.to_string()),
             },
             WorkerRequestKind::Command {
                 argv,
@@ -62,14 +63,17 @@ fn main() -> ExitCode {
                 Ok(output) => {
                     let mut combined = output.stdout;
                     combined.extend_from_slice(&output.stderr);
-                    WorkerResponse::command(WorkerCommandOutput {
-                        exit_code: output.exit_code,
-                        output_sha256: gts_model::sha256_hex(&combined),
-                        output_hex: hex_encode(&combined),
-                        output_truncated: output.output_truncated,
-                    })
+                    WorkerResponse::command(
+                        id,
+                        WorkerCommandOutput {
+                            exit_code: output.exit_code,
+                            output_sha256: gts_model::sha256_hex(&combined),
+                            output_hex: hex_encode(&combined),
+                            output_truncated: output.output_truncated,
+                        },
+                    )
                 }
-                Err(error) => WorkerResponse::failure(error.to_string()),
+                Err(error) => WorkerResponse::failure(id, error.to_string()),
             },
         };
         if write_response(&response).is_err() {

@@ -1,4 +1,4 @@
-//! Remote test-runner protocol and persistent worker client.
+//! Remote test-runner protocol and pooled persistent workers.
 
 use gts_evidence::{CommandOutput, EvidenceError};
 use gts_kernel::TestRunner;
@@ -7,17 +7,20 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 pub const WORKER_PROTOCOL: &str = "goodtime-spec.worker/v1";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
+const DEFAULT_POOL_SIZE: usize = 4;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkerRequest {
     pub protocol: String,
+    pub id: u64,
     #[serde(flatten)]
     pub request: WorkerRequestKind,
 }
@@ -49,6 +52,7 @@ pub struct WorkerCommandOutput {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkerResponse {
     pub protocol: String,
+    pub id: u64,
     pub ok: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observation: Option<ObservationData>,
@@ -59,9 +63,10 @@ pub struct WorkerResponse {
 }
 
 impl WorkerResponse {
-    pub fn test(observation: ObservationData) -> Self {
+    pub fn test(id: u64, observation: ObservationData) -> Self {
         Self {
             protocol: WORKER_PROTOCOL.into(),
+            id,
             ok: true,
             observation: Some(observation),
             command: None,
@@ -69,9 +74,10 @@ impl WorkerResponse {
         }
     }
 
-    pub fn command(command: WorkerCommandOutput) -> Self {
+    pub fn command(id: u64, command: WorkerCommandOutput) -> Self {
         Self {
             protocol: WORKER_PROTOCOL.into(),
+            id,
             ok: true,
             observation: None,
             command: Some(command),
@@ -79,9 +85,10 @@ impl WorkerResponse {
         }
     }
 
-    pub fn failure(error: impl Into<String>) -> Self {
+    pub fn failure(id: u64, error: impl Into<String>) -> Self {
         Self {
             protocol: WORKER_PROTOCOL.into(),
+            id,
             ok: false,
             observation: None,
             command: None,
@@ -181,10 +188,105 @@ impl Drop for WorkerConnection {
     }
 }
 
+struct PoolState {
+    idle: Vec<WorkerConnection>,
+    active: usize,
+    max: usize,
+}
+
+struct WorkerPool {
+    state: Mutex<PoolState>,
+    ready: Condvar,
+}
+
+impl WorkerPool {
+    fn new(max: usize) -> Self {
+        Self {
+            state: Mutex::new(PoolState {
+                idle: Vec::new(),
+                active: 0,
+                max: max.max(1),
+            }),
+            ready: Condvar::new(),
+        }
+    }
+
+    fn acquire<'a>(&'a self, command: &[String]) -> Result<WorkerLease<'a>, EvidenceError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| EvidenceError::Runner("worker pool is poisoned".into()))?;
+        loop {
+            if let Some(connection) = state.idle.pop() {
+                state.active += 1;
+                return Ok(WorkerLease {
+                    pool: self,
+                    connection: Some(connection),
+                });
+            }
+            if state.active < state.max {
+                state.active += 1;
+                drop(state);
+                return match WorkerConnection::spawn(command) {
+                    Ok(connection) => Ok(WorkerLease {
+                        pool: self,
+                        connection: Some(connection),
+                    }),
+                    Err(error) => {
+                        if let Ok(mut state) = self.state.lock() {
+                            state.active -= 1;
+                        }
+                        self.ready.notify_one();
+                        Err(error)
+                    }
+                };
+            }
+            state = self
+                .ready
+                .wait(state)
+                .map_err(|_| EvidenceError::Runner("worker pool is poisoned".into()))?;
+        }
+    }
+
+    fn release(&self, connection: Option<WorkerConnection>) {
+        if let Ok(mut state) = self.state.lock() {
+            state.active = state.active.saturating_sub(1);
+            if let Some(connection) = connection {
+                state.idle.push(connection);
+            }
+        }
+        self.ready.notify_one();
+    }
+}
+
+struct WorkerLease<'a> {
+    pool: &'a WorkerPool,
+    connection: Option<WorkerConnection>,
+}
+
+impl WorkerLease<'_> {
+    fn connection(&mut self) -> &mut WorkerConnection {
+        self.connection
+            .as_mut()
+            .expect("worker lease has a connection")
+    }
+
+    fn discard(&mut self) {
+        self.connection = None;
+    }
+}
+
+impl Drop for WorkerLease<'_> {
+    fn drop(&mut self) {
+        self.pool.release(self.connection.take());
+    }
+}
+
 pub struct RemoteTestRunner {
     command: Vec<String>,
     timeout: Duration,
-    connection: Mutex<Option<WorkerConnection>>,
+    pool: WorkerPool,
+    next_id: AtomicU64,
 }
 
 impl RemoteTestRunner {
@@ -192,7 +294,8 @@ impl RemoteTestRunner {
         Self {
             command,
             timeout: DEFAULT_TIMEOUT,
-            connection: Mutex::new(None),
+            pool: WorkerPool::new(DEFAULT_POOL_SIZE),
+            next_id: AtomicU64::new(1),
         }
     }
 
@@ -201,20 +304,46 @@ impl RemoteTestRunner {
         self
     }
 
-    fn call(&self, request: WorkerRequest) -> Result<WorkerResponse, EvidenceError> {
-        let mut connection = self
-            .connection
-            .lock()
-            .map_err(|_| EvidenceError::Runner("worker connection is poisoned".into()))?;
-        if connection.is_none() {
-            *connection = Some(WorkerConnection::spawn(&self.command)?);
-        }
-        let result = connection
-            .as_mut()
-            .expect("worker connection")
-            .request(&request, self.timeout);
+    pub fn with_pool_size(mut self, size: usize) -> Self {
+        self.pool = WorkerPool::new(size);
+        self
+    }
+
+    fn call(&self, request: WorkerRequestKind) -> Result<WorkerResponse, EvidenceError> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let request = WorkerRequest {
+            protocol: WORKER_PROTOCOL.into(),
+            id,
+            request,
+        };
+        let mut lease = self.pool.acquire(&self.command)?;
+        let result = lease
+            .connection()
+            .request(&request, self.timeout)
+            .and_then(|response| {
+                if response.protocol != WORKER_PROTOCOL {
+                    return Err(EvidenceError::Runner(format!(
+                        "unsupported worker protocol: {}",
+                        response.protocol
+                    )));
+                }
+                if response.id != id {
+                    return Err(EvidenceError::Runner(format!(
+                        "worker response id {} does not match request {id}",
+                        response.id
+                    )));
+                }
+                if !response.ok {
+                    return Err(EvidenceError::Runner(
+                        response
+                            .error
+                            .unwrap_or_else(|| "worker reported failure".into()),
+                    ));
+                }
+                Ok(response)
+            });
         if result.is_err() {
-            *connection = None;
+            lease.discard();
         }
         result
     }
@@ -227,28 +356,12 @@ impl TestRunner for RemoteTestRunner {
         graph: &RunGraph,
         test_id: &str,
     ) -> Result<ObservationData, EvidenceError> {
-        let response = self.call(WorkerRequest {
-            protocol: WORKER_PROTOCOL.into(),
-            request: WorkerRequestKind::Test {
-                run_id: graph.run.id.clone(),
-                graph: Box::new(graph.clone()),
-                test_id: test_id.into(),
-                workspace: root.display().to_string(),
-            },
+        let response = self.call(WorkerRequestKind::Test {
+            run_id: graph.run.id.clone(),
+            graph: Box::new(graph.clone()),
+            test_id: test_id.into(),
+            workspace: root.display().to_string(),
         })?;
-        if response.protocol != WORKER_PROTOCOL {
-            return Err(EvidenceError::Runner(format!(
-                "unsupported worker protocol: {}",
-                response.protocol
-            )));
-        }
-        if !response.ok {
-            return Err(EvidenceError::Runner(
-                response
-                    .error
-                    .unwrap_or_else(|| "worker reported failure".into()),
-            ));
-        }
         response
             .observation
             .ok_or_else(|| EvidenceError::Runner("worker returned no observation".into()))
@@ -260,27 +373,11 @@ impl TestRunner for RemoteTestRunner {
         root: &Path,
         timeout: Duration,
     ) -> Result<CommandOutput, EvidenceError> {
-        let response = self.call(WorkerRequest {
-            protocol: WORKER_PROTOCOL.into(),
-            request: WorkerRequestKind::Command {
-                argv: argv.to_vec(),
-                workspace: root.display().to_string(),
-                timeout_secs: timeout.as_secs(),
-            },
+        let response = self.call(WorkerRequestKind::Command {
+            argv: argv.to_vec(),
+            workspace: root.display().to_string(),
+            timeout_secs: timeout.as_secs(),
         })?;
-        if response.protocol != WORKER_PROTOCOL {
-            return Err(EvidenceError::Runner(format!(
-                "unsupported worker protocol: {}",
-                response.protocol
-            )));
-        }
-        if !response.ok {
-            return Err(EvidenceError::Runner(
-                response
-                    .error
-                    .unwrap_or_else(|| "worker reported failure".into()),
-            ));
-        }
         let command = response
             .command
             .ok_or_else(|| EvidenceError::Runner("worker returned no command output".into()))?;
