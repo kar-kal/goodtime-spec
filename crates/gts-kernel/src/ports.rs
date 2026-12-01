@@ -332,6 +332,8 @@ impl BundleDestinationPort for LocalBundleDestination {
             }
         }
         std::fs::create_dir_all(dest).map_err(|error| crate::AppError::Io(error.to_string()))?;
+        std::fs::create_dir_all(dest.join("workspace"))
+            .map_err(|error| crate::AppError::Io(error.to_string()))?;
         for entry in entries {
             let target = safe_join(dest, &entry.path)?;
             if let Some(parent) = target.parent() {

@@ -601,6 +601,7 @@ dependencies = [
  "gts-identity",
  "gts-kernel",
  "gts-model",
+ "gts-verify",
  "libc",
  "serde",
  "serde_json",

@@ -169,6 +169,15 @@ pub fn write_archive(output: &Path, entries: &[BundleEntry], replace: bool) -> R
     let temp = tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
     let encoder = GzEncoder::new(temp, Compression::default());
     let mut tar = Builder::new(encoder);
+    let mut workspace = Header::new_gnu();
+    workspace.set_entry_type(EntryType::Directory);
+    workspace.set_mode(0o755);
+    workspace.set_uid(0);
+    workspace.set_gid(0);
+    workspace.set_mtime(0);
+    workspace.set_size(0);
+    tar.append_data(&mut workspace, "workspace/", io::empty())
+        .map_err(|error| error.to_string())?;
     for entry in entries {
         match &entry.source {
             BundleEntrySource::Bytes(bytes) => {

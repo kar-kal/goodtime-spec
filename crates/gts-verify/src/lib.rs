@@ -475,8 +475,16 @@ impl Verifier {
             }
         }
 
-        let workspace = bundle.join("workspace");
-        let tree = gts_evidence::capture_bundle_tree(&workspace, &graph.scope)?;
+        let workspace_path = bundle.join("workspace");
+        let empty_workspace;
+        let workspace = if workspace_path.is_dir() {
+            workspace_path.as_path()
+        } else {
+            empty_workspace = tempfile::tempdir()
+                .map_err(|error| VerifyError::Io(format!("empty workspace: {error}")))?;
+            empty_workspace.path()
+        };
+        let tree = gts_evidence::capture_bundle_tree(workspace, &graph.scope)?;
         if tree.files != manifest.files {
             problems.push("workspace file set mismatch".into());
         }
@@ -487,7 +495,7 @@ impl Verifier {
             problems.push("Merkle root mismatch".into());
         }
 
-        let store = ArtifactStore::new(&workspace);
+        let store = ArtifactStore::new(workspace);
         for hash in &manifest.artifacts {
             let path = store.path(hash);
             let metadata = match std::fs::symlink_metadata(&path) {
@@ -510,7 +518,7 @@ impl Verifier {
 
         let manifest_ok = problems.is_empty();
         let assessment = if manifest_ok {
-            assess_with_tree(&graph, &events, &workspace, tree.clone())?
+            assess_with_tree(&graph, &events, workspace, tree.clone())?
         } else {
             failed_assessment("bundle manifest or artifact verification failed".into())
         };

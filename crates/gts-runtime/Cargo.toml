@@ -29,4 +29,5 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+gts-verify = { path = "../gts-verify" }
 tempfile.workspace = true
