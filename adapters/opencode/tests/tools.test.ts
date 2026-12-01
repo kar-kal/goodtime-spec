@@ -51,6 +51,8 @@ test("evidence execution tools are absent by default and present only by opt-in"
   assert.equal(normal.names.includes("report_proof"), true)
   assert.deepEqual(normal.tools.find((tool) => tool.name === "worktree_reconcile")?.input.properties.strategy, { type: "string", enum: ["manual", "ours", "theirs"] })
   assert.deepEqual(normal.tools.find((tool) => tool.name === "test_add")?.input.properties.timeout_secs, { type: "integer", minimum: 1 })
+  assert.deepEqual(normal.tools.find((tool) => tool.name === "lease_issue")?.input.properties.ttl_seconds, { type: "integer", minimum: 1 })
+  assert.deepEqual(normal.tools.find((tool) => tool.name === "start")?.input.properties.lease, { type: "object" })
   await normalHandle.close()
   assert.equal(normal.disposed(), 1)
 

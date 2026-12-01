@@ -624,7 +624,38 @@ impl Broker {
                 )?;
                 json!({"delivery": "updated"})
             }
-            "start" => serde_json::to_value(self.app.start(actor, &arg_str(&args, "node")?)?)?,
+            "lease.issue" => serde_json::to_value(self.app.issue_work_lease(
+                actor,
+                gts_app::WorkLeaseRequest {
+                    node: arg_str(&args, "node")?,
+                    worker: arg_str(&args, "worker")?,
+                    worker_session: arg_str(&args, "worker_session")?,
+                    worker_public_key: arg_str(&args, "worker_key")?,
+                    actions: arg_list_or_empty(&args, "actions")?,
+                    ttl_seconds: arg_u64_or(&args, "ttl_seconds", 3600)? as i64,
+                },
+            )?)?,
+            "start" => {
+                let node = arg_str(&args, "node")?;
+                match (
+                    arg_opt_json::<gts_app::WorkLease>(&args, "lease")?,
+                    arg_opt_json::<gts_app::WorkLeaseUse>(&args, "lease_use")?,
+                ) {
+                    (Some(lease), Some(proof)) => {
+                        serde_json::to_value(self.app.start_with_lease(
+                            actor,
+                            &node,
+                            gts_app::WorkLeaseExecution { lease, proof },
+                        )?)?
+                    }
+                    (None, None) => serde_json::to_value(self.app.start(actor, &node)?)?,
+                    _ => {
+                        return Err(gts_app::AppError::Rejected(
+                            "lease and lease_use must be supplied together".into(),
+                        ));
+                    }
+                }
+            }
             "produce" => serde_json::to_value(self.app.produce(actor, &arg_str(&args, "node")?)?)?,
             "retry" => serde_json::to_value(self.app.retry(actor, &arg_str(&args, "node")?)?)?,
             "review" => {
@@ -789,6 +820,18 @@ fn arg_list_or_empty(args: &Value, key: &str) -> Result<Vec<String>, gts_app::Ap
     }
 }
 
+fn arg_opt_json<T: serde::de::DeserializeOwned>(
+    args: &Value,
+    key: &str,
+) -> Result<Option<T>, gts_app::AppError> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => serde_json::from_value(value.clone())
+            .map(Some)
+            .map_err(|error| gts_app::AppError::Rejected(format!("{key}: {error}"))),
+    }
+}
+
 fn arg_bool_or(args: &Value, key: &str, default: bool) -> Result<bool, gts_app::AppError> {
     match args.get(key) {
         None => Ok(default),
@@ -885,9 +928,13 @@ mod tests {
     }
 
     fn setup() -> (tempfile::TempDir, Broker) {
+        setup_profile(Profile::Standard)
+    }
+
+    fn setup_profile(profile: Profile) -> (tempfile::TempDir, Broker) {
         let dir = tempfile::tempdir().unwrap();
         let app = App::open(dir.path());
-        app.init("demo", RunKind::Docs, Profile::Standard).unwrap();
+        app.init("demo", RunKind::Docs, profile).unwrap();
         let meta = actor(ActorRole::Meta, "meta-1");
         app.add_requirement(&meta, "The docs SHALL exist", "P1")
             .unwrap();
@@ -1402,5 +1449,87 @@ mod tests {
         ));
         assert!(proof.error.is_none(), "{proof:?}");
         assert_eq!(proof.result.unwrap()["effects"][0]["id"], "EFF-001");
+    }
+
+    #[test]
+    fn strict_broker_start_requires_a_signed_work_lease() {
+        let (_dir, mut broker) = setup_profile(Profile::Strict);
+        init(&mut broker, &[CAP_HOST_SESSIONS, CAP_APP_COMMANDS]);
+        let worker = gts_identity::generate_keys().unwrap();
+        let issued = broker.handle(request(
+            2,
+            "app.invoke",
+            json!({
+                "actor": {"role": "meta", "session": "meta-1"},
+                "command": "lease.issue",
+                "args": {
+                    "node": "N-001",
+                    "worker": "worker@example",
+                    "worker_session": "worker-1",
+                    "worker_key": worker.public_pem,
+                    "actions": ["start", "produce"],
+                    "ttl_seconds": 3600
+                }
+            }),
+        ));
+        assert!(issued.error.is_none(), "{issued:?}");
+        let lease: gts_app::WorkLease = serde_json::from_value(issued.result.unwrap()).unwrap();
+
+        let spawned = broker.handle(request(
+            3,
+            "spawn",
+            json!({
+                "actor": {"role": "meta", "session": "meta-1"},
+                "role": "object",
+                "session": "worker-1",
+                "node": "N-001",
+                "parent": "meta-1"
+            }),
+        ));
+        assert!(spawned.error.is_none(), "{spawned:?}");
+
+        let unsigned = broker.handle(request(
+            4,
+            "app.invoke",
+            json!({
+                "actor": {"role": "object", "session": "worker-1"},
+                "command": "start",
+                "args": {"node": "N-001"}
+            }),
+        ));
+        assert!(
+            unsigned
+                .error
+                .unwrap()
+                .message
+                .contains("strict start requires a signed work lease")
+        );
+
+        let signing = gts_identity::signing_key_from_pem(&worker.private_pem).unwrap();
+        let proof = gts_identity::sign_work_lease_use(&signing, &lease, &gts_model::now()).unwrap();
+        let started = broker.handle(request(
+            5,
+            "app.invoke",
+            json!({
+                "actor": {"role": "object", "session": "worker-1"},
+                "command": "start",
+                "args": {
+                    "node": "N-001",
+                    "lease": lease,
+                    "lease_use": proof
+                }
+            }),
+        ));
+        assert!(started.error.is_none(), "{started:?}");
+        let produced = broker.handle(request(
+            6,
+            "app.invoke",
+            json!({
+                "actor": {"role": "object", "session": "worker-1"},
+                "command": "produce",
+                "args": {"node": "N-001"}
+            }),
+        ));
+        assert!(produced.error.is_none(), "{produced:?}");
     }
 }

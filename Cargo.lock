@@ -479,6 +479,7 @@ dependencies = [
  "gts-app",
  "gts-capability",
  "gts-host-protocol",
+ "gts-identity",
  "gts-model",
  "gts-workflow",
  "serde",

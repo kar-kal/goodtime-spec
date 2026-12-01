@@ -44,7 +44,9 @@ including meta/operator-only `cycle_renewal_challenge` and exact-capability
 Test declarations accept optional `timeout_secs`; the Rust default is 600 seconds.
 Effect plans accept an optional `timeout_secs` and default to 600 seconds.
 The adapter negotiates `host.worktree` so `worktree_allocate`, `worktree_sync`,
-and `worktree_reconcile` are reachable through the broker.
+and `worktree_reconcile` are reachable through the broker. `lease_issue` and the
+optional `lease` / `lease_use` arguments on `start` forward signed work leases;
+the adapter never generates or holds worker private keys.
 Evidence execution tools (`red`, `observe`, and `semantic_run`) are absent
 unless `allowEvidence` is explicitly true. Worker permissions deny edits to
 `.goodtime/`, prevent object workers from editing review reports, and prevent
