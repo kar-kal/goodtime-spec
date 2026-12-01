@@ -47,6 +47,11 @@ were cross-object invariants, not missing happy-path coverage.
    into the CLI and plugin host, bound Effect Proxy execution by a declared
    timeout, hash tree files with a size limit, and commit policy changes and
    their audit event in one transaction.
+7. Hardening follow-ups: redact stateless HMAC key material from `Debug`,
+   lock and prune the durable grant registry, bound plugin-host frame reads,
+   drain adapter stderr, ignore symlinked trash entries, make backup paths
+   unique, and recheck the workspace tree inside the delivery/review commit
+   while the store lock is held.
 
 ## Assumptions
 
@@ -85,6 +90,9 @@ were cross-object invariants, not missing happy-path coverage.
 | V-7 | Effect execution is bounded by its declared timeout | Integration test | `effect_execution_is_bounded_by_its_declared_timeout` | PASS |
 | V-8 | A capability issued by `plugin-host` is consumed by a separate CLI process | CLI integration test | `capability_issued_by_plugin_host_is_consumed_by_a_separate_cli_process` | PASS |
 | V-9 | The complete workspace verification still passes | `./tools/verify.sh` | Full fmt, Clippy, Rust, Python, and adapter suites | PASS |
+| V-10 | Stateless HMAC secrets are not exposed by `Debug` | Unit test | `stateless_authority_debug_output_redacts_secrets` | PASS |
+| V-11 | Oversized plugin-host frames fail before unbounded allocation | CLI integration test | `oversized_frame_is_rejected_before_unbounded_allocation` | PASS |
+| V-12 | Repeated backups and symlinked trash entries are safe | Store and app tests | `backup_paths_are_unique_for_repeated_migrations`; `trash_cleanup_does_not_follow_symlinked_gc_entries` | PASS |
 
 ## Revisit triggers
 

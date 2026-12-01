@@ -68,6 +68,9 @@ tests are the current evidence for the affected claims.
 | Nexus quoted values roundtrip without escaping growth | `quoted_values_preserve_backslashes_quotes_and_newlines` | PASS |
 | Effect execution is bounded by its declared timeout | `effect_execution_is_bounded_by_its_declared_timeout` | PASS |
 | Durable grants cross the CLI/plugin-host process boundary | `capability_issued_by_plugin_host_is_consumed_by_a_separate_cli_process` | PASS |
+| Stateless HMAC secrets are redacted from debug output | `stateless_authority_debug_output_redacts_secrets` | PASS |
+| Plugin-host frames are bounded before allocation | `oversized_frame_is_rejected_before_unbounded_allocation` | PASS |
+| Backups are unique and symlinked trash is ignored | `backup_paths_are_unique_for_repeated_migrations`; `trash_cleanup_does_not_follow_symlinked_gc_entries` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.
 
