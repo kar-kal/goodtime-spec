@@ -4,6 +4,27 @@ use super::*;
 use crate::bundle_archive;
 use crate::diagnostics::failed_assessment;
 
+fn parse_bundle_events(text: &str, run_id: &str) -> Result<EventLog, gts_store::StoreError> {
+    match gts_store::parse_events(text, run_id) {
+        Ok(events) => Ok(events),
+        Err(primary) => {
+            let schema = text
+                .lines()
+                .find(|line| !line.trim().is_empty())
+                .and_then(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                .and_then(|value| value.get("schema")?.as_str().map(str::to_string));
+            if matches!(
+                schema.as_deref(),
+                Some(gts_model::EVENT_SCHEMA_V1 | gts_model::EVENT_SCHEMA_V2)
+            ) {
+                gts_store::parse_legacy_events(text, run_id).map_err(|_| primary)
+            } else {
+                Err(primary)
+            }
+        }
+    }
+}
+
 impl App {
     pub fn export_bundle(&self, output: &Path) -> Result<BundleExportReport, AppError> {
         let dest = if output.is_absolute() {
@@ -725,7 +746,7 @@ impl App {
         if manifest.run_id != graph.run.id {
             problems.push("manifest run id does not match run graph".into());
         }
-        let events = match gts_store::parse_events(&events_text, &graph.run.id) {
+        let events = match parse_bundle_events(&events_text, &graph.run.id) {
             Ok(events) => events,
             Err(error) => {
                 problems.push(format!("invalid event log: {error}"));
@@ -947,7 +968,7 @@ impl App {
         if manifest.run_id != graph.run.id {
             problems.push("manifest run id does not match run graph".into());
         }
-        let events = match gts_store::parse_events(&events_text, &graph.run.id) {
+        let events = match parse_bundle_events(&events_text, &graph.run.id) {
             Ok(events) => events,
             Err(error) => {
                 problems.push(format!("invalid event log: {error}"));
@@ -1408,7 +1429,7 @@ fn archive_bindings(root: &Path) -> Result<Vec<ArchiveBinding>, AppError> {
         let events_text = std::str::from_utf8(&event_bytes)
             .map_err(|error| AppError::Io(format!("archived events.ndjson: {error}")))?;
         let graph = gts_nexus::parse(run_text)?;
-        let events = gts_store::parse_events(events_text, &graph.run.id)?;
+        let events = parse_bundle_events(events_text, &graph.run.id)?;
         events.validate(&graph.run.id)?;
         if project(&graph, &events)?.run_status != RunStatus::Delivered {
             return Err(reject(format!(
