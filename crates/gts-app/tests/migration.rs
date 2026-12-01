@@ -1,6 +1,39 @@
 use gts_app::App;
-use gts_model::{ActorIdentity, ActorRole, Profile, RunKind};
+use gts_model::{ActorIdentity, ActorRole, Event, EventBody, EventLog, Profile, RunKind};
+use sha2::Digest;
 use std::fs;
+
+fn old_event_hash(event: &Event, prev: &str) -> String {
+    #[derive(serde::Serialize)]
+    struct Chain<'a> {
+        prev: &'a str,
+        seq: u64,
+        at: &'a str,
+        actor: &'a ActorIdentity,
+        body: &'a EventBody,
+        operation_id: &'a Option<String>,
+    }
+    let bytes = serde_json::to_vec(&Chain {
+        prev,
+        seq: event.seq,
+        at: &event.at,
+        actor: &event.actor,
+        body: &event.body,
+        operation_id: &event.operation_id,
+    })
+    .unwrap();
+    format!("{:x}", sha2::Sha256::digest(bytes))
+}
+
+fn downgrade_to_v2(log: &mut EventLog) {
+    log.schema = gts_model::EVENT_SCHEMA_V2.into();
+    let mut prev = String::new();
+    for event in &mut log.events {
+        let hash = old_event_hash(event, &prev);
+        event.hash = hash.clone();
+        prev = hash;
+    }
+}
 
 fn actor(role: ActorRole, session: &str) -> ActorIdentity {
     ActorIdentity {
@@ -24,6 +57,9 @@ fn legacy_fixture() -> (tempfile::TempDir, App, String, String) {
     app.start(&object, "N-001").unwrap();
     let run = fs::read_to_string(root.join(".goodtime/run.nexus")).unwrap();
     let events = fs::read_to_string(root.join(".goodtime/events.ndjson")).unwrap();
+    let mut parsed = gts_store::parse_events(&events, "001-demo").unwrap();
+    downgrade_to_v2(&mut parsed);
+    let events = gts_store::serialize_events(&parsed).unwrap();
     let legacy_run = run
         .replace("goodtime-spec/run/v1", "goodtime-spec/run/v0")
         .lines()
@@ -49,7 +85,7 @@ fn normal_load_rejects_legacy_schema_until_migrate() {
 }
 
 #[test]
-fn dry_run_is_byte_identical_and_apply_preserves_event_rows() {
+fn dry_run_is_byte_identical_and_apply_rewrites_hashes_for_v3() {
     let (dir, app, legacy_run, legacy_events) = legacy_fixture();
     let root = dir.path();
     let run_path = root.join(".goodtime/run.nexus");
@@ -81,11 +117,19 @@ fn dry_run_is_byte_identical_and_apply_preserves_event_rows() {
     assert!(!snapshot.graph.policy.allow_custom_runner);
     assert_eq!(snapshot.graph.scope.include, vec!["*"]);
     let migrated_events = fs::read_to_string(events_path).unwrap();
-    let rows = migrated_events.lines().skip(1).collect::<Vec<_>>();
-    assert_eq!(rows, legacy_events.lines().collect::<Vec<_>>());
+    let legacy = gts_store::parse_legacy_events(&legacy_events, "001-demo").unwrap();
+    let migrated = gts_store::parse_events(&migrated_events, "001-demo").unwrap();
+    assert_eq!(legacy.events.len(), migrated.events.len());
+    for (old, new) in legacy.events.iter().zip(&migrated.events) {
+        assert_eq!(old.seq, new.seq);
+        assert_eq!(old.at, new.at);
+        assert_eq!(old.actor, new.actor);
+        assert_eq!(old.body, new.body);
+        assert_ne!(old.hash, new.hash);
+    }
     let header: serde_json::Value =
         serde_json::from_str(migrated_events.lines().next().unwrap()).unwrap();
-    assert_eq!(header["schema"], "goodtime-spec/events/v2");
+    assert_eq!(header["schema"], "goodtime-spec/events/v3");
     assert_eq!(header["run_id"], "001-demo");
 }
 
@@ -101,23 +145,21 @@ fn current_schema_migration_is_a_noop() {
 }
 
 #[test]
-fn event_v1_header_migrates_to_v2_without_rewriting_rows() {
+fn event_v1_header_migrates_to_v3() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let app = App::open(root);
     app.init("demo", RunKind::Docs, Profile::Light).unwrap();
     let events_path = root.join(".goodtime/events.ndjson");
     let current = fs::read_to_string(&events_path).unwrap();
-    let legacy = current.replace("goodtime-spec/events/v2", "goodtime-spec/events/v1");
+    let legacy = current.replace("goodtime-spec/events/v3", "goodtime-spec/events/v1");
     fs::write(&events_path, &legacy).unwrap();
     assert!(app.snapshot().is_err());
     let report = app.migrate(false, false).unwrap();
     assert!(report.changed);
     let migrated = fs::read_to_string(events_path).unwrap();
-    assert_eq!(
-        migrated.lines().skip(1).collect::<Vec<_>>(),
-        legacy.lines().skip(1).collect::<Vec<_>>()
-    );
+    let header: serde_json::Value = serde_json::from_str(migrated.lines().next().unwrap()).unwrap();
+    assert_eq!(header["schema"], "goodtime-spec/events/v3");
     assert!(app.snapshot().is_ok());
 }
 

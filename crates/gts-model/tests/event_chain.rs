@@ -106,6 +106,22 @@ fn legacy_semantic_events_without_exemption_details_remain_hash_compatible() {
 }
 
 #[test]
+fn run_id_is_part_of_the_hash_chain() {
+    let mut log = EventLog::empty("001-a");
+    log.append(
+        ActorIdentity {
+            role: ActorRole::Meta,
+            session: "m".into(),
+        },
+        EventBody::Delivered,
+    )
+    .unwrap();
+    let mut forged = log.clone();
+    forged.run_id = "001-b".into();
+    assert!(forged.validate("001-b").is_err());
+}
+
+#[test]
 fn operation_id_is_part_of_the_hash_chain() {
     let mut log = EventLog::empty("001-demo");
     log.append_with_operation(

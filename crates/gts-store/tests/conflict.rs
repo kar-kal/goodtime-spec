@@ -1,4 +1,4 @@
-use gts_model::{Profile, Run, RunGraph, RunKind, now};
+use gts_model::{EventLog, Profile, Run, RunGraph, RunKind, now};
 use gts_store::{Store, StoreError};
 
 #[test]
@@ -61,6 +61,25 @@ fn checked_commit_validates_before_replacing_state() {
         .unwrap();
     assert!(checked);
     assert_eq!(store.load().unwrap().graph.run.name, "checked writer");
+}
+
+#[test]
+fn legacy_event_schema_cannot_be_written_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let graph = RunGraph::new(Run {
+        id: "001-demo".into(),
+        name: "Demo".into(),
+        kind: RunKind::Code,
+        profile: Profile::Standard,
+        workspace: ".".into(),
+        created: now(),
+    });
+    store.init(&graph).unwrap();
+    let mut legacy = EventLog::empty("001-demo");
+    legacy.schema = gts_model::EVENT_SCHEMA_V2.into();
+    let error = store.commit(&graph, &legacy).unwrap_err();
+    assert!(error.to_string().contains("legacy event schema"));
 }
 
 #[test]

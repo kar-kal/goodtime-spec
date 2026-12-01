@@ -1,8 +1,7 @@
 //! Explicit, evidence-preserving schema migrations.
 
 use gts_model::{EVENT_SCHEMA, EventLog, RUN_SCHEMA, RunGraph};
-use gts_store::{Store, parse_events};
-use serde_json::Value;
+use gts_store::Store;
 use std::path::Path;
 
 pub const LEGACY_RUN_SCHEMA: &str = "goodtime-spec/run/v0";
@@ -56,40 +55,18 @@ pub fn plan(root: &Path) -> Result<MigrationPlan, MigrationError> {
     };
     let graph = gts_nexus::parse(&migrated_run)?;
 
-    let first_event_line = original_events
-        .lines()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or_default();
-    let header = first_event_line
-        .split_once(':')
-        .and_then(|_| serde_json::from_str::<Value>(first_event_line).ok())
-        .filter(|value| value.get("schema").is_some() && value.get("run_id").is_some());
-    let migrated_events = if let Some(header) = header {
-        let schema = header["schema"].as_str().unwrap_or_default();
-        if schema == EVENT_SCHEMA {
-            original_events.clone()
-        } else if schema == "goodtime-spec/events/v1" {
-            labels.push(format!(
-                "goodtime-spec/events/v1 -> {EVENT_SCHEMA}: updated container header; event rows unchanged"
-            ));
-            let header = serde_json::json!({"schema": EVENT_SCHEMA, "run_id": graph.run.id});
-            let rows = original_events
-                .lines()
-                .skip(1)
-                .collect::<Vec<_>>()
-                .join("\n");
-            format!("{header}\n{rows}")
-        } else {
-            return Err(MigrationError::UnsupportedEvent(schema.into()));
-        }
+    let mut legacy = gts_store::parse_legacy_events(&original_events, &graph.run.id)?;
+    let migrated_events = if legacy.schema == EVENT_SCHEMA {
+        original_events.clone()
     } else {
         labels.push(format!(
-            "goodtime-spec/events/v0 -> {EVENT_SCHEMA}: prepended schema/run header; event rows unchanged"
+            "{} -> {EVENT_SCHEMA}: bound run id into every event hash",
+            legacy.schema
         ));
-        let header = serde_json::json!({"schema": EVENT_SCHEMA, "run_id": graph.run.id});
-        format!("{header}\n{original_events}")
+        legacy.rehash(&graph.run.id)?;
+        gts_store::serialize_events(&legacy)?
     };
-    let events = parse_events(&migrated_events, &graph.run.id)?;
+    let events = gts_store::parse_events(&migrated_events, &graph.run.id)?;
     events.validate(&graph.run.id)?;
 
     Ok(MigrationPlan {

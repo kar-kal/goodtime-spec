@@ -404,6 +404,12 @@ impl Store {
     ) -> Result<(), StoreError> {
         graph.validate()?;
         events.validate(&graph.run.id)?;
+        if events.schema != gts_model::EVENT_SCHEMA {
+            return Err(StoreError::Io(format!(
+                "refusing to write legacy event schema {}; run gts migrate",
+                events.schema
+            )));
+        }
         let (run_path, events_path, journal_path) = self.paths();
         std::fs::create_dir_all(run_path.parent().unwrap())
             .map_err(|error| StoreError::Io(error.to_string()))?;
@@ -529,6 +535,54 @@ pub fn parse_events(text: &str, run_id: &str) -> Result<EventLog, StoreError> {
         run_id: run_id.into(),
         events,
     })
+}
+
+pub fn parse_legacy_events(text: &str, run_id: &str) -> Result<EventLog, StoreError> {
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    if lines.is_empty() {
+        let events = EventLog {
+            schema: gts_model::EVENT_SCHEMA_V2.into(),
+            run_id: run_id.into(),
+            events: Vec::new(),
+        };
+        events.validate(run_id)?;
+        return Ok(events);
+    }
+    let schema = if let Ok(header) = serde_json::from_str::<EventHeader>(lines[0]) {
+        if header.schema == gts_model::EVENT_SCHEMA {
+            return parse_events(text, run_id);
+        }
+        if header.schema != gts_model::EVENT_SCHEMA_V1
+            && header.schema != gts_model::EVENT_SCHEMA_V2
+        {
+            return Err(StoreError::Io(format!(
+                "unsupported legacy event schema {}",
+                header.schema
+            )));
+        }
+        if header.run_id != run_id {
+            return Err(StoreError::Io(format!("event run id must be {run_id}")));
+        }
+        lines[1..].to_vec()
+    } else {
+        lines
+    };
+    let mut events = Vec::new();
+    for (index, line) in schema.iter().enumerate() {
+        let event: gts_model::Event = serde_json::from_str(line)
+            .map_err(|error| StoreError::Io(format!("event line {}: {error}", index + 2)))?;
+        events.push(event);
+    }
+    let log = EventLog {
+        schema: gts_model::EVENT_SCHEMA_V2.into(),
+        run_id: run_id.into(),
+        events,
+    };
+    log.validate(run_id)?;
+    Ok(log)
 }
 
 fn maybe_fault(point: &str) -> Result<(), StoreError> {
