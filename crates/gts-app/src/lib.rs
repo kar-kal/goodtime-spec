@@ -284,6 +284,8 @@ pub struct TrashCleanupReport {
     pub removed: Vec<String>,
 }
 
+const MAX_EVIDENCE_READ_BYTES: u64 = 512 * 1024 * 1024;
+
 pub(crate) fn broad_reinclude_warnings(patterns: &[String]) -> Vec<String> {
     let mut warnings = Vec::new();
     for pattern in patterns {
@@ -780,6 +782,13 @@ fn read_inside(root: &Path, relative: &str) -> Result<Vec<u8>, AppError> {
     if !canonical.starts_with(&root) {
         return Err(reject("path escapes workspace"));
     }
+    let metadata =
+        std::fs::metadata(&canonical).map_err(|error| AppError::Io(error.to_string()))?;
+    if metadata.len() > MAX_EVIDENCE_READ_BYTES {
+        return Err(reject(format!(
+            "evidence file exceeds the {MAX_EVIDENCE_READ_BYTES}-byte read limit"
+        )));
+    }
     std::fs::read(canonical).map_err(|error| AppError::Io(error.to_string()))
 }
 
@@ -932,6 +941,15 @@ mod tests {
             .unwrap();
         assert!(!current.ok);
         assert_eq!(current.signature_ok, Some(false));
+    }
+
+    #[test]
+    fn oversized_workspace_evidence_reads_fail_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = std::fs::File::create(dir.path().join("report.json")).unwrap();
+        file.set_len(MAX_EVIDENCE_READ_BYTES + 1).unwrap();
+        let error = read_inside(dir.path(), "report.json").unwrap_err();
+        assert!(error.to_string().contains("exceeds"), "{error}");
     }
 
     #[test]

@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 const SAFETY_DIRS: &[&str] = &[".git", ".goodtime", "reviews"];
 const MAX_TREE_FILE_BYTES: u64 = 1024 * 1024 * 1024;
+const MAX_EVIDENCE_READ_BYTES: u64 = 512 * 1024 * 1024;
 const DEFAULT_EXCLUDED: &[&str] = &[
     "target",
     ".venv",
@@ -635,6 +636,16 @@ fn command_output_exceeds_limit(
     Ok(size(stdout)? > MAX_COMMAND_FILE_BYTES || size(stderr)? > MAX_COMMAND_FILE_BYTES)
 }
 
+fn poll_interval(elapsed: Duration) -> Duration {
+    if elapsed < Duration::from_millis(200) {
+        Duration::from_millis(10)
+    } else if elapsed < Duration::from_secs(1) {
+        Duration::from_millis(50)
+    } else {
+        Duration::from_millis(100)
+    }
+}
+
 pub fn run_command(
     argv: &[String],
     root: &Path,
@@ -646,6 +657,7 @@ pub fn run_command(
     let deadline = Instant::now()
         .checked_add(timeout)
         .ok_or_else(|| EvidenceError::Runner("timeout is too large".into()))?;
+    let poll_start = Instant::now();
     let mut stdout_file =
         tempfile::NamedTempFile::new().map_err(|error| EvidenceError::Io(error.to_string()))?;
     let mut stderr_file =
@@ -689,29 +701,24 @@ pub fn run_command(
             terminate_runner(&mut child, &mut descendants, group_seen)?;
             return Err(EvidenceError::TimedOut);
         }
+        let poll = poll_interval(now.duration_since(poll_start));
         match child.try_wait() {
             Ok(Some(status)) => {
                 if !descendants.is_empty() {
-                    thread::sleep(
-                        Duration::from_millis(20).min(deadline.saturating_duration_since(now)),
-                    );
+                    thread::sleep(poll.min(deadline.saturating_duration_since(now)));
                     continue;
                 }
                 {
                     let exited_at = *leader_exited_at.get_or_insert(now);
                     if now.duration_since(exited_at) < Duration::from_millis(100) {
-                        thread::sleep(
-                            Duration::from_millis(20).min(deadline.saturating_duration_since(now)),
-                        );
+                        thread::sleep(poll.min(deadline.saturating_duration_since(now)));
                         continue;
                     }
                 }
                 break status;
             }
             Ok(None) => {
-                thread::sleep(
-                    Duration::from_millis(20).min(deadline.saturating_duration_since(now)),
-                );
+                thread::sleep(poll.min(deadline.saturating_duration_since(now)));
             }
             Err(error) => {
                 terminate_runner(&mut child, &mut descendants, group_seen)?;
@@ -1524,6 +1531,12 @@ fn read_workspace_file(root: &Path, relative: &str) -> std::result::Result<Vec<u
     if !canonical.starts_with(&root) {
         return Err("path escapes workspace".into());
     }
+    let metadata = std::fs::metadata(&canonical).map_err(|error| error.to_string())?;
+    if metadata.len() > MAX_EVIDENCE_READ_BYTES {
+        return Err(format!(
+            "evidence file exceeds the {MAX_EVIDENCE_READ_BYTES}-byte read limit"
+        ));
+    }
     std::fs::read(canonical).map_err(|error| error.to_string())
 }
 
@@ -1761,6 +1774,15 @@ mod tests {
             capture_tree_scoped(dir.path(), &scope),
             Err(EvidenceError::Scope(_))
         ));
+    }
+
+    #[test]
+    fn oversized_evidence_reads_fail_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = std::fs::File::create(dir.path().join("report.json")).unwrap();
+        file.set_len(MAX_EVIDENCE_READ_BYTES + 1).unwrap();
+        let error = read_workspace_file(dir.path(), "report.json").unwrap_err();
+        assert!(error.contains("exceeds"), "{error}");
     }
 
     #[test]
