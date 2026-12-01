@@ -23,6 +23,7 @@ gts-host-protocol = { path = "../gts-host-protocol" }
 gts-identity = { path = "../gts-identity" }
 gts-kernel = { path = "../gts-kernel" }
 gts-model = { path = "../gts-model" }
+libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

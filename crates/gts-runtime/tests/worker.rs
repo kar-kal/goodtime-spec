@@ -837,7 +837,6 @@ fn remote_workspace_upload_executes_and_downloads_artifacts() {
     assert_eq!(files[0].bytes().unwrap(), b"hello");
 }
 
-#[cfg(unix)]
 fn wait_until(mut check: impl FnMut() -> bool, label: &str) {
     for _ in 0..200 {
         if check() {
@@ -1025,4 +1024,150 @@ fn control_channel_rejects_a_replayed_version() {
             std::time::Duration::from_secs(5),
         )
         .unwrap();
+}
+
+#[test]
+fn pool_health_reports_active_idle_and_queued_work() {
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let runner = Arc::new(
+        RemoteTestRunner::new(vec![
+            "sh".into(),
+            "-c".into(),
+            format!("sleep 0.6; exec '{}'", env!("CARGO_BIN_EXE_gts-worker")),
+        ])
+        .with_pool_size(1),
+    );
+    let initial = runner.health();
+    assert_eq!(initial.pool.max, 1);
+    assert_eq!(initial.pool.active, 0);
+    assert_eq!(initial.pool.idle, 0);
+    assert_eq!(initial.pool.queued, 0);
+
+    let first = {
+        let runner = runner.clone();
+        let root = dir.path().to_path_buf();
+        std::thread::spawn(move || {
+            runner.run_command(&["true".into()], &root, std::time::Duration::from_secs(5))
+        })
+    };
+    wait_until(|| runner.health().pool.active == 1, "first request active");
+
+    let second = {
+        let runner = runner.clone();
+        let root = dir.path().to_path_buf();
+        std::thread::spawn(move || {
+            runner.run_command(&["true".into()], &root, std::time::Duration::from_secs(5))
+        })
+    };
+    wait_until(
+        || runner.health().queued_requests == 1,
+        "second request queued",
+    );
+    let busy = runner.health();
+    assert_eq!(busy.pool.active, 1);
+    assert_eq!(busy.pool.queued, 1);
+    assert_eq!(busy.pool.idle, 0);
+    assert_eq!(busy.active_requests, 1);
+
+    first.join().unwrap().unwrap();
+    second.join().unwrap().unwrap();
+    wait_until(|| runner.health().pool.active == 0, "pool idle");
+    let idle = runner.health();
+    assert_eq!(idle.pool.active, 0);
+    assert_eq!(idle.pool.idle, 1);
+    assert_eq!(idle.pool.queued, 0);
+    assert_eq!(idle.active_requests, 0);
+    assert_eq!(idle.queued_requests, 0);
+}
+
+#[test]
+fn queued_request_can_be_cancelled_before_it_starts() {
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let runner = Arc::new(
+        RemoteTestRunner::new(vec![
+            "sh".into(),
+            "-c".into(),
+            format!("sleep 0.6; exec '{}'", env!("CARGO_BIN_EXE_gts-worker")),
+        ])
+        .with_pool_size(1),
+    );
+    let first = {
+        let runner = runner.clone();
+        let root = dir.path().to_path_buf();
+        std::thread::spawn(move || {
+            runner.run_command(&["true".into()], &root, std::time::Duration::from_secs(5))
+        })
+    };
+    wait_until(|| runner.health().pool.active == 1, "first request active");
+
+    let second = {
+        let runner = runner.clone();
+        let root = dir.path().to_path_buf();
+        std::thread::spawn(move || {
+            runner.run_command_with_id(
+                77,
+                &["true".into()],
+                &root,
+                std::time::Duration::from_secs(5),
+            )
+        })
+    };
+    wait_until(
+        || runner.health().queued_requests == 1,
+        "second request queued",
+    );
+    assert!(runner.cancel(77));
+    assert!(!runner.cancel(77));
+    let error = second.join().unwrap().unwrap_err();
+    assert!(error.to_string().contains("cancelled"), "{error}");
+    first.join().unwrap().unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn cancel_kills_worker_descendants_in_the_process_group() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("grandchild.pid");
+    let script = dir.path().join("tree-worker.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nsh -c 'echo $$ > \"{}\"; exec sleep 30' &\nwait\n",
+            pid_file.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let runner = Arc::new(RemoteTestRunner::new(vec![script.display().to_string()]));
+    let worker = runner.clone();
+    let root = dir.path().to_path_buf();
+    let handle = std::thread::spawn(move || {
+        worker.run_command_with_id(
+            9,
+            &["true".into()],
+            &root,
+            std::time::Duration::from_secs(5),
+        )
+    });
+    wait_until(|| pid_file.exists(), "grandchild pid file");
+    let pid = loop {
+        let text = std::fs::read_to_string(&pid_file).unwrap_or_default();
+        if let Ok(pid) = text.trim().parse::<i32>() {
+            break pid;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    assert!(process_exists(pid), "grandchild did not start");
+    assert!(runner.cancel(9));
+    wait_until(|| !process_exists(pid), "grandchild exit");
+    assert!(handle.join().unwrap().is_err());
+}
+
+#[cfg(unix)]
+fn process_exists(pid: i32) -> bool {
+    unsafe { libc::kill(pid, 0) == 0 }
 }

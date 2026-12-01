@@ -343,6 +343,11 @@ impl WorkerConnection {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            process.process_group(0);
+        }
         if let Some(token) = auth_token {
             process.env("GTS_WORKER_TOKEN", token);
         }
@@ -415,12 +420,27 @@ impl WorkerConnection {
     }
 }
 
+fn terminate_worker(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        let pid = child.id() as i32;
+        // The worker is its own process-group leader; take descendants with it.
+        if unsafe { libc::kill(-pid, libc::SIGKILL) } != 0 {
+            let _ = child.kill();
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+}
+
 impl Drop for WorkerConnection {
     fn drop(&mut self) {
         if let Ok(mut guard) = self.child.lock() {
             if let Some(mut child) = guard.take() {
-                let _ = child.kill();
-                let _ = child.wait();
+                terminate_worker(&mut child);
             }
         }
         if let Some(reader) = self.reader.take() {
@@ -466,9 +486,28 @@ fn read_bounded_line(reader: &mut impl BufRead, max: usize) -> io::Result<Option
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PoolHealth {
+    pub active: usize,
+    pub idle: usize,
+    pub queued: usize,
+    pub max: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunnerHealth {
+    pub pool: PoolHealth,
+    pub active_requests: usize,
+    pub queued_requests: usize,
+    pub control_required: bool,
+    pub control_connected: bool,
+    pub control_version: u64,
+}
+
 struct PoolState {
     idle: Vec<WorkerConnection>,
     active: usize,
+    queued: usize,
     max: usize,
 }
 
@@ -483,6 +522,7 @@ impl WorkerPool {
             state: Mutex::new(PoolState {
                 idle: Vec::new(),
                 active: 0,
+                queued: 0,
                 max: max.max(1),
             }),
             ready: Condvar::new(),
@@ -524,11 +564,30 @@ impl WorkerPool {
                     }
                 };
             }
+            state.queued += 1;
             state = self
                 .ready
                 .wait(state)
                 .map_err(|_| EvidenceError::Runner("worker pool is poisoned".into()))?;
+            state.queued = state.queued.saturating_sub(1);
         }
+    }
+
+    fn health(&self) -> PoolHealth {
+        self.state
+            .lock()
+            .map(|state| PoolHealth {
+                active: state.active,
+                idle: state.idle.len(),
+                queued: state.queued,
+                max: state.max,
+            })
+            .unwrap_or(PoolHealth {
+                active: 0,
+                idle: 0,
+                queued: 0,
+                max: 0,
+            })
     }
 
     fn release(&self, connection: Option<WorkerConnection>) {
@@ -572,6 +631,22 @@ struct ActiveRequest {
     node: Option<String>,
 }
 
+struct RequestRegistration<'a> {
+    runner: &'a RemoteTestRunner,
+    id: u64,
+}
+
+impl Drop for RequestRegistration<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut queued) = self.runner.queued.lock() {
+            queued.remove(&self.id);
+        }
+        if let Ok(mut cancelled) = self.runner.cancelled.lock() {
+            cancelled.remove(&self.id);
+        }
+    }
+}
+
 pub struct RemoteTestRunner {
     command: Vec<String>,
     timeout: Duration,
@@ -590,6 +665,8 @@ pub struct RemoteTestRunner {
     pool: WorkerPool,
     next_id: AtomicU64,
     active: Mutex<HashMap<u64, ActiveRequest>>,
+    queued: Mutex<std::collections::HashSet<u64>>,
+    cancelled: Mutex<std::collections::HashSet<u64>>,
 }
 
 impl RemoteTestRunner {
@@ -612,6 +689,8 @@ impl RemoteTestRunner {
             pool: WorkerPool::new(DEFAULT_POOL_SIZE),
             next_id: AtomicU64::new(1),
             active: Mutex::new(HashMap::new()),
+            queued: Mutex::new(std::collections::HashSet::new()),
+            cancelled: Mutex::new(std::collections::HashSet::new()),
         }
     }
 
@@ -863,6 +942,21 @@ impl RemoteTestRunner {
         self
     }
 
+    pub fn pool_health(&self) -> PoolHealth {
+        self.pool.health()
+    }
+
+    pub fn health(&self) -> RunnerHealth {
+        RunnerHealth {
+            pool: self.pool.health(),
+            active_requests: self.active.lock().map(|active| active.len()).unwrap_or(0),
+            queued_requests: self.queued.lock().map(|queued| queued.len()).unwrap_or(0),
+            control_required: self.control_required.load(Ordering::Relaxed),
+            control_connected: self.control_connected.load(Ordering::Relaxed),
+            control_version: self.control_version.load(Ordering::Relaxed),
+        }
+    }
+
     pub fn allocate_request_id(&self) -> u64 {
         self.next_id.fetch_add(1, Ordering::Relaxed)
     }
@@ -873,24 +967,38 @@ impl RemoteTestRunner {
             .lock()
             .ok()
             .and_then(|mut active| active.remove(&id));
-        let Some(request) = request else {
-            return false;
-        };
-        if let Ok(mut guard) = request.child.lock() {
-            if let Some(mut child) = guard.take() {
-                let _ = child.kill();
-                return true;
+        if let Some(request) = request {
+            if let Ok(mut guard) = request.child.lock() {
+                if let Some(mut child) = guard.take() {
+                    terminate_worker(&mut child);
+                    return true;
+                }
             }
+            return false;
+        }
+        let queued = self
+            .queued
+            .lock()
+            .map(|mut queued| queued.remove(&id))
+            .unwrap_or(false);
+        if queued {
+            if let Ok(mut cancelled) = self.cancelled.lock() {
+                cancelled.insert(id);
+            }
+            return true;
         }
         false
     }
 
     pub fn cancel_active(&self) -> usize {
-        let ids = self
+        let mut ids = self
             .active
             .lock()
             .map(|active| active.keys().copied().collect::<Vec<_>>())
             .unwrap_or_default();
+        if let Ok(queued) = self.queued.lock() {
+            ids.extend(queued.iter().copied());
+        }
         ids.into_iter().filter(|id| self.cancel(*id)).count()
     }
 
@@ -1042,12 +1150,28 @@ impl RemoteTestRunner {
             || !self.worker_keys.is_empty()
             || !grants.is_empty();
         let mut attempt = 0;
+        let _registration = RequestRegistration { runner: self, id };
         loop {
+            if let Ok(mut queued) = self.queued.lock() {
+                queued.insert(id);
+            }
             let mut lease = self.pool.acquire(
                 &self.command,
                 self.max_response_bytes,
                 self.auth_token.as_deref(),
             )?;
+            if let Ok(mut queued) = self.queued.lock() {
+                queued.remove(&id);
+            }
+            let cancelled = self
+                .cancelled
+                .lock()
+                .map(|mut cancelled| cancelled.remove(&id))
+                .unwrap_or(false);
+            if cancelled {
+                lease.discard();
+                return Err(EvidenceError::Runner("worker request was cancelled".into()));
+            }
             let child = lease.connection().child_handle();
             if let Ok(mut active) = self.active.lock() {
                 active.insert(
