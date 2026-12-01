@@ -28,6 +28,16 @@ pub struct WorkLeaseRequest {
     pub ttl_seconds: i64,
 }
 
+#[derive(Debug, Clone)]
+pub struct WorkerGrantRequest {
+    pub principal: String,
+    pub worker_public_key: String,
+    pub actions: Vec<String>,
+    pub run_id: Option<String>,
+    pub node: Option<String>,
+    pub ttl_seconds: i64,
+}
+
 pub(super) struct WorkLeaseBinding<'a> {
     pub run_id: &'a str,
     pub node: &'a str,
@@ -147,17 +157,14 @@ impl App {
     pub fn enroll_worker(
         &self,
         actor: &ActorIdentity,
-        principal: &str,
-        worker_public_key: &str,
-        actions: Vec<String>,
-        ttl_seconds: i64,
+        request: WorkerGrantRequest,
     ) -> Result<(WorkerGrant, Event), AppError> {
         authorize(actor, Action::EnrollWorker)?;
-        if principal.trim().is_empty() {
+        if request.principal.trim().is_empty() {
             return Err(reject("worker principal must not be empty"));
         }
-        verifying_key_from_pem(worker_public_key)?;
-        if ttl_seconds <= 0 || ttl_seconds > MAX_LEASE_TTL_SECS {
+        verifying_key_from_pem(&request.worker_public_key)?;
+        if request.ttl_seconds <= 0 || request.ttl_seconds > MAX_LEASE_TTL_SECS {
             return Err(reject(
                 "worker grant ttl must be between 1 second and 30 days",
             ));
@@ -168,7 +175,7 @@ impl App {
         let issued = chrono::DateTime::parse_from_rfc3339(&self.clock.now())
             .map_err(|error| reject(format!("clock returned an invalid timestamp: {error}")))?
             .with_timezone(&Utc);
-        let expires = issued + chrono::Duration::seconds(ttl_seconds);
+        let expires = issued + chrono::Duration::seconds(request.ttl_seconds);
         let issued_at = issued.to_rfc3339_opts(SecondsFormat::Secs, true);
         let expires_at = expires.to_rfc3339_opts(SecondsFormat::Secs, true);
         let mut nonce = [0_u8; 16];
@@ -177,9 +184,11 @@ impl App {
         let grant_id = format!("worker-{}", &gts_model::sha256_hex(&nonce)[..16]);
         let claim = WorkerGrantClaim {
             grant_id,
-            principal: principal.into(),
-            actions,
-            worker_public_key: worker_public_key.into(),
+            principal: request.principal,
+            actions: request.actions,
+            run_id: request.run_id,
+            node: request.node,
+            worker_public_key: request.worker_public_key,
             issued_at,
             expires_at,
             issuer: "local-authority".into(),

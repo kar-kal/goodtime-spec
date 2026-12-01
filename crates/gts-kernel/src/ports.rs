@@ -418,6 +418,17 @@ pub trait TestRunner: Send + Sync {
         root: &Path,
         timeout: Duration,
     ) -> Result<CommandOutput, EvidenceError>;
+
+    fn run_command_scoped(
+        &self,
+        _run_id: Option<&str>,
+        _node: Option<&str>,
+        argv: &[String],
+        root: &Path,
+        timeout: Duration,
+    ) -> Result<CommandOutput, EvidenceError> {
+        self.run_command(argv, root, timeout)
+    }
 }
 
 #[derive(Debug, Default)]

@@ -578,6 +578,8 @@ fn signed_worker_accepts_an_enrolled_grant() {
             grant_id: "grant-runtime".into(),
             principal: "worker@example".into(),
             actions: vec!["test".into(), "command".into()],
+            run_id: None,
+            node: None,
             worker_public_key: worker.public_pem.clone(),
             issued_at: "2026-12-01T00:00:00Z".into(),
             expires_at: "2099-12-01T00:00:00Z".into(),
@@ -613,6 +615,8 @@ fn runtime_grant(
             grant_id: format!("grant-{}", actions.join("-")),
             principal: "worker@example".into(),
             actions: actions.iter().map(|action| (*action).to_string()).collect(),
+            run_id: None,
+            node: None,
             worker_public_key: worker.public_pem.clone(),
             issued_at: "2026-12-01T00:00:00Z".into(),
             expires_at: "2099-12-01T00:00:00Z".into(),
@@ -673,6 +677,66 @@ fn live_grant_revocation_blocks_later_requests() {
     grants.lock().unwrap().clear();
     let error = runner
         .run_command(
+            &["true".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("not authorized"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn worker_grant_enforces_run_and_node_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let authority = gts_identity::generate_keys().unwrap();
+    let worker = gts_identity::generate_keys().unwrap();
+    let script = signed_worker(dir.path(), &authority.public_pem, &worker.private_pem);
+    let authority_key = gts_identity::signing_key_from_pem(&authority.private_pem).unwrap();
+    let claim = |run_id: Option<&str>, node: Option<&str>, actions: &[&str]| {
+        gts_identity::WorkerGrantClaim {
+            grant_id: format!("grant-{run_id:?}-{node:?}"),
+            principal: "worker@example".into(),
+            actions: actions.iter().map(|action| (*action).to_string()).collect(),
+            run_id: run_id.map(str::to_string),
+            node: node.map(str::to_string),
+            worker_public_key: worker.public_pem.clone(),
+            issued_at: "2026-12-01T00:00:00Z".into(),
+            expires_at: "2099-12-01T00:00:00Z".into(),
+            issuer: "authority@example".into(),
+        }
+    };
+    let run_grant =
+        gts_identity::sign_worker_grant(&authority_key, claim(Some("001-worker"), None, &["test"]))
+            .unwrap();
+    let runner = RemoteTestRunner::new(vec![script.display().to_string()])
+        .with_authority_key_pem(&authority.private_pem)
+        .unwrap()
+        .with_worker_grant(run_grant)
+        .unwrap();
+    runner.run_test(dir.path(), &graph(), "TEST-001").unwrap();
+
+    let node_grant =
+        gts_identity::sign_worker_grant(&authority_key, claim(None, Some("N-001"), &["command"]))
+            .unwrap();
+    let runner = RemoteTestRunner::new(vec![script.display().to_string()])
+        .with_authority_key_pem(&authority.private_pem)
+        .unwrap()
+        .with_worker_grant(node_grant)
+        .unwrap();
+    runner
+        .run_command_scoped(
+            Some("001-worker"),
+            Some("N-001"),
+            &["sh".into(), "-c".into(), "printf scoped".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+    let error = runner
+        .run_command_scoped(
+            Some("001-worker"),
+            Some("N-002"),
             &["true".into()],
             dir.path(),
             std::time::Duration::from_secs(5),

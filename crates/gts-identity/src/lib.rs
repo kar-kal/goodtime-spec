@@ -293,6 +293,10 @@ pub struct WorkerGrantClaim {
     pub grant_id: String,
     pub principal: String,
     pub actions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
     pub worker_public_key: String,
     pub issued_at: String,
     pub expires_at: String,
@@ -312,6 +316,19 @@ impl WorkerGrantClaim {
         if self.actions.is_empty() {
             return Err(IdentityError::Invalid(
                 "worker grant must allow at least one action".into(),
+            ));
+        }
+        if self
+            .run_id
+            .as_deref()
+            .is_some_and(|id| id.trim().is_empty())
+            || self
+                .node
+                .as_deref()
+                .is_some_and(|node| node.trim().is_empty())
+        {
+            return Err(IdentityError::Invalid(
+                "worker grant scope fields must not be empty".into(),
             ));
         }
         let mut seen = std::collections::BTreeSet::new();
@@ -355,6 +372,28 @@ impl WorkerGrantClaim {
             return Err(IdentityError::Invalid(format!(
                 "worker grant does not allow {action}"
             )));
+        }
+        Ok(())
+    }
+
+    pub fn assert_scope(
+        &self,
+        run_id: Option<&str>,
+        node: Option<&str>,
+    ) -> Result<(), IdentityError> {
+        if self.run_id.as_deref().is_some_and(|id| Some(id) != run_id) {
+            return Err(IdentityError::Invalid(
+                "worker grant is scoped to another run".into(),
+            ));
+        }
+        if self
+            .node
+            .as_deref()
+            .is_some_and(|scope| Some(scope) != node)
+        {
+            return Err(IdentityError::Invalid(
+                "worker grant is scoped to another node".into(),
+            ));
         }
         Ok(())
     }
@@ -881,6 +920,8 @@ mod tests {
             grant_id: "grant-1".into(),
             principal: "worker@example".into(),
             actions: vec!["test".into(), "command".into()],
+            run_id: None,
+            node: None,
             worker_public_key: worker.public_pem.clone(),
             issued_at: "2026-12-01T00:00:00Z".into(),
             expires_at: "2026-12-02T00:00:00Z".into(),

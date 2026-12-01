@@ -410,20 +410,28 @@ fn worker_grants_are_enrolled_and_revoked() {
     let (grant, _) = app
         .enroll_worker(
             &meta,
-            "worker@example",
-            &worker.public_pem,
-            vec!["test".into(), "command".into()],
-            3600,
+            gts_kernel::WorkerGrantRequest {
+                principal: "worker@example".into(),
+                worker_public_key: worker.public_pem.clone(),
+                actions: vec!["test".into(), "command".into()],
+                run_id: None,
+                node: None,
+                ttl_seconds: 3600,
+            },
         )
         .unwrap();
     assert_eq!(app.worker_grants().unwrap().len(), 1);
     let error = app
         .enroll_worker(
             &object,
-            "other@example",
-            &worker.public_pem,
-            vec!["test".into()],
-            3600,
+            gts_kernel::WorkerGrantRequest {
+                principal: "other@example".into(),
+                worker_public_key: worker.public_pem.clone(),
+                actions: vec!["test".into()],
+                run_id: None,
+                node: None,
+                ttl_seconds: 3600,
+            },
         )
         .unwrap_err();
     assert!(error.to_string().contains("enrollworker"), "{error}");

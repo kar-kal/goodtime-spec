@@ -530,6 +530,8 @@ impl RemoteTestRunner {
         &self,
         id: u64,
         action: &str,
+        run_id: Option<&str>,
+        node: Option<&str>,
         request: WorkerRequestKind,
     ) -> Result<WorkerResponse, EvidenceError> {
         let mut request = WorkerRequest {
@@ -588,7 +590,7 @@ impl RemoteTestRunner {
             let signature_ok = if !require_signature {
                 Ok(())
             } else {
-                verify_worker_response(&response, &self.worker_keys, &grants, action)
+                verify_worker_response(&response, &self.worker_keys, &grants, action, run_id, node)
             };
             let validated = if let Err(error) = signature_ok {
                 Err(EvidenceError::Runner(format!(
@@ -629,9 +631,12 @@ impl RemoteTestRunner {
         graph: &RunGraph,
         test_id: &str,
     ) -> Result<ObservationData, EvidenceError> {
+        let node = graph.test(test_id).and_then(|test| test.node.as_deref());
         let response = self.call(
             id,
             "test",
+            Some(&graph.run.id),
+            node,
             WorkerRequestKind::Test {
                 run_id: graph.run.id.clone(),
                 graph: Box::new(graph.clone()),
@@ -654,6 +659,8 @@ impl RemoteTestRunner {
         let response = self.call(
             id,
             "command",
+            None,
+            None,
             WorkerRequestKind::Command {
                 argv: argv.to_vec(),
                 workspace: root.display().to_string(),
@@ -697,12 +704,52 @@ impl TestRunner for RemoteTestRunner {
     ) -> Result<CommandOutput, EvidenceError> {
         self.run_command_with_id(self.allocate_request_id(), argv, root, timeout)
     }
+
+    fn run_command_scoped(
+        &self,
+        run_id: Option<&str>,
+        node: Option<&str>,
+        argv: &[String],
+        root: &Path,
+        timeout: Duration,
+    ) -> Result<CommandOutput, EvidenceError> {
+        let id = self.allocate_request_id();
+        let response = self.call(
+            id,
+            "command",
+            run_id,
+            node,
+            WorkerRequestKind::Command {
+                argv: argv.to_vec(),
+                workspace: root.display().to_string(),
+                timeout_secs: timeout.as_secs(),
+            },
+        )?;
+        let command = response
+            .command
+            .ok_or_else(|| EvidenceError::Runner("worker returned no command output".into()))?;
+        let output = hex_decode(&command.output_hex)?;
+        if gts_model::sha256_hex(&output) != command.output_sha256 {
+            return Err(EvidenceError::Runner(
+                "worker command output hash mismatch".into(),
+            ));
+        }
+        Ok(CommandOutput {
+            exit_code: command.exit_code,
+            stdout: output,
+            stderr: Vec::new(),
+            output_truncated: command.output_truncated,
+            output_sha256: Some(command.output_sha256),
+        })
+    }
 }
 fn verify_worker_response(
     response: &WorkerResponse,
     allowed: &[VerifyingKey],
     grants: &[WorkerGrant],
     action: &str,
+    run_id: Option<&str>,
+    node: Option<&str>,
 ) -> Result<(), IdentityError> {
     let public_key = response
         .worker_public_key
@@ -719,6 +766,7 @@ fn verify_worker_response(
             .unwrap_or(false)
             && grant.claim.assert_active_at(&gts_model::now()).is_ok()
             && grant.claim.assert_action(action).is_ok()
+            && grant.claim.assert_scope(run_id, node).is_ok()
     });
     if !allowed.contains(&key) && !grant_allows {
         return Err(IdentityError::Invalid(format!(

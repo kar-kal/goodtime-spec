@@ -139,7 +139,9 @@ impl App {
             &operation,
             &scope,
         )?;
-        let output = self.test_runner.run_command(
+        let output = self.test_runner.run_command_scoped(
+            Some(&snapshot.graph.run.id),
+            Some(&node),
             &command,
             &self.root,
             std::time::Duration::from_secs(timeout_secs),

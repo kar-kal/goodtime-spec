@@ -99,6 +99,7 @@ tests are the current evidence for the affected claims.
 | Worker requests and responses carry principal signatures | `signed_worker_verifies_authority_and_response_keys`; `signed_worker_rejects_an_untrusted_authority`; `signed_worker_rejects_an_untrusted_response_key` | PASS |
 | Worker trust has an auditable enrollment and revocation lifecycle | `worker_grant_binds_principal_key_and_expiry`; `worker_grants_are_enrolled_and_revoked`; `signed_worker_accepts_an_enrolled_grant` | PASS |
 | Worker grants are action-scoped and revocation is live per request | `signed_worker_rejects_an_action_outside_the_grant_scope`; `live_grant_revocation_blocks_later_requests` | PASS |
+| Worker grants can be scoped to a run and node | `worker_grant_enforces_run_and_node_scope` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.

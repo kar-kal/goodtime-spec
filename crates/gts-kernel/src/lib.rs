@@ -10,7 +10,7 @@ pub use gts_identity::{
     ReviewAttestation, WorkLease, WorkLeaseExecution, WorkLeaseUse, WorkerGrant,
 };
 pub use gts_verify::BundleVerification;
-pub use lease::WorkLeaseRequest;
+pub use lease::{WorkLeaseRequest, WorkerGrantRequest};
 pub use ports::{
     ArtifactPort, BundleDestinationPort, CheckFn, Clock, EvidencePort, FileStore, LocalArtifacts,
     LocalBundleDestination, LocalEvidence, LocalTestRunner, LocalTree, LocalWorkspace, ReferenceFn,

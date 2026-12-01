@@ -606,6 +606,10 @@ enum WorkerCommand {
         worker_key: std::path::PathBuf,
         #[arg(long, default_value = "test,command")]
         actions: String,
+        #[arg(long = "run-id")]
+        run_id: Option<String>,
+        #[arg(long)]
+        node: Option<String>,
         #[arg(long = "ttl-seconds", default_value = "86400")]
         ttl_seconds: i64,
         #[arg(long)]
@@ -1400,6 +1404,8 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 principal,
                 worker_key,
                 actions,
+                run_id,
+                node,
                 ttl_seconds,
                 out,
                 actor,
@@ -1418,10 +1424,14 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 let (grant, _) = app
                     .enroll_worker(
                         &actor.identity(),
-                        principal,
-                        &worker_public_key,
-                        actions,
-                        *ttl_seconds,
+                        gts_app::WorkerGrantRequest {
+                            principal: principal.clone(),
+                            worker_public_key,
+                            actions,
+                            run_id: run_id.clone(),
+                            node: node.clone(),
+                            ttl_seconds: *ttl_seconds,
+                        },
                     )
                     .map_err(map_app)?;
                 write_json_new(out, &grant)?;

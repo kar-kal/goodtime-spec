@@ -186,7 +186,13 @@ impl App {
             )));
         }
         let before_tree = self.tree.capture(&self.root, &before.graph.scope)?;
-        let output = match self.test_runner.run_command(&argv, &self.root, timeout) {
+        let output = match self.test_runner.run_command_scoped(
+            Some(&before.graph.run.id),
+            None,
+            &argv,
+            &self.root,
+            timeout,
+        ) {
             Ok(output) => output,
             Err(gts_evidence::EvidenceError::TimedOut) => {
                 return Err(reject("semantic gate timed out; nothing recorded"));
