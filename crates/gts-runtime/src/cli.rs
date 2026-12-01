@@ -18,6 +18,8 @@ struct Cli {
     operation_id: Option<String>,
     #[arg(long = "worker-command", global = true)]
     worker_command: Option<PathBuf>,
+    #[arg(long = "worker-timeout-secs", global = true)]
+    worker_timeout_secs: Option<u64>,
     #[command(subcommand)]
     command: Command,
 }

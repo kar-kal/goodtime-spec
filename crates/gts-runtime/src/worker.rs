@@ -1,15 +1,19 @@
-//! Remote test-runner protocol and worker client.
+//! Remote test-runner protocol and persistent worker client.
 
 use gts_evidence::{CommandOutput, EvidenceError};
 use gts_kernel::TestRunner;
 use gts_model::{ObservationData, RunGraph};
 use serde::{Deserialize, Serialize};
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::Mutex;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 pub const WORKER_PROTOCOL: &str = "goodtime-spec.worker/v1";
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkerRequest {
@@ -86,64 +90,133 @@ impl WorkerResponse {
     }
 }
 
+struct WorkerConnection {
+    child: Child,
+    stdin: ChildStdin,
+    responses: Receiver<Result<WorkerResponse, String>>,
+    reader: Option<JoinHandle<()>>,
+}
+
+impl WorkerConnection {
+    fn spawn(command: &[String]) -> Result<Self, EvidenceError> {
+        let Some(program) = command.first() else {
+            return Err(EvidenceError::Runner("empty worker command".into()));
+        };
+        let mut child = Command::new(program)
+            .args(&command[1..])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| EvidenceError::Runner(format!("worker spawn: {error}")))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| EvidenceError::Runner("worker stdin unavailable".into()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| EvidenceError::Runner("worker stdout unavailable".into()))?;
+        let (sender, responses) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        let parsed = serde_json::from_str(&line)
+                            .map_err(|error| format!("worker response: {error}"));
+                        if sender.send(parsed).is_err() {
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        let _ = sender.send(Err(format!("worker read: {error}")));
+                        break;
+                    }
+                }
+            }
+        });
+        Ok(Self {
+            child,
+            stdin,
+            responses,
+            reader: Some(reader),
+        })
+    }
+
+    fn request(
+        &mut self,
+        request: &WorkerRequest,
+        timeout: Duration,
+    ) -> Result<WorkerResponse, EvidenceError> {
+        let payload = serde_json::to_vec(request)
+            .map_err(|error| EvidenceError::Runner(format!("worker request: {error}")))?;
+        self.stdin
+            .write_all(&payload)
+            .and_then(|()| self.stdin.write_all(b"\n"))
+            .and_then(|()| self.stdin.flush())
+            .map_err(|error| EvidenceError::Runner(format!("worker request write: {error}")))?;
+        match self.responses.recv_timeout(timeout) {
+            Ok(Ok(response)) => Ok(response),
+            Ok(Err(error)) => Err(EvidenceError::Runner(error)),
+            Err(RecvTimeoutError::Timeout) => Err(EvidenceError::Runner(format!(
+                "worker timed out after {timeout:?}"
+            ))),
+            Err(RecvTimeoutError::Disconnected) => {
+                Err(EvidenceError::Runner("worker disconnected".into()))
+            }
+        }
+    }
+}
+
+impl Drop for WorkerConnection {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
+    }
+}
+
 pub struct RemoteTestRunner {
     command: Vec<String>,
+    timeout: Duration,
+    connection: Mutex<Option<WorkerConnection>>,
 }
 
 impl RemoteTestRunner {
     pub fn new(command: Vec<String>) -> Self {
-        Self { command }
+        Self {
+            command,
+            timeout: DEFAULT_TIMEOUT,
+            connection: Mutex::new(None),
+        }
+    }
+
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 
     fn call(&self, request: WorkerRequest) -> Result<WorkerResponse, EvidenceError> {
-        let Some(program) = self.command.first() else {
-            return Err(EvidenceError::Runner("empty worker command".into()));
-        };
-        let payload = serde_json::to_vec(&request)
-            .map_err(|error| EvidenceError::Runner(format!("worker request: {error}")))?;
-        let mut child = Command::new(program)
-            .args(&self.command[1..])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| EvidenceError::Runner(format!("worker spawn: {error}")))?;
-        {
-            let mut stdin = child
-                .stdin
-                .take()
-                .ok_or_else(|| EvidenceError::Runner("worker stdin unavailable".into()))?;
-            stdin
-                .write_all(&payload)
-                .and_then(|()| stdin.write_all(b"\n"))
-                .map_err(|error| EvidenceError::Runner(format!("worker request write: {error}")))?;
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| EvidenceError::Runner("worker connection is poisoned".into()))?;
+        if connection.is_none() {
+            *connection = Some(WorkerConnection::spawn(&self.command)?);
         }
-        let output = child
-            .wait_with_output()
-            .map_err(|error| EvidenceError::Runner(format!("worker wait: {error}")))?;
-        if !output.status.success() {
-            return Err(EvidenceError::Runner(format!(
-                "worker exited {}: {}",
-                output.status.code().unwrap_or(-1),
-                String::from_utf8_lossy(&output.stderr)
-            )));
+        let result = connection
+            .as_mut()
+            .expect("worker connection")
+            .request(&request, self.timeout);
+        if result.is_err() {
+            *connection = None;
         }
-        let response: WorkerResponse = serde_json::from_slice(&output.stdout)
-            .map_err(|error| EvidenceError::Runner(format!("worker response: {error}")))?;
-        if response.protocol != WORKER_PROTOCOL {
-            return Err(EvidenceError::Runner(format!(
-                "unsupported worker protocol: {}",
-                response.protocol
-            )));
-        }
-        if !response.ok {
-            return Err(EvidenceError::Runner(
-                response
-                    .error
-                    .unwrap_or_else(|| "worker reported failure".into()),
-            ));
-        }
-        Ok(response)
+        result
     }
 }
 
@@ -163,6 +236,19 @@ impl TestRunner for RemoteTestRunner {
                 workspace: root.display().to_string(),
             },
         })?;
+        if response.protocol != WORKER_PROTOCOL {
+            return Err(EvidenceError::Runner(format!(
+                "unsupported worker protocol: {}",
+                response.protocol
+            )));
+        }
+        if !response.ok {
+            return Err(EvidenceError::Runner(
+                response
+                    .error
+                    .unwrap_or_else(|| "worker reported failure".into()),
+            ));
+        }
         response
             .observation
             .ok_or_else(|| EvidenceError::Runner("worker returned no observation".into()))
@@ -182,6 +268,19 @@ impl TestRunner for RemoteTestRunner {
                 timeout_secs: timeout.as_secs(),
             },
         })?;
+        if response.protocol != WORKER_PROTOCOL {
+            return Err(EvidenceError::Runner(format!(
+                "unsupported worker protocol: {}",
+                response.protocol
+            )));
+        }
+        if !response.ok {
+            return Err(EvidenceError::Runner(
+                response
+                    .error
+                    .unwrap_or_else(|| "worker reported failure".into()),
+            ));
+        }
         let command = response
             .command
             .ok_or_else(|| EvidenceError::Runner("worker returned no command output".into()))?;

@@ -83,3 +83,37 @@ fn remote_worker_command_errors_are_reported() {
         .unwrap_err();
     assert!(error.to_string().contains("runner"), "{error}");
 }
+
+#[test]
+fn remote_worker_handles_multiple_requests_on_one_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let runner = RemoteTestRunner::new(vec![env!("CARGO_BIN_EXE_gts-worker").into()]);
+    for (index, expected) in [
+        ("first", b"first".as_slice()),
+        ("second", b"second".as_slice()),
+    ] {
+        let output = runner
+            .run_command(
+                &["sh".into(), "-c".into(), format!("printf {index}")],
+                dir.path(),
+                std::time::Duration::from_secs(5),
+            )
+            .unwrap();
+        assert_eq!(output.stdout, expected);
+    }
+}
+
+#[test]
+fn remote_worker_transport_timeout_fails_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let runner = RemoteTestRunner::new(vec!["sh".into(), "-c".into(), "exec sleep 5".into()])
+        .with_timeout(std::time::Duration::from_millis(100));
+    let error = runner
+        .run_command(
+            &["true".into()],
+            dir.path(),
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("timed out"), "{error}");
+}
