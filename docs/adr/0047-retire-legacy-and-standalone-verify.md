@@ -68,6 +68,7 @@ keeps the verifier coupled to runtime compatibility rules.
 | V-3 | The standalone binary exits successfully on a valid bundle | Integration test | `standalone_binary_verifies_and_reports_exit_code` | PASS |
 | V-4 | Legacy event readers and migration commands are gone | Build and test removal | `cargo test --workspace`; no `gts-migration` member | PASS |
 | V-5 | v3 event parsing is the only accepted schema | Store/model tests | `cargo test -p gts-model -p gts-store` | PASS |
+| V-6 | A bundle workspace inside a git repository does not inherit the parent repository file set | Integration test | `bundle_inside_a_git_repo_verifies_with_the_non_git_walk` | PASS |
 
 ## Revisit triggers
 
