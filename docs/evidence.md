@@ -31,6 +31,12 @@ provider or unknown mutant rejects review.
 
 Docs runs require an owner/reason exemption bound to the current tree.
 
+Research and Operation runs can attest an external snapshot. The snapshot bytes
+are stored in the content-addressed artifact store, so exported bundles can
+verify the attestation offline even when the snapshot path is outside the
+evidence scope. A live snapshot file that exists but does not match its recorded
+hash still makes the evidence stale.
+
 ## Observed gate execution
 
 `semantic run` executes a gate outside the workspace lock. It requires an absent

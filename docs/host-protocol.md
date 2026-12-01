@@ -27,6 +27,10 @@ required capability fail closed.
 | `host.sessions` | `spawn`, `wait`, `cancel` | Platform child-session lifecycle |
 | `host.notifications` | `notify` | Platform notification delivery |
 | `host.approvals` | `approval.challenge`, `approval.approve` | Exact operator approval bridge |
+| `host.worktree` | `worktree.allocate`, `worktree.sync`, `worktree.reconcile`; `spawn.worktree` | Isolated worker worktrees |
+| `host.capabilities` | `capability.issue`, `capability.revoke` | Durable delegated grants |
+| `host.sandbox` | delegated `effect.execute` | Platform sandbox execution |
+| `host.collector` | delegated `snapshot` | Platform snapshot collection |
 | `app.commands` | `app.invoke` | Typed application command forwarding |
 | `app.evidence` | evidence commands through `app.invoke` | Opt-in evidence execution |
 
@@ -39,6 +43,8 @@ required capability fail closed.
 - `notify`
 - `approval.challenge`
 - `approval.approve`
+- `capability.issue`
+- `capability.revoke`
 - `app.invoke`
 
 ### Child sessions

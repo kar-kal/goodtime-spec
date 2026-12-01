@@ -30,7 +30,7 @@ All mutating commands require `--actor <meta|object|review|operator> --actor-ses
 - `gts produce <NODE-ID>` (`object`)
 - `gts retry <NODE-ID>` (`object`)
 - `gts block <NODE-ID> --reason <TEXT>`
-- `gts effect prepare <NODE-ID> --argv <JSON_ARRAY> --rollback <HINT>` (`object` / `meta` / `operator`)
+- `gts effect prepare <NODE-ID> --argv <JSON_ARRAY> --rollback <HINT> [--timeout <SECONDS>]` (`object` / `meta` / `operator`)
 - `gts effect execute <EFF-ID> --digest <SHA256> --gate <GATE-ID>` (`operator` / `meta`)
 
 ## Assurance, Evidence & Review (`review` / `meta` / `operator`)

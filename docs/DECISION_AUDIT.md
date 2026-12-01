@@ -52,11 +52,31 @@ separates what is proven now from what is merely intended.
 | Worktree conflict detection & resolution | fail-closed `manual` default, `WorktreeConflictDetected`/`Resolved` events, isolated `sync`, explicit `ours`/`theirs` strategy | PASS |
 | Stateless HMAC tokens, audit & streaming verify | `StatelessCapabilityAuthority`, `PolicyChanged` event, reinclude/trash warnings & cleanup, `.goodtime/revoked_keys.json`, streaming `.tar.gz` verify, OpenCode `worktree_sync` | PASS |
 
+## 2026-12-01 full-code audit
+
+A complete read of all 76 program files found five enforcement gaps that the
+suite did not cover. The rows above are historical; the following regression
+tests are the current evidence for the affected claims.
+
+| Claim | Evidence | Result |
+|---|---|---|
+| Effect gates are bound to the effect's node | `approved_gate_cannot_execute_an_effect_for_another_node` | PASS |
+| Strict review verifies every current reviewer artifact | `strict_dual_review_requires_every_current_report_artifact` | PASS |
+| Non-git tree capture does not traverse symlinked directories | `symlinked_directories_are_not_traversed`; CLI export check | PASS |
+| Research/Operation bundles include out-of-scope snapshots | `research_bundle_verifies_with_an_out_of_scope_snapshot` | PASS |
+| The adapter negotiates `host.worktree` and allocates through the broker | `runtime pool negotiates the worktree capability`; `adapter runtime negotiates worktree allocation with the real broker` | PASS |
+| Nexus quoted values roundtrip without escaping growth | `quoted_values_preserve_backslashes_quotes_and_newlines` | PASS |
+| Effect execution is bounded by its declared timeout | `effect_execution_is_bounded_by_its_declared_timeout` | PASS |
+| Durable grants cross the CLI/plugin-host process boundary | `capability_issued_by_plugin_host_is_consumed_by_a_separate_cli_process` | PASS |
+
+See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.
+
 ## Open risks
 
 | Risk | Impact | Required evidence before closure |
 |---|---|---|
-| Durable grants rely on local `.goodtime/grants.json` | Local disk grants work cross-process; `StatelessCapabilityAuthority` (HMAC-SHA256) is implemented in `gts-capability` but not yet wired into a remote runner transport | wire `StatelessCapabilityAuthority` into remote execution backends |
+| Durable grants rely on local `.goodtime/grants.json` | CLI and `plugin-host` now share durable grants; `StatelessCapabilityAuthority` (HMAC-SHA256) remains library-only for remote runners | wire `StatelessCapabilityAuthority` into remote execution backends |
+| Legacy snapshot evidence without a stored artifact | Old `SnapshotAttested` events may require re-attestation before their bundles can verify | explicit artifact backfill or a documented re-attestation path |
 | Policy changes and reinclude/trash/key hygiene | `PolicyChanged` events, broad-reinclude/trash warnings, `cleanup_artifact_trash`, and local `.goodtime/revoked_keys.json` are implemented; hardware-backed signing and remote key distribution remain external | hardware-backed signing or remote key distribution if required |
 | Crash and checkpoint-fault testing cover process exit and synchronous I/O errors, not power loss | Filesystem durability under sudden power loss remains uncertain | power-loss fault injection |
 | Archive verification streams workspace hashes without extracting workspace trees | Workspace files are hashed in stream; only `.goodtime/artifacts/` evidence files are staged for `assess_with_tree` | purely in-memory `ArtifactStore` if artifact-only staging is ever eliminated |

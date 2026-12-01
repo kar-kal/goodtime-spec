@@ -20,7 +20,8 @@ Merkle root is the portable snapshot identity.
 - `state/run.nexus`
 - `state/events.ndjson`
 - `workspace/` with the in-scope tree and referenced evidence paths
-- `artifacts/sha256/`
+- `artifacts/sha256/` (review reports, semantic reports, observed gate output,
+  and attested external snapshots)
 - `manifest.json` with graph/event hashes, event head, tree digest, Merkle root,
   artifact hashes, and projection version
 
