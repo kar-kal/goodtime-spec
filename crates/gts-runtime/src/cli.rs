@@ -22,6 +22,8 @@ struct Cli {
     worker_timeout_secs: Option<u64>,
     #[arg(long = "worker-pool-size", global = true)]
     worker_pool_size: Option<usize>,
+    #[arg(long = "worker-max-response-bytes", global = true)]
+    worker_max_response_bytes: Option<usize>,
     #[command(subcommand)]
     command: Command,
 }

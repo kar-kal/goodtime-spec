@@ -4,18 +4,20 @@ use gts_evidence::{CommandOutput, EvidenceError};
 use gts_kernel::TestRunner;
 use gts_model::{ObservationData, RunGraph};
 use serde::{Deserialize, Serialize};
-use std::io::{BufRead, BufReader, Write};
+use std::collections::HashMap;
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 pub const WORKER_PROTOCOL: &str = "goodtime-spec.worker/v1";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 const DEFAULT_POOL_SIZE: usize = 4;
+const DEFAULT_MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkerRequest {
@@ -98,14 +100,14 @@ impl WorkerResponse {
 }
 
 struct WorkerConnection {
-    child: Child,
+    child: Arc<Mutex<Option<Child>>>,
     stdin: ChildStdin,
     responses: Receiver<Result<WorkerResponse, String>>,
     reader: Option<JoinHandle<()>>,
 }
 
 impl WorkerConnection {
-    fn spawn(command: &[String]) -> Result<Self, EvidenceError> {
+    fn spawn(command: &[String], max_response_bytes: usize) -> Result<Self, EvidenceError> {
         let Some(program) = command.first() else {
             return Err(EvidenceError::Runner("empty worker command".into()));
         };
@@ -124,14 +126,14 @@ impl WorkerConnection {
             .stdout
             .take()
             .ok_or_else(|| EvidenceError::Runner("worker stdout unavailable".into()))?;
+        let child = Arc::new(Mutex::new(Some(child)));
         let (sender, responses) = mpsc::channel();
         let reader = std::thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
             loop {
-                let mut line = String::new();
-                match reader.read_line(&mut line) {
-                    Ok(0) => break,
-                    Ok(_) => {
+                match read_bounded_line(&mut reader, max_response_bytes) {
+                    Ok(None) => break,
+                    Ok(Some(line)) => {
                         let parsed = serde_json::from_str(&line)
                             .map_err(|error| format!("worker response: {error}"));
                         if sender.send(parsed).is_err() {
@@ -151,6 +153,10 @@ impl WorkerConnection {
             responses,
             reader: Some(reader),
         })
+    }
+
+    fn child_handle(&self) -> Arc<Mutex<Option<Child>>> {
+        self.child.clone()
     }
 
     fn request(
@@ -180,10 +186,51 @@ impl WorkerConnection {
 
 impl Drop for WorkerConnection {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Ok(mut guard) = self.child.lock() {
+            if let Some(mut child) = guard.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
+        }
+    }
+}
+
+fn read_bounded_line(reader: &mut impl BufRead, max: usize) -> io::Result<Option<String>> {
+    let mut bytes = Vec::new();
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            if bytes.is_empty() {
+                return Ok(None);
+            }
+            return String::from_utf8(bytes)
+                .map(Some)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error));
+        }
+        if let Some(newline) = available.iter().position(|byte| *byte == b'\n') {
+            bytes.extend_from_slice(&available[..=newline]);
+            reader.consume(newline + 1);
+            if bytes.len() > max {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("worker response exceeds {max} bytes"),
+                ));
+            }
+            return String::from_utf8(bytes)
+                .map(Some)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error));
+        }
+        let consumed = available.len();
+        bytes.extend_from_slice(available);
+        reader.consume(consumed);
+        if bytes.len() > max {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("worker response exceeds {max} bytes"),
+            ));
         }
     }
 }
@@ -211,7 +258,11 @@ impl WorkerPool {
         }
     }
 
-    fn acquire<'a>(&'a self, command: &[String]) -> Result<WorkerLease<'a>, EvidenceError> {
+    fn acquire<'a>(
+        &'a self,
+        command: &[String],
+        max_response_bytes: usize,
+    ) -> Result<WorkerLease<'a>, EvidenceError> {
         let mut state = self
             .state
             .lock()
@@ -227,7 +278,7 @@ impl WorkerPool {
             if state.active < state.max {
                 state.active += 1;
                 drop(state);
-                return match WorkerConnection::spawn(command) {
+                return match WorkerConnection::spawn(command, max_response_bytes) {
                     Ok(connection) => Ok(WorkerLease {
                         pool: self,
                         connection: Some(connection),
@@ -285,8 +336,10 @@ impl Drop for WorkerLease<'_> {
 pub struct RemoteTestRunner {
     command: Vec<String>,
     timeout: Duration,
+    max_response_bytes: usize,
     pool: WorkerPool,
     next_id: AtomicU64,
+    active: Mutex<HashMap<u64, Arc<Mutex<Option<Child>>>>>,
 }
 
 impl RemoteTestRunner {
@@ -294,8 +347,10 @@ impl RemoteTestRunner {
         Self {
             command,
             timeout: DEFAULT_TIMEOUT,
+            max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
             pool: WorkerPool::new(DEFAULT_POOL_SIZE),
             next_id: AtomicU64::new(1),
+            active: Mutex::new(HashMap::new()),
         }
     }
 
@@ -309,6 +364,28 @@ impl RemoteTestRunner {
         self
     }
 
+    pub fn with_max_response_bytes(mut self, max: usize) -> Self {
+        self.max_response_bytes = max.max(1);
+        self
+    }
+
+    pub fn cancel_active(&self) -> usize {
+        let Ok(mut active) = self.active.lock() else {
+            return 0;
+        };
+        let mut cancelled = 0;
+        for child in active.values() {
+            if let Ok(mut guard) = child.lock() {
+                if let Some(mut child) = guard.take() {
+                    let _ = child.kill();
+                    cancelled += 1;
+                }
+            }
+        }
+        active.clear();
+        cancelled
+    }
+
     fn call(&self, request: WorkerRequestKind) -> Result<WorkerResponse, EvidenceError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let request = WorkerRequest {
@@ -316,7 +393,11 @@ impl RemoteTestRunner {
             id,
             request,
         };
-        let mut lease = self.pool.acquire(&self.command)?;
+        let mut lease = self.pool.acquire(&self.command, self.max_response_bytes)?;
+        let child = lease.connection().child_handle();
+        if let Ok(mut active) = self.active.lock() {
+            active.insert(id, child);
+        }
         let result = lease
             .connection()
             .request(&request, self.timeout)
@@ -342,6 +423,9 @@ impl RemoteTestRunner {
                 }
                 Ok(response)
             });
+        if let Ok(mut active) = self.active.lock() {
+            active.remove(&id);
+        }
         if result.is_err() {
             lease.discard();
         }

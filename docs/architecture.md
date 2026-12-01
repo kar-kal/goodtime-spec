@@ -37,7 +37,8 @@
   destination port.
 - `gts-app`: runtime-facing facade that re-exports the kernel; no policy.
 - `gts-runtime`: CLI dispatch, plugin-host framing, broker composition, remote
-  pooled persistent test/command worker protocol, and runtime services.
+  pooled persistent test/command worker protocol with bounded responses and
+  active cancellation, and runtime services.
 - `gts-cli`: thin binary entry point into the runtime.
 
 ## Truth model

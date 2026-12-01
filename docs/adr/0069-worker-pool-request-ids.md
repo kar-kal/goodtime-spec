@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-12-01
 - Validation: PASS
+- Follow-up: ADR-0070 adds response caps and active cancellation.
 
 ## Context
 

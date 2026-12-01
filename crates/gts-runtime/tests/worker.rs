@@ -149,3 +149,48 @@ fn remote_worker_pool_handles_parallel_calls() {
     outputs.sort();
     assert_eq!(outputs, vec![b"pool-0".to_vec(), b"pool-1".to_vec()]);
 }
+
+#[test]
+fn remote_worker_rejects_oversized_responses() {
+    let dir = tempfile::tempdir().unwrap();
+    let runner = RemoteTestRunner::new(vec![
+        "sh".into(),
+        "-c".into(),
+        "printf '%0200d' 0 | tr ' ' x; printf '\\n'".into(),
+    ])
+    .with_max_response_bytes(100);
+    let error = runner
+        .run_command(
+            &["true".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("exceeds 100"), "{error}");
+}
+
+#[test]
+fn remote_worker_cancel_active_stops_inflight_requests() {
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("started");
+    let runner = Arc::new(RemoteTestRunner::new(vec![
+        "sh".into(),
+        "-c".into(),
+        format!("touch {}; exec sleep 5", marker.display()),
+    ]));
+    let worker = runner.clone();
+    let root = dir.path().to_path_buf();
+    let handle = std::thread::spawn(move || {
+        worker.run_command(&["true".into()], &root, std::time::Duration::from_secs(5))
+    });
+    for _ in 0..100 {
+        if marker.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(marker.exists(), "worker did not start");
+    assert!(runner.cancel_active() >= 1);
+    assert!(handle.join().unwrap().is_err());
+}
