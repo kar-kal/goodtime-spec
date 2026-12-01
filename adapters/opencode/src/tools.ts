@@ -74,7 +74,7 @@ export class RuntimePool {
     const runtime = await BrokerRuntime.start({
       binary: this.options.binary,
       workspace: this.options.workspace,
-      capabilities: ["host.sessions", "host.notifications", "host.approvals", "app.commands", ...(this.options.allowEvidence ? ["app.evidence"] : [])],
+      capabilities: ["host.sessions", "host.notifications", "host.approvals", "host.worktree", "app.commands", ...(this.options.allowEvidence ? ["app.evidence"] : [])],
     })
     const host = new OpenCodeHost(this.ctx, runtime, {
       workspace: this.options.workspace,

@@ -87,6 +87,7 @@ export class OpenCodeHost {
       "host.sessions",
       "host.notifications",
       "host.approvals",
+      "host.worktree",
       "app.commands",
       ...(this.options.allowEvidence ? ["app.evidence"] : []),
     ]

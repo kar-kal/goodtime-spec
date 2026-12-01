@@ -166,6 +166,6 @@ test("approval requires a later explicit user message and exact pending challeng
 })
 
 test("evidence capability is opt-in", () => {
-  assert.deepEqual(new OpenCodeHost(fakeContext({}), {} as BrokerRuntime, options).capabilities(), ["host.sessions", "host.notifications", "host.approvals", "app.commands"])
+  assert.deepEqual(new OpenCodeHost(fakeContext({}), {} as BrokerRuntime, options).capabilities(), ["host.sessions", "host.notifications", "host.approvals", "host.worktree", "app.commands"])
   assert.equal(new OpenCodeHost(fakeContext({}), {} as BrokerRuntime, { ...options, allowEvidence: true }).capabilities().includes("app.evidence"), true)
 })

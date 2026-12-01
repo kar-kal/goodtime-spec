@@ -40,7 +40,8 @@ pub fn parse(input: &str) -> Result<RunGraph> {
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        let tokens: Vec<String> = shlex::Shlex::new(trimmed).collect();
+        let tokens =
+            tokenize_line(trimmed).map_err(|message| NexusError::Parse { line, message })?;
         if tokens.is_empty() {
             continue;
         }
@@ -348,13 +349,64 @@ pub fn serialize(graph: &RunGraph) -> Result<String> {
     Ok(format!("{}\n", lines.join("\n")))
 }
 
+fn tokenize_line(line: &str) -> std::result::Result<Vec<String>, String> {
+    let bytes = line.as_bytes();
+    let mut tokens = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index += 1;
+        }
+        if index == bytes.len() {
+            break;
+        }
+        let start = index;
+        while index < bytes.len() && bytes[index] != b'=' && !bytes[index].is_ascii_whitespace() {
+            index += 1;
+        }
+        if index < bytes.len() && bytes[index] == b'=' {
+            index += 1;
+            if index < bytes.len() && bytes[index] == b'"' {
+                index += 1;
+                let mut closed = false;
+                while index < bytes.len() {
+                    match bytes[index] {
+                        b'\\' => index = index.saturating_add(2),
+                        b'"' => {
+                            index += 1;
+                            closed = true;
+                            break;
+                        }
+                        _ => index += 1,
+                    }
+                }
+                if !closed || index > bytes.len() {
+                    return Err("unterminated quoted value".into());
+                }
+            } else {
+                while index < bytes.len() && !bytes[index].is_ascii_whitespace() {
+                    index += 1;
+                }
+            }
+        }
+        tokens.push(line[start..index].to_string());
+    }
+    Ok(tokens)
+}
+
 fn parse_fields(tokens: &[String]) -> std::result::Result<BTreeMap<String, String>, String> {
     let mut fields = BTreeMap::new();
     for token in tokens {
         let Some((key, value)) = token.split_once('=') else {
             return Err(format!("expected key=value, got {token}"));
         };
-        if key.is_empty() || fields.insert(key.to_string(), value.to_string()).is_some() {
+        let value = if value.starts_with('"') {
+            serde_json::from_str::<String>(value)
+                .map_err(|error| format!("invalid quoted value for {key}: {error}"))?
+        } else {
+            value.to_string()
+        };
+        if key.is_empty() || fields.insert(key.to_string(), value).is_some() {
             return Err(format!("empty or duplicate field {key}"));
         }
     }
@@ -488,6 +540,16 @@ delivery final_artifacts=grouping.py global_acceptance="all scenarios pass" non_
     #[test]
     fn nexus_roundtrip_is_stable() {
         let graph = sample();
+        let text = serialize(&graph).unwrap();
+        assert_eq!(parse(&text).unwrap(), graph);
+        assert_eq!(serialize(&parse(&text).unwrap()).unwrap(), text);
+    }
+
+    #[test]
+    fn quoted_values_preserve_backslashes_quotes_and_newlines() {
+        let mut graph = sample();
+        graph.run.name = "name \"with\" \\ slash".into();
+        graph.requirements[0].text = "line1\nline2 \"quoted\" C:\\tmp\\file".into();
         let text = serialize(&graph).unwrap();
         assert_eq!(parse(&text).unwrap(), graph);
         assert_eq!(serialize(&parse(&text).unwrap()).unwrap(), text);

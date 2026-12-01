@@ -1,5 +1,5 @@
 use gts_app::{App, NewTest, PolicyKey};
-use gts_model::{ActorIdentity, ActorRole, Profile, RunKind, RunnerKind};
+use gts_model::{ActorIdentity, ActorRole, EventBody, Profile, RunKind, RunnerKind};
 use std::fs;
 
 fn actor(role: ActorRole, session: &str) -> ActorIdentity {
@@ -88,6 +88,34 @@ fn meta_can_enable_custom_runner_and_status_exposes_policy() {
     assert_eq!(status["policy"]["allow_custom_runner"], true);
     assert_eq!(status["policy"]["allow_external_tests"], false);
     assert_eq!(status["policy"]["require_test_file"], true);
+}
+
+#[test]
+fn policy_change_and_its_audit_fact_commit_together() {
+    let (_dir, app, meta) = setup();
+    let before = app.snapshot().unwrap().events.events.len();
+    app.set_operation_id(Some("policy-1".into()));
+    app.set_policy(&meta, PolicyKey::AllowCustomRunner, true)
+        .unwrap();
+    let snapshot = app.snapshot().unwrap();
+    let policy_changes = snapshot
+        .events
+        .events
+        .iter()
+        .filter(|event| matches!(event.body, EventBody::PolicyChanged { .. }))
+        .count();
+    assert_eq!(policy_changes, 1);
+    assert_eq!(snapshot.events.events.len(), before + 2);
+    assert_eq!(
+        snapshot
+            .events
+            .events
+            .iter()
+            .filter(|event| event.operation_id.as_deref() == Some("policy-1"))
+            .count(),
+        2
+    );
+    assert!(snapshot.graph.policy.allow_custom_runner);
 }
 
 #[test]

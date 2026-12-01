@@ -62,6 +62,23 @@ test("evidence execution tools are absent by default and present only by opt-in"
   assert.equal(enabled.names.includes("effect_execute"), true)
 })
 
+test("runtime pool negotiates the worktree capability", async () => {
+  const original = BrokerRuntime.start
+  let capabilities: string[] = []
+  BrokerRuntime.start = async (startOptions) => {
+    capabilities = startOptions.capabilities
+    return { close: async () => {} } as unknown as BrokerRuntime
+  }
+  try {
+    const pool = new RuntimePool({} as Context, options)
+    await pool.entry()
+    assert.ok(capabilities.includes("host.worktree"), "worktree capability missing: " + capabilities.join(","))
+    await pool.close()
+  } finally {
+    BrokerRuntime.start = original
+  }
+})
+
 test("runtime pool starts lazily once and closes idempotently", async () => {
   const original = BrokerRuntime.start
   let starts = 0

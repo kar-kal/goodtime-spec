@@ -1,10 +1,11 @@
 //! Role checks and typed, single-use capability reservations.
 
+use fs2::FileExt;
 use gts_model::{ActorIdentity, ActorRole, ModelError, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -214,6 +215,7 @@ impl CapabilityRegistry {
 
     pub fn revoke(&self, token: &str) -> std::result::Result<(), CapabilityError> {
         let mut state = self.inner.lock().expect("capability registry poisoned");
+        let _lock = Self::lock_durable(&state)?;
         Self::reload_if_durable(&mut state)?;
         let hash = token_hash(token);
         let entry = state
@@ -236,6 +238,7 @@ impl CapabilityRegistry {
     ) -> std::result::Result<(String, Option<u64>), CapabilityError> {
         actor.validate()?;
         let mut state = self.inner.lock().expect("capability registry poisoned");
+        let _lock = Self::lock_durable(&state)?;
         Self::reload_if_durable(&mut state)?;
         state.counter += 1;
         let token = loop {
@@ -268,7 +271,9 @@ impl CapabilityRegistry {
         request: CapabilityRequest,
     ) -> std::result::Result<CapabilityReservation, CapabilityError> {
         actor.validate()?;
+        let auto_issued = token.is_none();
         let mut state = self.inner.lock().expect("capability registry poisoned");
+        let _lock = Self::lock_durable(&state)?;
         Self::reload_if_durable(&mut state)?;
         let hash = match token {
             Some(token) => token_hash(token),
@@ -292,29 +297,35 @@ impl CapabilityRegistry {
                 hash
             }
         };
-        let entry = state
-            .entries
-            .get_mut(&hash)
-            .ok_or(CapabilityError::NotFound)?;
-        if entry.revoked {
-            return Err(CapabilityError::Revoked);
-        }
-        if let Some(expires_at) = entry.expires_at_unix {
-            if unix_now() >= expires_at {
-                return Err(CapabilityError::Expired);
+        {
+            let entry = state
+                .entries
+                .get_mut(&hash)
+                .ok_or(CapabilityError::NotFound)?;
+            if entry.revoked {
+                return Err(CapabilityError::Revoked);
             }
+            if let Some(expires_at) = entry.expires_at_unix {
+                if unix_now() >= expires_at {
+                    return Err(CapabilityError::Expired);
+                }
+            }
+            if entry.consumed {
+                return Err(CapabilityError::Consumed);
+            }
+            if entry.actor != *actor {
+                return Err(CapabilityError::ActorMismatch);
+            }
+            if entry.request != request {
+                return Err(CapabilityError::RequestMismatch);
+            }
+            entry.consumed = true;
         }
-        if entry.consumed {
-            return Err(CapabilityError::Consumed);
+        if auto_issued {
+            state.entries.remove(&hash);
+        } else {
+            Self::persist_if_durable(&state)?;
         }
-        if entry.actor != *actor {
-            return Err(CapabilityError::ActorMismatch);
-        }
-        if entry.request != request {
-            return Err(CapabilityError::RequestMismatch);
-        }
-        entry.consumed = true;
-        Self::persist_if_durable(&state)?;
         Ok(CapabilityReservation {
             registry: Arc::clone(self),
             hash,
@@ -324,12 +335,39 @@ impl CapabilityRegistry {
 
     fn restore(&self, hash: &str) {
         if let Ok(mut state) = self.inner.lock() {
+            let _lock = Self::lock_durable(&state).ok();
             let _ = Self::reload_if_durable(&mut state);
             if let Some(entry) = state.entries.get_mut(hash) {
                 entry.consumed = false;
                 let _ = Self::persist_if_durable(&state);
             }
         }
+    }
+
+    fn lock_durable(
+        state: &RegistryState,
+    ) -> std::result::Result<Option<fs::File>, CapabilityError> {
+        let Some(path) = state.store_path.as_ref() else {
+            return Ok(None);
+        };
+        let lock_path = path.with_extension("json.lock");
+        if let Some(parent) = lock_path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            fs::create_dir_all(parent)
+                .map_err(|error| CapabilityError::Store(error.to_string()))?;
+        }
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|error| CapabilityError::Store(error.to_string()))?;
+        file.lock_exclusive()
+            .map_err(|error| CapabilityError::Store(error.to_string()))?;
+        Ok(Some(file))
     }
 
     fn reload_if_durable(state: &mut RegistryState) -> std::result::Result<(), CapabilityError> {
@@ -729,6 +767,16 @@ mod tests {
             reg3.reserve(Some(&expired_token), &reviewer, request()),
             Err(CapabilityError::Expired)
         ));
+    }
+
+    #[test]
+    fn automatically_issued_capabilities_do_not_grow_the_durable_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let grants = dir.path().join("grants.json");
+        let reviewer = actor(ActorRole::Review);
+        let registry = Arc::new(CapabilityRegistry::open(&grants).unwrap());
+        let _reservation = registry.reserve(None, &reviewer, request()).unwrap();
+        assert!(!grants.exists());
     }
 
     #[test]

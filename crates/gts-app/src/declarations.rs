@@ -32,47 +32,62 @@ impl App {
         value: bool,
     ) -> Result<ExecutionPolicy, AppError> {
         authorize(actor, Action::MutateDeclarations)?;
-        let mut changed = None;
-        let policy = self.mutate_graph(actor, |graph| {
-            let old_value = match key {
-                PolicyKey::AllowCustomRunner => {
-                    let prev = graph.policy.allow_custom_runner;
-                    graph.policy.allow_custom_runner = value;
-                    prev
-                }
-                PolicyKey::AllowExternalTests => {
-                    let prev = graph.policy.allow_external_tests;
-                    graph.policy.allow_external_tests = value;
-                    prev
-                }
-                PolicyKey::RequireTestFile => {
-                    let prev = graph.policy.require_test_file;
-                    graph.policy.require_test_file = value;
-                    prev
-                }
-            };
-            if old_value != value {
-                changed = Some(old_value);
+        let snapshot = self.snapshot()?;
+        let workflow = project(&snapshot.graph, &snapshot.events)?;
+        ensure_active(&workflow)?;
+        if let Some(id) = self.current_operation_id() {
+            if snapshot
+                .events
+                .events
+                .iter()
+                .any(|event| event.operation_id.as_deref() == Some(&id))
+            {
+                return Err(reject(format!("operation id {id} was already applied")));
             }
-            Ok(graph.policy.clone())
-        })?;
-        if let Some(old_value) = changed {
-            let key_name = match key {
-                PolicyKey::AllowCustomRunner => "allow_custom_runner",
-                PolicyKey::AllowExternalTests => "allow_external_tests",
-                PolicyKey::RequireTestFile => "require_test_file",
-            };
-            self.append(
-                actor,
+        }
+        let expected = snapshot.fingerprint()?;
+        let mut graph = snapshot.graph.clone();
+        let (key_name, old_value) = match key {
+            PolicyKey::AllowCustomRunner => {
+                let previous = graph.policy.allow_custom_runner;
+                graph.policy.allow_custom_runner = value;
+                ("allow_custom_runner", previous)
+            }
+            PolicyKey::AllowExternalTests => {
+                let previous = graph.policy.allow_external_tests;
+                graph.policy.allow_external_tests = value;
+                ("allow_external_tests", previous)
+            }
+            PolicyKey::RequireTestFile => {
+                let previous = graph.policy.require_test_file;
+                graph.policy.require_test_file = value;
+                ("require_test_file", previous)
+            }
+        };
+        graph.validate()?;
+        let operation_id = self.current_operation_id();
+        let mut events = snapshot.events.clone();
+        events.append_with_operation(
+            actor.clone(),
+            EventBody::DeclarationMutated {
+                summary: "run declaration changed".into(),
+            },
+            operation_id.clone(),
+        )?;
+        if old_value != value {
+            events.append_with_operation(
+                actor.clone(),
                 EventBody::PolicyChanged {
                     key: key_name.into(),
                     old_value,
                     new_value: value,
                 },
-                true,
+                operation_id,
             )?;
         }
-        Ok(policy)
+        project(&graph, &events)?;
+        self.store.commit_expected(&graph, &events, &expected)?;
+        Ok(graph.policy)
     }
 
     pub fn add_requirement(

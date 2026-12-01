@@ -8,6 +8,7 @@ import test from "node:test"
 import type { Context } from "@opencode/plugin/promise/plugin"
 import { OpenCodeHost } from "../src/host.js"
 import { BrokerRuntime } from "../src/runtime.js"
+import { RuntimePool } from "../src/tools.js"
 
 const binary = process.env.GTS_BINARY ?? resolve(import.meta.dirname, "../../../target/debug/gts")
 const brokerTestOptions = { skip: !process.env.GTS_BINARY && !existsSync(binary) }
@@ -53,6 +54,53 @@ test("TypeScript runtime drives the real Rust broker", brokerTestOptions, async 
     assert.equal((await runtime.invoke(meta, "status", {}) as { nodes: Record<string, string> }).nodes["N-001"], "passed")
   } finally {
     await runtime.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("adapter runtime negotiates worktree allocation with the real broker", brokerTestOptions, async () => {
+  const root = mkdtempSync(join(tmpdir(), "gts-runtime-worktree-"))
+  try {
+    const git = (args: string[]) => {
+      const result = spawnSync("git", args, { cwd: root, encoding: "utf8" })
+      assert.equal(result.status, 0, result.stderr)
+    }
+    git(["init"])
+    git(["config", "user.name", "Test"])
+    git(["config", "user.email", "test@example.com"])
+    writeFileSync(join(root, "README.md"), "# base\n")
+    git(["add", "README.md"])
+    git(["commit", "-m", "init"])
+
+    const run = (args: string[]) => {
+      const result = spawnSync(binary, ["--root", root, ...args], { encoding: "utf8" })
+      assert.equal(result.status, 0, result.stderr)
+    }
+    run(["init", "--name", "worktree", "--kind", "docs"])
+    run(["req", "add", "--text", "Worktree SHALL allocate", "--actor", "meta", "--actor-session", "meta-1"])
+    run(["node", "add", "--text", "Write", "--implements", "FR-001", "--actor", "meta", "--actor-session", "meta-1"])
+
+    const pool = new RuntimePool({} as Context, {
+      binary,
+      workspace: root,
+      metaAgent: "build",
+      agents: { object: "build", review: "review" },
+      allowEvidence: false,
+    })
+    try {
+      const { runtime } = await pool.entry()
+      const allocated = await runtime.invoke(
+        { role: "meta" as const, session: "meta-1" },
+        "worktree.allocate",
+        { node: "N-001", session: "worker-1" },
+        "wt-1",
+      ) as { node: string }
+      assert.equal(allocated.node, "N-001")
+      assert.equal(existsSync(join(root, ".goodtime/worktrees/N-001-worker-1")), true)
+    } finally {
+      await pool.close()
+    }
+  } finally {
     rmSync(root, { recursive: true, force: true })
   }
 })

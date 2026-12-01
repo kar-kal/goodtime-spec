@@ -59,6 +59,21 @@ fn worker_session_timeout_blocks_node() {
 }
 
 #[test]
+fn blocked_node_can_be_retried_after_cancellation() {
+    let (_dir, app, _meta, object) = base();
+    app.start(&object, "N-001").unwrap();
+    app.cancel_session(
+        &actor(ActorRole::Meta, "meta-1"),
+        "object-1",
+        "operator cancelled",
+    )
+    .unwrap();
+    assert_eq!(app.status().unwrap()["nodes"]["N-001"], "blocked");
+    app.retry(&object, "N-001").unwrap();
+    assert_eq!(app.status().unwrap()["nodes"]["N-001"], "producing");
+}
+
+#[test]
 fn escalation_resolution_requires_approval_then_plan_revision() {
     let (_dir, app, meta, object) = base();
     let operator = actor(ActorRole::Operator, "operator-1");

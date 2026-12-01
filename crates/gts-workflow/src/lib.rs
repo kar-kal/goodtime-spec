@@ -154,7 +154,10 @@ pub fn project(
                         }
                     }
                     EventBody::Retried { .. } => {
-                        if !matches!(current, NodeStatus::Reviewing | NodeStatus::Unmet) {
+                        if !matches!(
+                            current,
+                            NodeStatus::Reviewing | NodeStatus::Unmet | NodeStatus::Blocked
+                        ) {
                             return Err(invalid(node, "retried", current));
                         }
                         NodeStatus::Producing
