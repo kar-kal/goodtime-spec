@@ -1,15 +1,18 @@
 use gts_artifact::{ArtifactError, ArtifactInventory};
 use gts_evidence::{CheckReport, CommandOutput, EvidenceError, TreeSnapshot};
 use gts_kernel::{
-    App, ArtifactPort, BundleDestinationPort, Clock, EvidencePort, NewTest, StorePort, TestRunner,
-    TreePort, WorkspacePort,
+    App, ArchiveBinding, ArtifactPort, BundleDestinationPort, Clock, EvidencePort, FileStore,
+    NewTest, StorePort, TestRunner, TreePort, WorkspacePort,
 };
 use gts_model::{
     ActorIdentity, ActorRole, EventLog, EvidenceScope, ObservationData, Profile, RunGraph, RunKind,
     RunnerKind,
 };
-use gts_store::{ArtifactGcReceipt, ArtifactGcRequest, Snapshot, StoreError};
-use std::collections::BTreeSet;
+use gts_store::{
+    ArtifactGcReceipt, ArtifactGcRequest, ArtifactGcRequest as GcRequest, Snapshot, StoreError,
+};
+use gts_verify::archive::BundleEntry;
+use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -213,13 +216,17 @@ impl StorePort for MemoryStore {
     fn commit_artifact_gc(
         &self,
         _request: ArtifactGcRequest<'_>,
-        _referenced: Box<dyn FnOnce(&Path, &EventLog) -> Result<BTreeSet<String>, String> + '_>,
+        _referenced: gts_kernel::ReferenceFn<'_>,
     ) -> Result<ArtifactGcReceipt, StoreError> {
         Err(StoreError::Io("memory store has no artifacts".into()))
     }
 
     fn archive(&self, _run_id: &str, _run: &str, _events: &str) -> Result<PathBuf, StoreError> {
         Err(StoreError::Io("memory store cannot archive".into()))
+    }
+
+    fn archive_bindings(&self) -> Result<Vec<gts_kernel::ArchiveBinding>, StoreError> {
+        Ok(Vec::new())
     }
 
     fn read_run(&self) -> Result<String, StoreError> {
@@ -574,4 +581,208 @@ fn bundle_destination_port_controls_directory_and_archive_output() {
     let report = app.export_bundle_compressed(&archive).unwrap();
     assert_eq!(report.archive_bytes, Some(123));
     assert_eq!(destination.archives.lock().unwrap().len(), 1);
+}
+
+#[derive(Default)]
+struct RemoteDestination {
+    directory_objects: Mutex<BTreeMap<String, Vec<u8>>>,
+    archive_objects: Mutex<BTreeMap<String, Vec<u8>>>,
+}
+
+impl BundleDestinationPort for RemoteDestination {
+    fn write_directory(
+        &self,
+        dest: &Path,
+        entries: &[BundleEntry],
+    ) -> Result<(), gts_kernel::AppError> {
+        let prefix = dest.to_string_lossy().into_owned();
+        for entry in entries {
+            let mut bytes = Vec::new();
+            entry
+                .source
+                .copy_to(&mut bytes)
+                .map_err(gts_kernel::AppError::Io)?;
+            self.directory_objects
+                .lock()
+                .unwrap()
+                .insert(format!("{prefix}/{}", entry.path), bytes);
+        }
+        Ok(())
+    }
+
+    fn write_archive(
+        &self,
+        dest: &Path,
+        entries: &[BundleEntry],
+    ) -> Result<u64, gts_kernel::AppError> {
+        let staging =
+            tempfile::tempdir().map_err(|error| gts_kernel::AppError::Io(error.to_string()))?;
+        let path = staging.path().join("bundle.tar.gz");
+        let size = gts_verify::archive::write_archive(&path, entries, false)
+            .map_err(gts_kernel::AppError::Io)?;
+        let bytes =
+            std::fs::read(&path).map_err(|error| gts_kernel::AppError::Io(error.to_string()))?;
+        self.archive_objects
+            .lock()
+            .unwrap()
+            .insert(dest.to_string_lossy().into_owned(), bytes);
+        Ok(size)
+    }
+}
+
+#[test]
+fn remote_bundle_destination_materializes_verifiable_directory_and_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace_root = dir.path().join("workspace");
+    std::fs::create_dir_all(&workspace_root).unwrap();
+    std::fs::write(workspace_root.join("GUIDE.md"), "# Guide\n").unwrap();
+    let destination = Arc::new(RemoteDestination::default());
+    let app = App::open(&workspace_root)
+        .with_store(Arc::new(MemoryStore::default()))
+        .with_artifacts(Arc::new(FixedArtifacts::default()))
+        .with_workspace(Arc::new(FixedWorkspace::new(b"# Guide\n")))
+        .with_bundle_destination(destination.clone());
+    let meta = actor(ActorRole::Meta, "meta-1");
+    let object = actor(ActorRole::Object, "object-1");
+    let review = actor(ActorRole::Review, "review-1");
+    app.init("remote destination", RunKind::Docs, Profile::Standard)
+        .unwrap();
+    app.add_requirement(&meta, "The guide SHALL exist", "P1")
+        .unwrap();
+    app.add_node(
+        &meta,
+        "Write guide",
+        vec!["FR-001".into()],
+        Some("GUIDE.md".into()),
+        vec![],
+    )
+    .unwrap();
+    app.start(&object, "N-001").unwrap();
+    app.produce(&object, "N-001").unwrap();
+    app.review(
+        &review,
+        "N-001",
+        gts_model::Verdict::Pass,
+        "reviews/N-001.md",
+    )
+    .unwrap();
+
+    app.export_bundle(Path::new("remote-dir")).unwrap();
+    app.export_bundle_compressed(Path::new("remote-archive.tar.gz"))
+        .unwrap();
+
+    let materialized = dir.path().join("materialized");
+    let prefix = format!("{}/remote-dir/", workspace_root.display());
+    for (key, bytes) in destination.directory_objects.lock().unwrap().iter() {
+        let relative = key.strip_prefix(&prefix).expect("remote directory key");
+        let target = materialized.join(relative);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(target, bytes).unwrap();
+    }
+    let directory_report = gts_verify::Verifier::new(&workspace_root)
+        .verify(&materialized, None)
+        .unwrap();
+    assert!(directory_report.manifest_ok, "{directory_report:?}");
+
+    let archive_key = format!("{}/remote-archive.tar.gz", workspace_root.display());
+    let archive_bytes = destination
+        .archive_objects
+        .lock()
+        .unwrap()
+        .get(&archive_key)
+        .cloned()
+        .expect("remote archive object");
+    let archive_path = dir.path().join("remote-archive.tar.gz");
+    std::fs::write(&archive_path, archive_bytes).unwrap();
+    let archive_report = gts_verify::Verifier::new(&workspace_root)
+        .verify(&archive_path, None)
+        .unwrap();
+    assert!(archive_report.manifest_ok, "{archive_report:?}");
+}
+
+struct ArchiveStore {
+    inner: FileStore,
+    archives: Vec<ArchiveBinding>,
+    calls: Arc<AtomicUsize>,
+}
+
+impl StorePort for ArchiveStore {
+    fn load(&self) -> Result<Snapshot, StoreError> {
+        self.inner.load()
+    }
+
+    fn init(&self, graph: &RunGraph) -> Result<(), StoreError> {
+        self.inner.init(graph)
+    }
+
+    fn commit_expected(
+        &self,
+        graph: &RunGraph,
+        events: &EventLog,
+        expected: &str,
+    ) -> Result<(), StoreError> {
+        self.inner.commit_expected(graph, events, expected)
+    }
+
+    fn commit_expected_checked(
+        &self,
+        graph: &RunGraph,
+        events: &EventLog,
+        expected: &str,
+        check: gts_kernel::CheckFn<'_>,
+    ) -> Result<(), gts_kernel::AppError> {
+        self.inner
+            .commit_expected_checked(graph, events, expected, check)
+    }
+
+    fn commit_artifact_gc(
+        &self,
+        request: GcRequest<'_>,
+        referenced: gts_kernel::ReferenceFn<'_>,
+    ) -> Result<ArtifactGcReceipt, StoreError> {
+        self.inner.commit_artifact_gc(request, referenced)
+    }
+
+    fn archive(&self, run_id: &str, run: &str, events: &str) -> Result<PathBuf, StoreError> {
+        self.inner.archive(run_id, run, events)
+    }
+
+    fn archive_bindings(&self) -> Result<Vec<ArchiveBinding>, StoreError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(self.archives.clone())
+    }
+
+    fn read_run(&self) -> Result<String, StoreError> {
+        self.inner.read_run()
+    }
+
+    fn read_events(&self) -> Result<String, StoreError> {
+        self.inner.read_events()
+    }
+}
+
+#[test]
+fn artifact_retention_reads_archives_through_the_store_port() {
+    let dir = tempfile::tempdir().unwrap();
+    let hash = gts_artifact::ArtifactStore::new(dir.path())
+        .put_bytes(b"archived bytes")
+        .unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let store = Arc::new(ArchiveStore {
+        inner: FileStore::new(dir.path()),
+        archives: vec![ArchiveBinding {
+            run_id: "archived-run".into(),
+            run_sha256: "a".repeat(64),
+            events_sha256: "b".repeat(64),
+            artifacts: vec![hash.clone()],
+        }],
+        calls: calls.clone(),
+    });
+    let app = App::open(dir.path()).with_store(store);
+    app.init("archive port", RunKind::Docs, Profile::Standard)
+        .unwrap();
+    let plan = app.artifact_retention_plan(&[]).unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(plan.retained_archived, vec![hash]);
+    assert!(plan.candidates.is_empty());
 }

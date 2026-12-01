@@ -12,7 +12,7 @@ use std::time::Duration;
 
 pub type CheckFn<'a> = Box<dyn FnOnce() -> Result<(), crate::AppError> + 'a>;
 pub type ReferenceFn<'a> =
-    Box<dyn FnOnce(&Path, &EventLog) -> Result<BTreeSet<String>, String> + 'a>;
+    Box<dyn FnOnce(&[crate::ArchiveBinding], &EventLog) -> Result<BTreeSet<String>, String> + 'a>;
 
 pub trait StorePort: Send + Sync {
     fn load(&self) -> Result<Snapshot, StoreError>;
@@ -42,19 +42,24 @@ pub trait StorePort: Send + Sync {
 
     fn archive(&self, run_id: &str, run: &str, events: &str) -> Result<PathBuf, StoreError>;
 
+    fn archive_bindings(&self) -> Result<Vec<crate::ArchiveBinding>, StoreError>;
+
     fn read_run(&self) -> Result<String, StoreError>;
 
     fn read_events(&self) -> Result<String, StoreError>;
 }
 
 pub struct FileStore {
+    root: PathBuf,
     inner: Store,
 }
 
 impl FileStore {
     pub fn new(root: impl Into<PathBuf>) -> Self {
+        let root = root.into();
         Self {
-            inner: Store::new(root),
+            inner: Store::new(&root),
+            root,
         }
     }
 }
@@ -93,11 +98,23 @@ impl StorePort for FileStore {
         request: ArtifactGcRequest<'_>,
         referenced: ReferenceFn<'_>,
     ) -> Result<ArtifactGcReceipt, StoreError> {
-        self.inner.commit_artifact_gc(request, referenced)
+        self.inner.commit_artifact_gc(
+            request,
+            Box::new(move |root: &Path, events: &EventLog| {
+                let archives =
+                    crate::bundle::archive_bindings(root).map_err(|error| error.to_string())?;
+                referenced(&archives, events)
+            }),
+        )
     }
 
     fn archive(&self, run_id: &str, run: &str, events: &str) -> Result<PathBuf, StoreError> {
         self.inner.archive(run_id, run, events)
+    }
+
+    fn archive_bindings(&self) -> Result<Vec<crate::ArchiveBinding>, StoreError> {
+        crate::bundle::archive_bindings(&self.root)
+            .map_err(|error| StoreError::Io(error.to_string()))
     }
 
     fn read_run(&self) -> Result<String, StoreError> {

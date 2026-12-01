@@ -533,7 +533,7 @@ impl App {
     ) -> Result<ArtifactRetentionPlan, AppError> {
         let snapshot = self.snapshot()?;
         let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
-        let archives = archive_bindings(&self.root)?;
+        let archives = self.store.archive_bindings()?;
         let references = references_from_archives(&snapshot.events, &archives);
         let current_run = snapshot.graph.run.id.clone();
         let mut eligible_runs = BTreeSet::new();
@@ -746,8 +746,7 @@ impl App {
                 reason,
                 candidates: &candidates,
             },
-            Box::new(|root, current| {
-                let archives = archive_bindings(root).map_err(|error| error.to_string())?;
+            Box::new(|archives, current| {
                 for expected in &plan.archive_bindings {
                     let matching: Vec<_> = archives
                         .iter()
@@ -763,7 +762,7 @@ impl App {
                         return Err(format!("archive binding changed for {}", expected.run_id));
                     }
                 }
-                let references = references_from_archives(current, &archives);
+                let references = references_from_archives(current, archives);
                 Ok(references
                     .into_iter()
                     .filter(|(run, _)| !plan.eligible_runs.contains(run))
@@ -848,7 +847,7 @@ fn references_from_archives(
     references
 }
 
-fn archive_bindings(root: &Path) -> Result<Vec<ArchiveBinding>, AppError> {
+pub(crate) fn archive_bindings(root: &Path) -> Result<Vec<ArchiveBinding>, AppError> {
     let state = ensure_plain_directory_chain(root, &[".goodtime"])?;
     let archive_root = state.join("archive");
     let metadata = match std::fs::symlink_metadata(&archive_root) {

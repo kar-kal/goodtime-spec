@@ -61,6 +61,59 @@ pub enum BundleEntrySource {
     VerifiedReader(EntryReader, String),
 }
 
+impl BundleEntrySource {
+    /// Stream an entry into a destination writer, verifying expected hashes.
+    ///
+    /// Non-local bundle destinations can use this without knowing how readers
+    /// or local paths are represented internally.
+    pub fn copy_to(&self, writer: &mut dyn Write) -> Result<(), String> {
+        match self {
+            Self::Bytes(bytes) => writer.write_all(bytes).map_err(|error| error.to_string()),
+            Self::File(path) => {
+                let mut file = open_regular_file_nofollow(path)?;
+                std::io::copy(&mut file, writer)
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+            }
+            Self::VerifiedFile(path, expected) => {
+                let file = open_regular_file_nofollow(path)?;
+                let mut hashing = HashingReader::new(file, expected.clone());
+                std::io::copy(&mut hashing, writer).map_err(|error| error.to_string())?;
+                hashing.verify()
+            }
+            Self::Reader(reader) => {
+                let mut source = reader.lock()?;
+                std::io::copy(&mut *source, writer)
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+            }
+            Self::VerifiedReader(reader, expected) => {
+                let mut source = reader.lock()?;
+                let mut hashing = HashingReader::new(&mut *source, expected.clone());
+                std::io::copy(&mut hashing, writer).map_err(|error| error.to_string())?;
+                hashing.verify()
+            }
+        }
+    }
+
+    pub fn expected_sha256(&self) -> Option<&str> {
+        match self {
+            Self::VerifiedFile(_, hash) | Self::VerifiedReader(_, hash) => Some(hash),
+            _ => None,
+        }
+    }
+
+    pub fn size_hint(&self) -> Option<u64> {
+        match self {
+            Self::Bytes(bytes) => Some(bytes.len() as u64),
+            Self::File(path) | Self::VerifiedFile(path, _) => {
+                std::fs::metadata(path).ok().map(|metadata| metadata.len())
+            }
+            Self::Reader(reader) | Self::VerifiedReader(reader, _) => Some(reader.size()),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct BundleEntry {
     pub path: String,
