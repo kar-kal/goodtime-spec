@@ -81,6 +81,7 @@ tests are the current evidence for the affected claims.
 | Platform workers can issue and present work leases through the broker | `strict_broker_start_requires_a_signed_work_lease`; adapter lease schema test | PASS |
 | Authority policy is isolated from runtime composition | `runtime_facade_depends_on_the_kernel_and_policy_does_not_depend_on_the_facade`; `application_core_does_not_depend_on_cli_or_agent_platform` | PASS |
 | Runtime composition owns plugin-host transport | `cli_delegates_plugin_host_composition_to_the_runtime`; plugin-host CLI integration tests | PASS |
+| Revoked work leases stop execution and are enforced offline | `revoked_work_leases_cannot_start_or_produce`; `only_the_authority_can_revoke_and_duplicate_reasons_are_stable`; `revocation_after_production_does_not_invalidate_the_bundle` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.

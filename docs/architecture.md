@@ -19,8 +19,11 @@
 - Strict execution uses Ed25519 work leases issued by the local authority and
   signed use proofs from the worker; leases bind run, node, round, tree, session,
   actions, and expiry. `gts-verify --authority-key` pins the issuer offline.
-- The broker forwards `lease.issue` and optional `lease` / `lease_use` start
-  arguments without owning worker keys or bypassing application authorization.
+- The broker forwards `lease.issue`, `lease.revoke`, and optional `lease` /
+  `lease_use` start arguments without owning worker keys or bypassing
+  application authorization.
+- Lease revocation is an event; `start` and `produce` fail closed after
+  revocation, while `gts-verify` checks revocation ordering offline.
 - `gts-port`: platform-neutral capability contracts.
 - `gts-host-protocol`: versioned stdio JSON-RPC DTOs and framing.
 - `gts-broker`: policy delegation, capability negotiation and idempotency.

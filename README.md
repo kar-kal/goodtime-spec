@@ -213,6 +213,13 @@ gts start N-001 --lease lease.json --lease-use lease-use.json \
   --actor object --actor-session worker-1
 ```
 
+Withdraw an unused or in-flight lease:
+
+```bash
+gts lease revoke --lease lease.json --reason "operator withdrew authorization" \
+  --actor meta --actor-session meta-1
+```
+
 Keep lease and key files outside the evidence scope; writing them inside the
 workspace changes the tree and invalidates the lease. The local authority key is
 `.goodtime/authority.pk8.pem` and is never exported. `gts-verify --authority-key
