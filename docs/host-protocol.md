@@ -8,6 +8,7 @@ capabilities; they never own workflow or evidence policy.
 
 ## Transport
 
+- Transport owner: `gts-runtime` (`serve_plugin_host`)
 - Protocol: `goodtime-spec.host/v1`
 - Framing: one UTF-8 JSON value per newline
 - Maximum frame: 1 MiB

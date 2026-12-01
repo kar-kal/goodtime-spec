@@ -80,6 +80,7 @@ tests are the current evidence for the affected claims.
 | Leased execution survives offline bundle verification under a pinned authority | `leased_start_survives_standalone_verification_with_a_pinned_authority`; `cli_issues_a_lease_and_starts_strict_work_with_it` | PASS |
 | Platform workers can issue and present work leases through the broker | `strict_broker_start_requires_a_signed_work_lease`; adapter lease schema test | PASS |
 | Authority policy is isolated from runtime composition | `runtime_facade_depends_on_the_kernel_and_policy_does_not_depend_on_the_facade`; `application_core_does_not_depend_on_cli_or_agent_platform` | PASS |
+| Runtime composition owns plugin-host transport | `cli_delegates_plugin_host_composition_to_the_runtime`; plugin-host CLI integration tests | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.
