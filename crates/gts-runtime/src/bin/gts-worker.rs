@@ -5,7 +5,7 @@ use gts_identity::{
 };
 use gts_runtime::worker::{
     WORKER_PROTOCOL, WorkerCommandOutput, WorkerRequest, WorkerRequestKind, WorkerResponse,
-    hex_decode, hex_encode, request_payload, response_payload,
+    WorkspaceFile, WorkspaceLocation, hex_decode, hex_encode, request_payload, response_payload,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -172,6 +172,97 @@ impl Journal {
     }
 }
 
+fn workspace_root_from_args() -> Result<Option<PathBuf>, String> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--workspace-root" {
+            return Ok(Some(PathBuf::from(
+                args.next()
+                    .ok_or_else(|| "--workspace-root requires a path".to_string())?,
+            )));
+        }
+    }
+    Ok(None)
+}
+
+struct WorkspaceStore {
+    root: PathBuf,
+}
+
+impl WorkspaceStore {
+    fn new(root: PathBuf) -> Result<Self, String> {
+        std::fs::create_dir_all(&root).map_err(|error| format!("workspace root: {error}"))?;
+        Ok(Self { root })
+    }
+
+    fn resolve(&self, location: &WorkspaceLocation) -> Result<PathBuf, String> {
+        match location {
+            WorkspaceLocation::Local { path } => Ok(PathBuf::from(path)),
+            WorkspaceLocation::Remote { handle } => {
+                if handle.is_empty()
+                    || handle.contains('/')
+                    || handle.contains('\\')
+                    || handle == "."
+                    || handle == ".."
+                {
+                    return Err("invalid workspace handle".into());
+                }
+                Ok(self.root.join(handle))
+            }
+        }
+    }
+
+    fn upload(&self, handle: &str, files: &[WorkspaceFile]) -> Result<(), String> {
+        let dir = self.resolve(&WorkspaceLocation::Remote {
+            handle: handle.into(),
+        })?;
+        std::fs::create_dir_all(&dir).map_err(|error| format!("workspace dir: {error}"))?;
+        for file in files {
+            let relative = Path::new(&file.path);
+            if relative.is_absolute()
+                || relative
+                    .components()
+                    .any(|part| matches!(part, std::path::Component::ParentDir))
+            {
+                return Err(format!("unsafe workspace path: {}", file.path));
+            }
+            let bytes =
+                hex_decode(&file.content_hex).map_err(|error| format!("{}: {error}", file.path))?;
+            let target = dir.join(relative);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|error| format!("{}: {error}", file.path))?;
+            }
+            std::fs::write(&target, bytes).map_err(|error| format!("{}: {error}", file.path))?;
+        }
+        Ok(())
+    }
+
+    fn download(&self, handle: &str, paths: &[String]) -> Result<Vec<WorkspaceFile>, String> {
+        let dir = self.resolve(&WorkspaceLocation::Remote {
+            handle: handle.into(),
+        })?;
+        let mut files = Vec::new();
+        for path in paths {
+            let relative = Path::new(path);
+            if relative.is_absolute()
+                || relative
+                    .components()
+                    .any(|part| matches!(part, std::path::Component::ParentDir))
+            {
+                return Err(format!("unsafe workspace path: {path}"));
+            }
+            let bytes =
+                std::fs::read(dir.join(relative)).map_err(|error| format!("{path}: {error}"))?;
+            files.push(WorkspaceFile {
+                path: path.clone(),
+                content_hex: hex_encode(&bytes),
+            });
+        }
+        Ok(files)
+    }
+}
+
 fn journal_from_args() -> Result<Option<Journal>, String> {
     let mut args = std::env::args().skip(1);
     let mut dir = None;
@@ -213,6 +304,20 @@ fn main() -> ExitCode {
         Ok(journal) => journal,
         Err(error) => {
             eprintln!("worker journal: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    let workspace_store = match workspace_root_from_args() {
+        Ok(Some(root)) => match WorkspaceStore::new(root) {
+            Ok(store) => Some(store),
+            Err(error) => {
+                eprintln!("worker workspace: {error}");
+                return ExitCode::from(1);
+            }
+        },
+        Ok(None) => None,
+        Err(error) => {
+            eprintln!("worker workspace: {error}");
             return ExitCode::from(1);
         }
     };
@@ -363,67 +468,113 @@ fn main() -> ExitCode {
                 test_id,
                 workspace,
                 ..
-            } => match gts_evidence::run_test(std::path::Path::new(&workspace), &graph, &test_id) {
-                Ok(observation) => {
-                    let node = graph.test(&test_id).and_then(|test| test.node.as_deref());
-                    let receipt = make_receipt(
-                        worker_key.as_ref(),
-                        ReceiptInput {
-                            request_id: id,
-                            run_id: Some(&graph.run.id),
-                            node,
-                            action: "test",
-                            output_sha256: &observation.output_sha256,
-                            tree_sha256: Some(&observation.tree_sha256),
-                            grant_id: grant_id.as_deref(),
-                        },
-                    );
-                    let mut response = WorkerResponse::test(id, observation);
-                    response.receipt = receipt;
-                    response
+            } => {
+                let workspace = match resolve_workspace(workspace_store.as_ref(), &workspace) {
+                    Ok(path) => path,
+                    Err(error) => {
+                        let response = WorkerResponse::failure(id, error);
+                        if write_response_signed(&response, worker_key.as_ref()).is_err() {
+                            return ExitCode::from(1);
+                        }
+                        continue;
+                    }
+                };
+                match gts_evidence::run_test(&workspace, &graph, &test_id) {
+                    Ok(observation) => {
+                        let node = graph.test(&test_id).and_then(|test| test.node.as_deref());
+                        let receipt = make_receipt(
+                            worker_key.as_ref(),
+                            ReceiptInput {
+                                request_id: id,
+                                run_id: Some(&graph.run.id),
+                                node,
+                                action: "test",
+                                output_sha256: &observation.output_sha256,
+                                tree_sha256: Some(&observation.tree_sha256),
+                                grant_id: grant_id.as_deref(),
+                            },
+                        );
+                        let mut response = WorkerResponse::test(id, observation);
+                        response.receipt = receipt;
+                        response
+                    }
+                    Err(error) => WorkerResponse::failure(id, error.to_string()),
                 }
-                Err(error) => WorkerResponse::failure(id, error.to_string()),
-            },
+            }
             WorkerRequestKind::Command {
                 run_id,
                 node,
                 argv,
                 workspace,
                 timeout_secs,
-            } => match gts_evidence::run_command(
-                &argv,
-                std::path::Path::new(&workspace),
-                Duration::from_secs(timeout_secs),
-            ) {
-                Ok(output) => {
-                    let mut combined = output.stdout;
-                    combined.extend_from_slice(&output.stderr);
-                    let output_sha256 = gts_model::sha256_hex(&combined);
-                    let receipt = make_receipt(
-                        worker_key.as_ref(),
-                        ReceiptInput {
-                            request_id: id,
-                            run_id: run_id.as_deref(),
-                            node: node.as_deref(),
-                            action: "command",
-                            output_sha256: &output_sha256,
-                            tree_sha256: None,
-                            grant_id: grant_id.as_deref(),
-                        },
-                    );
-                    let mut response = WorkerResponse::command(
-                        id,
-                        WorkerCommandOutput {
-                            exit_code: output.exit_code,
-                            output_sha256,
-                            output_hex: hex_encode(&combined),
-                            output_truncated: output.output_truncated,
-                        },
-                    );
-                    response.receipt = receipt;
-                    response
+            } => {
+                let workspace = match resolve_workspace(workspace_store.as_ref(), &workspace) {
+                    Ok(path) => path,
+                    Err(error) => {
+                        let response = WorkerResponse::failure(id, error);
+                        if write_response_signed(&response, worker_key.as_ref()).is_err() {
+                            return ExitCode::from(1);
+                        }
+                        continue;
+                    }
+                };
+                match gts_evidence::run_command(
+                    &argv,
+                    &workspace,
+                    Duration::from_secs(timeout_secs),
+                ) {
+                    Ok(output) => {
+                        let mut combined = output.stdout;
+                        combined.extend_from_slice(&output.stderr);
+                        let output_sha256 = gts_model::sha256_hex(&combined);
+                        let receipt = make_receipt(
+                            worker_key.as_ref(),
+                            ReceiptInput {
+                                request_id: id,
+                                run_id: run_id.as_deref(),
+                                node: node.as_deref(),
+                                action: "command",
+                                output_sha256: &output_sha256,
+                                tree_sha256: None,
+                                grant_id: grant_id.as_deref(),
+                            },
+                        );
+                        let mut response = WorkerResponse::command(
+                            id,
+                            WorkerCommandOutput {
+                                exit_code: output.exit_code,
+                                output_sha256,
+                                output_hex: hex_encode(&combined),
+                                output_truncated: output.output_truncated,
+                            },
+                        );
+                        response.receipt = receipt;
+                        response
+                    }
+                    Err(error) => WorkerResponse::failure(id, error.to_string()),
                 }
-                Err(error) => WorkerResponse::failure(id, error.to_string()),
+            }
+            WorkerRequestKind::Upload { handle, files } => match workspace_store.as_ref() {
+                Some(store) => match store.upload(&handle, &files) {
+                    Ok(()) => {
+                        let mut response = WorkerResponse::empty();
+                        response.id = id;
+                        response
+                    }
+                    Err(error) => WorkerResponse::failure(id, error),
+                },
+                None => WorkerResponse::failure(id, "workspace root is not configured"),
+            },
+            WorkerRequestKind::Download { handle, paths } => match workspace_store.as_ref() {
+                Some(store) => match store.download(&handle, &paths) {
+                    Ok(files) => {
+                        let mut response = WorkerResponse::files(files);
+                        response.id = id;
+                        response
+                    }
+                    Err(error) => WorkerResponse::failure(id, error),
+                },
+                None => WorkerResponse::failure(id, "workspace root is not configured"),
             },
         };
         let response = sign_response(response, worker_key.as_ref());
@@ -461,6 +612,21 @@ struct ReceiptInput<'a> {
     output_sha256: &'a str,
     tree_sha256: Option<&'a str>,
     grant_id: Option<&'a str>,
+}
+
+fn resolve_workspace(
+    store: Option<&WorkspaceStore>,
+    location: &WorkspaceLocation,
+) -> Result<PathBuf, String> {
+    match store {
+        Some(store) => store.resolve(location),
+        None => match location {
+            WorkspaceLocation::Local { path } => Ok(PathBuf::from(path)),
+            WorkspaceLocation::Remote { .. } => {
+                Err("workspace root is not configured for remote handles".into())
+            }
+        },
+    }
 }
 
 fn make_receipt(

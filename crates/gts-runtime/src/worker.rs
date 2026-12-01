@@ -26,6 +26,11 @@ const DEFAULT_MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
 pub type WorkerGrantSource = Arc<dyn Fn() -> Result<Vec<WorkerGrant>, String> + Send + Sync>;
 
+enum WorkspaceMode {
+    Local,
+    Remote(String),
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkerRequest {
     pub protocol: String,
@@ -43,20 +48,54 @@ pub struct WorkerRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkspaceFile {
+    pub path: String,
+    pub content_hex: String,
+}
+
+impl WorkspaceFile {
+    pub fn new(path: impl Into<String>, bytes: &[u8]) -> Self {
+        Self {
+            path: path.into(),
+            content_hex: hex_encode(bytes),
+        }
+    }
+
+    pub fn bytes(&self) -> Result<Vec<u8>, EvidenceError> {
+        hex_decode(&self.content_hex)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WorkspaceLocation {
+    Local { path: String },
+    Remote { handle: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WorkerRequestKind {
     Test {
         run_id: String,
         graph: Box<RunGraph>,
         test_id: String,
-        workspace: String,
+        workspace: WorkspaceLocation,
     },
     Command {
         run_id: Option<String>,
         node: Option<String>,
         argv: Vec<String>,
-        workspace: String,
+        workspace: WorkspaceLocation,
         timeout_secs: u64,
+    },
+    Upload {
+        handle: String,
+        files: Vec<WorkspaceFile>,
+    },
+    Download {
+        handle: String,
+        paths: Vec<String>,
     },
 }
 
@@ -83,6 +122,8 @@ pub struct WorkerResponse {
     pub command: Option<WorkerCommandOutput>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receipt: Option<WorkerReceipt>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<WorkspaceFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -98,6 +139,7 @@ impl WorkerResponse {
             observation: Some(observation),
             command: None,
             receipt: None,
+            files: Vec::new(),
             error: None,
         }
     }
@@ -112,6 +154,37 @@ impl WorkerResponse {
             observation: None,
             command: Some(command),
             receipt: None,
+            files: Vec::new(),
+            error: None,
+        }
+    }
+
+    pub fn files(files: Vec<WorkspaceFile>) -> Self {
+        Self {
+            protocol: WORKER_PROTOCOL.into(),
+            id: 0,
+            ok: true,
+            worker_public_key: None,
+            signature: None,
+            observation: None,
+            command: None,
+            receipt: None,
+            files,
+            error: None,
+        }
+    }
+
+    pub fn empty() -> Self {
+        Self {
+            protocol: WORKER_PROTOCOL.into(),
+            id: 0,
+            ok: true,
+            worker_public_key: None,
+            signature: None,
+            observation: None,
+            command: None,
+            receipt: None,
+            files: Vec::new(),
             error: None,
         }
     }
@@ -126,6 +199,7 @@ impl WorkerResponse {
             observation: None,
             command: None,
             receipt: None,
+            files: Vec::new(),
             error: Some(error.into()),
         }
     }
@@ -148,6 +222,7 @@ struct SignedWorkerResponse<'a> {
     observation: &'a Option<ObservationData>,
     command: &'a Option<WorkerCommandOutput>,
     receipt: &'a Option<WorkerReceipt>,
+    files: &'a [WorkspaceFile],
     error: &'a Option<String>,
 }
 
@@ -170,6 +245,7 @@ pub fn response_payload(response: &WorkerResponse) -> Result<Vec<u8>, IdentityEr
         observation: &response.observation,
         command: &response.command,
         receipt: &response.receipt,
+        files: &response.files,
         error: &response.error,
     })
     .map_err(|error| IdentityError::Encoding(error.to_string()))
@@ -436,6 +512,7 @@ pub struct RemoteTestRunner {
     worker_keys: Vec<VerifyingKey>,
     worker_grants: Mutex<Vec<WorkerGrant>>,
     grant_source: Option<WorkerGrantSource>,
+    workspace_mode: WorkspaceMode,
     trust_required: AtomicBool,
     pool: WorkerPool,
     next_id: AtomicU64,
@@ -454,6 +531,7 @@ impl RemoteTestRunner {
             worker_keys: Vec::new(),
             worker_grants: Mutex::new(Vec::new()),
             grant_source: None,
+            workspace_mode: WorkspaceMode::Local,
             trust_required: AtomicBool::new(false),
             pool: WorkerPool::new(DEFAULT_POOL_SIZE),
             next_id: AtomicU64::new(1),
@@ -576,6 +654,63 @@ impl RemoteTestRunner {
             .cloned()
             .collect();
         self.apply_grants(grants)
+    }
+
+    pub fn with_remote_workspace(mut self, handle: impl Into<String>) -> Self {
+        self.workspace_mode = WorkspaceMode::Remote(handle.into());
+        self
+    }
+
+    pub fn upload_workspace(&self, files: Vec<WorkspaceFile>) -> Result<(), EvidenceError> {
+        let WorkspaceMode::Remote(handle) = &self.workspace_mode else {
+            return Err(EvidenceError::Runner(
+                "workspace upload requires remote workspace mode".into(),
+            ));
+        };
+        let _response = self.call(
+            self.allocate_request_id(),
+            "command",
+            None,
+            None,
+            WorkerRequestKind::Upload {
+                handle: handle.clone(),
+                files,
+            },
+        )?;
+        Ok(())
+    }
+
+    pub fn download_workspace(
+        &self,
+        paths: Vec<String>,
+    ) -> Result<Vec<WorkspaceFile>, EvidenceError> {
+        let WorkspaceMode::Remote(handle) = &self.workspace_mode else {
+            return Err(EvidenceError::Runner(
+                "workspace download requires remote workspace mode".into(),
+            ));
+        };
+        let response = self.call(
+            self.allocate_request_id(),
+            "command",
+            None,
+            None,
+            WorkerRequestKind::Download {
+                handle: handle.clone(),
+                paths,
+            },
+        )?;
+        Ok(response.files)
+    }
+
+    fn workspace_location(&self, root: &Path) -> WorkspaceLocation {
+        match &self.workspace_mode {
+            WorkspaceMode::Local => WorkspaceLocation::Local {
+                path: root.display().to_string(),
+            },
+            WorkspaceMode::Remote(handle) => WorkspaceLocation::Remote {
+                handle: handle.clone(),
+            },
+        }
     }
 
     pub fn with_grant_source(mut self, source: WorkerGrantSource) -> Self {
@@ -781,7 +916,7 @@ impl RemoteTestRunner {
                 run_id: graph.run.id.clone(),
                 graph: Box::new(graph.clone()),
                 test_id: test_id.into(),
-                workspace: root.display().to_string(),
+                workspace: self.workspace_location(root),
             },
         )?;
         let mut observation = response
@@ -816,7 +951,7 @@ impl RemoteTestRunner {
                 run_id: None,
                 node: None,
                 argv: argv.to_vec(),
-                workspace: root.display().to_string(),
+                workspace: self.workspace_location(root),
                 timeout_secs: timeout.as_secs(),
             },
         )?;
@@ -880,7 +1015,7 @@ impl TestRunner for RemoteTestRunner {
                 run_id: run_id.map(str::to_string),
                 node: node.map(str::to_string),
                 argv: argv.to_vec(),
-                workspace: root.display().to_string(),
+                workspace: self.workspace_location(root),
                 timeout_secs: timeout.as_secs(),
             },
         )?;

@@ -801,3 +801,38 @@ fn push_grant_revocation_cancels_inflight_requests() {
         .unwrap_err();
     assert!(error.to_string().contains("not authorized"), "{error}");
 }
+
+#[test]
+fn remote_workspace_upload_executes_and_downloads_artifacts() {
+    let state = tempfile::tempdir().unwrap();
+    let workspace_root = state.path().join("workspaces");
+    let runner = RemoteTestRunner::new(vec![
+        env!("CARGO_BIN_EXE_gts-worker").into(),
+        "--workspace-root".into(),
+        workspace_root.display().to_string(),
+    ])
+    .with_remote_workspace("ws-1");
+    runner
+        .upload_workspace(vec![gts_runtime::worker::WorkspaceFile::new(
+            "input.txt",
+            b"hello",
+        )])
+        .unwrap();
+    let output = runner
+        .run_command(
+            &[
+                "sh".into(),
+                "-c".into(),
+                "cat input.txt > output.txt; printf ok".into(),
+            ],
+            state.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+    assert_eq!(output.stdout, b"ok");
+    let files = runner
+        .download_workspace(vec!["output.txt".into()])
+        .unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].bytes().unwrap(), b"hello");
+}

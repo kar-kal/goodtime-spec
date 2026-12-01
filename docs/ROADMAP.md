@@ -149,10 +149,11 @@ receipt/grant/revocation tests.
 No-go: an observation, semantic run, or effect can claim remote provenance
 without a receipt that the verifier can check.
 
-## Gate 10 — Remote execution transport
+## Gate 10 — Remote execution transport (in progress)
 
 - Replace the local workspace path with a workspace handle/manifest and
-  artifact upload/download contract.
+  artifact upload/download contract. (Implemented as an explicit upload/download
+  protocol and remote runner mode; kernel semantic/effect integration follows.)
 - Add a control channel for grant updates and push revocation with a grant
   version, ACK, and fail-closed disconnect behavior.
 - Add remote pool health, bounded concurrency, cancellation, and process-group
