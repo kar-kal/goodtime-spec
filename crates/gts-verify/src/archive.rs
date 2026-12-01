@@ -4,9 +4,11 @@ use flate2::read::MultiGzDecoder;
 use flate2::write::GzEncoder;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use tar::{Archive, Builder, EntryType, Header};
 
 fn open_regular_file_nofollow(path: &Path) -> Result<std::fs::File, String> {
@@ -17,11 +19,46 @@ pub const MAX_ARCHIVE_ENTRIES: usize = 200_000;
 pub const MAX_ARCHIVE_FILE_BYTES: u64 = 1024 * 1024 * 1024;
 pub const MAX_ARCHIVE_TOTAL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
+pub struct EntryReader {
+    inner: Mutex<Box<dyn Read + Send>>,
+    size: u64,
+}
+
+impl EntryReader {
+    pub fn new(inner: Box<dyn Read + Send>, size: u64) -> Self {
+        Self {
+            inner: Mutex::new(inner),
+            size,
+        }
+    }
+
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
+    fn lock(&self) -> Result<MutexGuard<'_, Box<dyn Read + Send>>, String> {
+        self.inner
+            .lock()
+            .map_err(|_| "bundle entry reader is poisoned".to_string())
+    }
+}
+
+impl fmt::Debug for EntryReader {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("EntryReader")
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug)]
 pub enum BundleEntrySource {
     Bytes(Vec<u8>),
     File(PathBuf),
     VerifiedFile(PathBuf, String),
+    Reader(EntryReader),
+    VerifiedReader(EntryReader, String),
 }
 
 #[derive(Debug)]
@@ -78,6 +115,34 @@ pub fn copy_verified_file(path: &Path, expected: &str, output: &Path) -> Result<
     reader.verify()
 }
 
+pub fn copy_reader(reader: &EntryReader, output: &Path) -> Result<(), String> {
+    let mut source = reader.lock()?;
+    let mut target = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output)
+        .map_err(|error| error.to_string())?;
+    io::copy(&mut *source, &mut target).map_err(|error| error.to_string())?;
+    target.sync_all().map_err(|error| error.to_string())
+}
+
+pub fn copy_verified_reader(
+    reader: &EntryReader,
+    expected: &str,
+    output: &Path,
+) -> Result<(), String> {
+    let mut source = reader.lock()?;
+    let mut hashing = HashingReader::new(&mut *source, expected.to_string());
+    let mut target = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output)
+        .map_err(|error| error.to_string())?;
+    io::copy(&mut hashing, &mut target).map_err(|error| error.to_string())?;
+    target.sync_all().map_err(|error| error.to_string())?;
+    hashing.verify()
+}
+
 pub fn write_archive(output: &Path, entries: &[BundleEntry], replace: bool) -> Result<u64, String> {
     let mut seen = BTreeSet::new();
     for (index, entry) in entries.iter().enumerate() {
@@ -126,6 +191,20 @@ pub fn write_archive(output: &Path, entries: &[BundleEntry], replace: bool) -> R
                 tar.append_data(&mut header, &entry.path, &mut reader)
                     .map_err(|error| error.to_string())?;
                 reader.verify()?;
+            }
+            BundleEntrySource::Reader(reader) => {
+                let mut source = reader.lock()?;
+                let mut header = regular_header(reader.size());
+                tar.append_data(&mut header, &entry.path, &mut *source)
+                    .map_err(|error| error.to_string())?;
+            }
+            BundleEntrySource::VerifiedReader(reader, expected) => {
+                let mut source = reader.lock()?;
+                let mut hashing = HashingReader::new(&mut *source, expected.clone());
+                let mut header = regular_header(reader.size());
+                tar.append_data(&mut header, &entry.path, &mut hashing)
+                    .map_err(|error| error.to_string())?;
+                hashing.verify()?;
             }
         }
     }
@@ -463,6 +542,63 @@ mod tests {
         let mut wrong = HashingReader::new(Cursor::new(b"artifact"), "0".repeat(64));
         std::io::copy(&mut wrong, &mut std::io::sink()).unwrap();
         assert!(wrong.verify().is_err());
+    }
+
+    #[test]
+    fn streamed_entries_preserve_bytes_and_verified_hashes() {
+        use std::io::Cursor;
+
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("bundle.tar.gz");
+        let data = b"streamed workspace bytes";
+        let expected = gts_model::sha256_hex(data);
+        let entries = vec![
+            BundleEntry {
+                path: "workspace/a.txt".into(),
+                source: BundleEntrySource::Reader(EntryReader::new(
+                    Box::new(Cursor::new(data.to_vec())),
+                    data.len() as u64,
+                )),
+            },
+            BundleEntry {
+                path: "workspace/b.txt".into(),
+                source: BundleEntrySource::VerifiedReader(
+                    EntryReader::new(Box::new(Cursor::new(data.to_vec())), data.len() as u64),
+                    expected.clone(),
+                ),
+            },
+            BundleEntry {
+                path: "manifest.json".into(),
+                source: BundleEntrySource::Bytes(b"{}".to_vec()),
+            },
+        ];
+        write_archive(&output, &entries, false).unwrap();
+        let extracted = dir.path().join("extracted");
+        std::fs::create_dir_all(&extracted).unwrap();
+        extract_archive(&output, &extracted).unwrap();
+        assert_eq!(
+            std::fs::read(extracted.join("workspace/a.txt")).unwrap(),
+            data
+        );
+        assert_eq!(
+            std::fs::read(extracted.join("workspace/b.txt")).unwrap(),
+            data
+        );
+
+        let wrong = vec![
+            BundleEntry {
+                path: "workspace/b.txt".into(),
+                source: BundleEntrySource::VerifiedReader(
+                    EntryReader::new(Box::new(Cursor::new(data.to_vec())), data.len() as u64),
+                    "0".repeat(64),
+                ),
+            },
+            BundleEntry {
+                path: "manifest.json".into(),
+                source: BundleEntrySource::Bytes(b"{}".to_vec()),
+            },
+        ];
+        assert!(write_archive(&dir.path().join("wrong.tar.gz"), &wrong, false).is_err());
     }
 
     #[test]

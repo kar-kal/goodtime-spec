@@ -9,6 +9,7 @@ use gts_model::{
 };
 use gts_store::{ArtifactGcReceipt, ArtifactGcRequest, Snapshot, StoreError};
 use std::collections::BTreeSet;
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -293,6 +294,15 @@ impl WorkspacePort for FixedWorkspace {
     fn is_file(&self, _root: &Path, _relative: &str) -> bool {
         false
     }
+
+    fn open(
+        &self,
+        _root: &Path,
+        _relative: &str,
+    ) -> Result<(Box<dyn std::io::Read + Send>, u64), gts_kernel::AppError> {
+        let size = self.content.len() as u64;
+        Ok((Box::new(Cursor::new(self.content.clone())), size))
+    }
 }
 
 #[derive(Default)]
@@ -328,8 +338,14 @@ impl ArtifactPort for FixedArtifacts {
         PathBuf::from(format!("memory/artifacts/{hash}"))
     }
 
-    fn size(&self, _hash: &str) -> Result<u64, ArtifactError> {
-        Ok(0)
+    fn size(&self, hash: &str) -> Result<u64, ArtifactError> {
+        self.read(hash).map(|bytes| bytes.len() as u64)
+    }
+
+    fn open(&self, hash: &str) -> Result<(Box<dyn std::io::Read + Send>, u64), ArtifactError> {
+        let bytes = self.read(hash)?;
+        let size = bytes.len() as u64;
+        Ok((Box::new(Cursor::new(bytes)), size))
     }
 }
 

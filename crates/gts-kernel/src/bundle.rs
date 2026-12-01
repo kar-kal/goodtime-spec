@@ -57,6 +57,14 @@ impl App {
                     bundle_archive::copy_verified_file(source, expected, &target)
                         .map_err(|error| AppError::Io(format!("{}: {error}", entry.path)))?;
                 }
+                bundle_archive::BundleEntrySource::Reader(reader) => {
+                    bundle_archive::copy_reader(reader, &target)
+                        .map_err(|error| AppError::Io(format!("{}: {error}", entry.path)))?;
+                }
+                bundle_archive::BundleEntrySource::VerifiedReader(reader, expected) => {
+                    bundle_archive::copy_verified_reader(reader, expected, &target)
+                        .map_err(|error| AppError::Io(format!("{}: {error}", entry.path)))?;
+                }
             }
         }
         Ok(BundleExportReport {
@@ -98,14 +106,6 @@ impl App {
         })
     }
 
-    fn artifact_bytes(&self, hash: &str) -> Result<Vec<u8>, AppError> {
-        let bytes = self.artifacts.read(hash)?;
-        if gts_model::sha256_hex(&bytes) != hash {
-            return Err(reject(format!("artifact {hash} failed hash verification")));
-        }
-        Ok(bytes)
-    }
-
     pub(super) fn bundle_entries(
         &self,
         snapshot: &Snapshot,
@@ -123,38 +123,52 @@ impl App {
                 source: bundle_archive::BundleEntrySource::Bytes(events_text.as_bytes().to_vec()),
             },
         ];
-        for rel in tree.files.keys() {
+        for (rel, hash) in &tree.files {
+            let (reader, size) = self.workspace.open(&self.root, rel)?;
             entries.push(bundle_archive::BundleEntry {
                 path: format!("workspace/{rel}"),
-                source: bundle_archive::BundleEntrySource::Bytes(
-                    self.workspace.read(&self.root, rel)?,
+                source: bundle_archive::BundleEntrySource::VerifiedReader(
+                    bundle_archive::EntryReader::new(reader, size),
+                    hash.clone(),
                 ),
             });
         }
         let hashes = event_artifact_hashes(&snapshot.events);
         for hash in &hashes {
-            let bytes = self.artifact_bytes(hash)?;
+            let (reader, size) = self.artifacts.open(hash)?;
             entries.push(bundle_archive::BundleEntry {
                 path: format!("artifacts/sha256/{hash}"),
-                source: bundle_archive::BundleEntrySource::Bytes(bytes.clone()),
+                source: bundle_archive::BundleEntrySource::VerifiedReader(
+                    bundle_archive::EntryReader::new(reader, size),
+                    hash.clone(),
+                ),
             });
+            let (reader, size) = self.artifacts.open(hash)?;
             entries.push(bundle_archive::BundleEntry {
                 path: format!("workspace/.goodtime/artifacts/sha256/{hash}"),
-                source: bundle_archive::BundleEntrySource::Bytes(bytes),
+                source: bundle_archive::BundleEntrySource::VerifiedReader(
+                    bundle_archive::EntryReader::new(reader, size),
+                    hash.clone(),
+                ),
             });
         }
         for (rel, hash) in event_report_paths(&snapshot.events) {
+            let (reader, size) = self.artifacts.open(&hash)?;
             entries.push(bundle_archive::BundleEntry {
                 path: format!("workspace/{rel}"),
-                source: bundle_archive::BundleEntrySource::Bytes(self.artifact_bytes(&hash)?),
+                source: bundle_archive::BundleEntrySource::VerifiedReader(
+                    bundle_archive::EntryReader::new(reader, size),
+                    hash,
+                ),
             });
         }
         for artifact in &snapshot.graph.delivery.final_artifacts {
             if self.workspace.is_file(&self.root, artifact) && !tree.files.contains_key(artifact) {
+                let (reader, size) = self.workspace.open(&self.root, artifact)?;
                 entries.push(bundle_archive::BundleEntry {
                     path: format!("workspace/{artifact}"),
-                    source: bundle_archive::BundleEntrySource::Bytes(
-                        self.workspace.read(&self.root, artifact)?,
+                    source: bundle_archive::BundleEntrySource::Reader(
+                        bundle_archive::EntryReader::new(reader, size),
                     ),
                 });
             }

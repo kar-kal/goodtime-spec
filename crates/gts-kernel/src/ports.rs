@@ -5,6 +5,7 @@ use gts_evidence::{CheckReport, CommandOutput, EvidenceError, TreeSnapshot};
 use gts_model::{EventLog, EvidenceScope, ObservationData, RunGraph};
 use gts_store::{ArtifactGcReceipt, ArtifactGcRequest, Snapshot, Store, StoreError};
 use std::collections::BTreeSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -131,6 +132,8 @@ pub trait ArtifactPort: Send + Sync {
     fn path(&self, hash: &str) -> PathBuf;
 
     fn size(&self, hash: &str) -> Result<u64, ArtifactError>;
+
+    fn open(&self, hash: &str) -> Result<(Box<dyn Read + Send>, u64), ArtifactError>;
 }
 
 pub struct LocalArtifacts {
@@ -168,6 +171,20 @@ impl ArtifactPort for LocalArtifacts {
         std::fs::metadata(self.store.path(hash))
             .map(|metadata| metadata.len())
             .map_err(|error| ArtifactError::Io(error.to_string()))
+    }
+
+    fn open(&self, hash: &str) -> Result<(Box<dyn Read + Send>, u64), ArtifactError> {
+        let path = self.store.path(hash);
+        let metadata = std::fs::symlink_metadata(&path)
+            .map_err(|error| ArtifactError::Io(error.to_string()))?;
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(ArtifactError::Io(format!(
+                "artifact {hash} is not a regular file"
+            )));
+        }
+        let file =
+            std::fs::File::open(&path).map_err(|error| ArtifactError::Io(error.to_string()))?;
+        Ok((Box::new(file), metadata.len()))
     }
 }
 
@@ -233,6 +250,12 @@ pub trait WorkspacePort: Send + Sync {
     fn exists(&self, root: &Path, relative: &str) -> bool;
 
     fn is_file(&self, root: &Path, relative: &str) -> bool;
+
+    fn open(
+        &self,
+        root: &Path,
+        relative: &str,
+    ) -> Result<(Box<dyn Read + Send>, u64), crate::AppError>;
 }
 
 pub struct LocalWorkspace;
@@ -250,6 +273,37 @@ impl WorkspacePort for LocalWorkspace {
         std::fs::symlink_metadata(root.join(relative))
             .map(|metadata| metadata.file_type().is_file())
             .unwrap_or(false)
+    }
+
+    fn open(
+        &self,
+        root: &Path,
+        relative: &str,
+    ) -> Result<(Box<dyn Read + Send>, u64), crate::AppError> {
+        let path = Path::new(relative);
+        if path.is_absolute() {
+            return Err(crate::reject("path must be workspace-relative"));
+        }
+        let root = root
+            .canonicalize()
+            .map_err(|error| crate::AppError::Io(error.to_string()))?;
+        let canonical = root
+            .join(path)
+            .canonicalize()
+            .map_err(|error| crate::AppError::Io(error.to_string()))?;
+        if !canonical.starts_with(&root) {
+            return Err(crate::reject("path escapes workspace"));
+        }
+        let metadata = std::fs::symlink_metadata(&canonical)
+            .map_err(|error| crate::AppError::Io(error.to_string()))?;
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(crate::reject(format!(
+                "{relative} is not a regular workspace file"
+            )));
+        }
+        let file = std::fs::File::open(&canonical)
+            .map_err(|error| crate::AppError::Io(error.to_string()))?;
+        Ok((Box::new(file), metadata.len()))
     }
 }
 

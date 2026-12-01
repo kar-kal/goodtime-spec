@@ -32,7 +32,8 @@
 - `gts-kernel`: workflow authority, evidence, delivery, leases, and lifecycle;
   clock, test execution, store state, tree capture, artifact writes, and
   evidence assessment, workspace reads, bundle export inputs, and state reads are
-  replaceable kernel ports.
+  replaceable kernel ports; bundle entries stream from workspace and artifact
+  sources with per-entry hash verification.
 - `gts-app`: runtime-facing facade that re-exports the kernel; no policy.
 - `gts-runtime`: CLI dispatch, plugin-host framing, broker composition, and
   runtime services.

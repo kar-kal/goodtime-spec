@@ -86,6 +86,7 @@ tests are the current evidence for the affected claims.
 | CLI dispatch is owned by the runtime and the binary is thin | `cli_delegates_plugin_host_composition_to_the_runtime`; `application_core_does_not_depend_on_cli_or_agent_platform`; CLI integration suite | PASS |
 | Kernel time, execution, store, tree, artifact, evidence, workspace reads, and bundle export are replaceable ports | `clock_port_controls_run_creation_and_lease_time`; `test_runner_port_replaces_local_process_execution`; `store_port_runs_the_kernel_without_local_state`; `tree_and_artifact_ports_drive_review_hashing`; `evidence_port_controls_assessment_and_artifact_checks`; `bundle_export_reads_workspace_and_artifacts_through_ports` | PASS |
 | Bundle state comes from store reads, not store paths | `bundle_export_reads_workspace_and_artifacts_through_ports` now uses MemoryStore | PASS |
+| Bundle entries stream from workspace and artifact ports with hash verification | `streamed_entries_preserve_bytes_and_verified_hashes`; `bundle_export_reads_workspace_and_artifacts_through_ports` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.
