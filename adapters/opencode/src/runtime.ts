@@ -54,6 +54,7 @@ export class BrokerRuntime {
       stdio: ["pipe", "pipe", "pipe"],
       env: process.env,
     })
+    child.stderr?.resume()
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })
     const runtime = new BrokerRuntime(child, lines, options)
     try {

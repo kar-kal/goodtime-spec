@@ -230,9 +230,9 @@ impl App {
             verdict,
             report: report.into(),
             report_sha256: report_hash,
-            tree_sha256: tree.tree_sha256,
+            tree_sha256: tree.tree_sha256.clone(),
         });
-        let mut added = self.append_many(actor, bodies, true)?;
+        let mut added = self.append_many_with_tree(actor, bodies, true, Some(&tree.tree_sha256))?;
         reservation.commit();
         Ok(added.pop().expect("review event"))
     }
@@ -502,9 +502,14 @@ impl App {
             "deliver",
             &report.tree_sha256,
         )?;
-        let event = self.append(actor, EventBody::Delivered, false)?;
+        let mut events = self.append_many_with_tree(
+            actor,
+            vec![EventBody::Delivered],
+            false,
+            Some(&report.tree_sha256),
+        )?;
         reservation.commit();
-        Ok(event)
+        Ok(events.remove(0))
     }
 
     pub fn reopen(&self, actor: &ActorIdentity, reason: &str) -> Result<Event, AppError> {

@@ -306,7 +306,9 @@ pub(crate) fn list_artifact_trash(root: &Path) -> Vec<String> {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
-        if name_str.starts_with("gc-") && entry.path().is_dir() {
+        if name_str.starts_with("gc-")
+            && entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false)
+        {
             trash.push(format!("{}/artifacts/{name_str}", gts_store::STATE_DIR));
         }
     }
@@ -680,6 +682,16 @@ impl App {
         bodies: Vec<EventBody>,
         allow_delivered: bool,
     ) -> Result<Vec<Event>, AppError> {
+        self.append_many_with_tree(actor, bodies, allow_delivered, None)
+    }
+
+    fn append_many_with_tree(
+        &self,
+        actor: &ActorIdentity,
+        bodies: Vec<EventBody>,
+        allow_delivered: bool,
+        expected_tree: Option<&str>,
+    ) -> Result<Vec<Event>, AppError> {
         let snapshot = self.snapshot()?;
         let workflow = project(&snapshot.graph, &snapshot.events)?;
         if workflow.run_status == RunStatus::Closed {
@@ -720,8 +732,23 @@ impl App {
             added.push(events.append_with_operation(actor.clone(), body, operation_id.clone())?);
         }
         project(&snapshot.graph, &events)?;
-        self.store
-            .commit_expected(&snapshot.graph, &events, &expected)?;
+        if let Some(expected_tree) = expected_tree {
+            self.store.commit_expected_checked(
+                &snapshot.graph,
+                &events,
+                &expected,
+                || -> Result<(), AppError> {
+                    let current = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+                    if current.tree_sha256 != expected_tree {
+                        return Err(reject("workspace changed during operation; retry"));
+                    }
+                    Ok(())
+                },
+            )?;
+        } else {
+            self.store
+                .commit_expected(&snapshot.graph, &events, &expected)?;
+        }
         Ok(added)
     }
 }
@@ -970,6 +997,27 @@ mod tests {
         assert!(matches!(error, AppError::Conflict));
         assert!(!archive.exists());
         assert_eq!(app.status().unwrap()["run_status"], "active");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn trash_cleanup_does_not_follow_symlinked_gc_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("ws");
+        let external = dir.path().join("external");
+        std::fs::create_dir_all(root.join(".goodtime/artifacts")).unwrap();
+        std::fs::create_dir_all(&external).unwrap();
+        std::fs::write(external.join("keep.txt"), "keep").unwrap();
+        std::os::unix::fs::symlink(&external, root.join(".goodtime/artifacts/gc-evil")).unwrap();
+        let app = App::open(&root);
+        app.init("trash", RunKind::Docs, Profile::Light).unwrap();
+        let operator = ActorIdentity {
+            role: ActorRole::Operator,
+            session: "operator-1".into(),
+        };
+        let report = app.cleanup_artifact_trash(&operator).unwrap();
+        assert!(report.removed.is_empty());
+        assert!(external.join("keep.txt").is_file());
     }
 
     #[test]

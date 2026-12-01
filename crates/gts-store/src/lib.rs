@@ -313,13 +313,13 @@ impl Store {
 
     pub fn backup(&self, run_id: &str, run: &str, events: &str) -> Result<PathBuf, StoreError> {
         let stamp = gts_model::now().replace(':', "").replace('+', "Z");
-        let dir = self
-            .root
-            .join(STATE_DIR)
-            .join("backups")
-            .join(run_id)
-            .join(stamp);
-        std::fs::create_dir_all(&dir).map_err(|error| StoreError::Io(error.to_string()))?;
+        let parent = self.root.join(STATE_DIR).join("backups").join(run_id);
+        std::fs::create_dir_all(&parent).map_err(|error| StoreError::Io(error.to_string()))?;
+        let dir = tempfile::Builder::new()
+            .prefix(&format!("{stamp}-"))
+            .tempdir_in(&parent)
+            .map_err(|error| StoreError::Io(error.to_string()))?
+            .keep();
         atomic_write(&dir.join(RUN_FILE), run.as_bytes())?;
         atomic_write(&dir.join(EVENTS_FILE), events.as_bytes())?;
         Ok(dir)

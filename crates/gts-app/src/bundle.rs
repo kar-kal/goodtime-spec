@@ -1608,6 +1608,11 @@ impl App {
         let mut removed = Vec::new();
         for rel in list_artifact_trash(&self.root) {
             let abs = self.root.join(&rel);
+            let metadata = std::fs::symlink_metadata(&abs)
+                .map_err(|err| AppError::Io(format!("trash metadata {rel}: {err}")))?;
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                return Err(reject(format!("{rel} is not a plain trash directory")));
+            }
             std::fs::remove_dir_all(&abs)
                 .map_err(|err| AppError::Io(format!("remove trash {rel}: {err}")))?;
             removed.push(rel);

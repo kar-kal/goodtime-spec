@@ -96,6 +96,21 @@ fn fake_platform_drives_session_lifecycle_over_stdio() {
 }
 
 #[test]
+fn oversized_frame_is_rejected_before_unbounded_allocation() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    run(&root, &["init", "--name", "demo"]);
+    let mut child = start(&root);
+    let mut stdin = child.stdin.take().unwrap();
+    let payload = vec![b'x'; gts_host_protocol::MAX_FRAME_BYTES + 2];
+    stdin.write_all(&payload).ok();
+    stdin.write_all(b"\n").ok();
+    drop(stdin);
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(1));
+}
+
+#[test]
 fn malformed_frame_terminates_plugin_host() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();

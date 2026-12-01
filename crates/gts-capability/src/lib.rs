@@ -5,11 +5,13 @@ use gts_model::{ActorIdentity, ActorRole, ModelError, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
+use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -457,11 +459,22 @@ pub struct StatelessTokenPayload {
 
 /// Stateless HMAC-SHA256 capability authority for remote/multi-host workers
 /// that do not share a local `.goodtime/grants.json` file.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct StatelessCapabilityAuthority {
     active_key_id: String,
-    keys: BTreeMap<String, Vec<u8>>,
+    keys: BTreeMap<String, Zeroizing<Vec<u8>>>,
     revoked_ids: BTreeSet<String>,
+}
+
+impl fmt::Debug for StatelessCapabilityAuthority {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("StatelessCapabilityAuthority")
+            .field("active_key_id", &self.active_key_id)
+            .field("key_ids", &self.keys.keys().collect::<Vec<_>>())
+            .field("revoked_ids", &self.revoked_ids)
+            .finish()
+    }
 }
 
 impl StatelessCapabilityAuthority {
@@ -481,7 +494,7 @@ impl StatelessCapabilityAuthority {
             ));
         }
         let mut keys = BTreeMap::new();
-        keys.insert(key_id.clone(), secret);
+        keys.insert(key_id.clone(), Zeroizing::new(secret));
         Ok(Self {
             active_key_id: key_id,
             keys,
@@ -500,7 +513,7 @@ impl StatelessCapabilityAuthority {
                 "invalid verification key id or secret length".into(),
             ));
         }
-        self.keys.insert(key_id, secret);
+        self.keys.insert(key_id, Zeroizing::new(secret));
         Ok(())
     }
 
@@ -538,7 +551,7 @@ impl StatelessCapabilityAuthority {
         };
         let encoded = serde_json::to_vec(&payload)
             .map_err(|err| CapabilityError::Store(format!("encode stateless token: {err}")))?;
-        let mac = hmac_sha256(secret, &encoded);
+        let mac = hmac_sha256(secret.as_slice(), &encoded);
         let token = format!("gts-tok.v1.{}.{}", hex_encode(&encoded), hex_encode(&mac));
         Ok((token, payload))
     }
@@ -562,7 +575,7 @@ impl StatelessCapabilityAuthority {
             .keys
             .get(&payload.key_id)
             .ok_or(CapabilityError::Revoked)?;
-        let expected_mac = hmac_sha256(secret, &payload_bytes);
+        let expected_mac = hmac_sha256(secret.as_slice(), &payload_bytes);
         if !ct_eq(&expected_mac, &provided_mac) {
             return Err(CapabilityError::NotFound);
         }
@@ -785,6 +798,15 @@ mod tests {
         assert!(authorize(&actor(ActorRole::Object), Action::SemanticReview).is_err());
         assert!(authorize(&actor(ActorRole::Meta), Action::SemanticReview).is_err());
         assert!(authorize(&actor(ActorRole::Operator), Action::SemanticReview).is_err());
+    }
+
+    #[test]
+    fn stateless_authority_debug_output_redacts_secrets() {
+        let authority =
+            StatelessCapabilityAuthority::new("k1", b"super-secret-hmac-key".to_vec()).unwrap();
+        let rendered = format!("{authority:?}");
+        assert!(!rendered.contains("super-secret-hmac-key"));
+        assert!(rendered.contains("k1"));
     }
 
     #[test]

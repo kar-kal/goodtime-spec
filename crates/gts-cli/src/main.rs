@@ -4,6 +4,7 @@ use gts_model::{
     ActorIdentity, ActorRole, DEFAULT_EFFECT_TIMEOUT_SECS, DEFAULT_TEST_TIMEOUT_SECS,
     DeliveryDefinition, Event, Profile, RunKind, RunnerKind, SemanticDisposition, Verdict,
 };
+use std::io::BufRead;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -1419,10 +1420,30 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
     Ok(())
 }
 
+fn read_bounded_line(reader: &mut impl BufRead, bytes: &mut Vec<u8>) -> std::io::Result<usize> {
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            return Ok(bytes.len());
+        }
+        if let Some(newline) = available.iter().position(|byte| *byte == b'\n') {
+            bytes.extend_from_slice(&available[..=newline]);
+            reader.consume(newline + 1);
+            return Ok(bytes.len());
+        }
+        let consumed = available.len();
+        bytes.extend_from_slice(available);
+        reader.consume(consumed);
+        if bytes.len() > gts_host_protocol::MAX_FRAME_BYTES {
+            return Ok(bytes.len());
+        }
+    }
+}
+
 fn run_plugin_host(root: &PathBuf) -> Result<(), CliError> {
     use gts_broker::Broker;
     use gts_host_protocol::{MAX_FRAME_BYTES, Request, decode_frame, encode_response};
-    use std::io::{BufRead, BufWriter, Write};
+    use std::io::{BufWriter, Write};
 
     let app = App::open_with_durable_grants(root).map_err(|error| CliError {
         code: 1,
@@ -1436,12 +1457,10 @@ fn run_plugin_host(root: &PathBuf) -> Result<(), CliError> {
     let mut bytes = Vec::new();
     loop {
         bytes.clear();
-        let read = reader
-            .read_until(b'\n', &mut bytes)
-            .map_err(|error| CliError {
-                code: 3,
-                message: format!("ERROR: plugin-host stdin: {error}"),
-            })?;
+        let read = read_bounded_line(&mut reader, &mut bytes).map_err(|error| CliError {
+            code: 3,
+            message: format!("ERROR: plugin-host stdin: {error}"),
+        })?;
         if read == 0 {
             break;
         }
