@@ -201,6 +201,23 @@ gts review N-001 --verdict pass --report reviews/N-001.md --attestation review.j
   --actor review --actor-session review-1
 ```
 
+Strict execution also requires a signed work lease. Issue it as Meta or Operator,
+then let the worker sign a use proof:
+
+```bash
+gts lease issue --node N-001 --worker worker@example --worker-session worker-1 \
+  --worker-key worker.spki.pem --out lease.json \
+  --actor meta --actor-session meta-1
+gts-identity use-lease --key worker.pk8.pem --lease lease.json --out lease-use.json
+gts start N-001 --lease lease.json --lease-use lease-use.json \
+  --actor object --actor-session worker-1
+```
+
+Keep lease and key files outside the evidence scope; writing them inside the
+workspace changes the tree and invalidates the lease. The local authority key is
+`.goodtime/authority.pk8.pem` and is never exported. `gts-verify --authority-key
+authority.spki.pem` pins the lease issuer when replaying a bundle.
+
 Use `--operation-id` for retryable mutations; identical replays return the
 original events.
 

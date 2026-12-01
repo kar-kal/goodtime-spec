@@ -76,6 +76,8 @@ tests are the current evidence for the affected claims.
 | Directory and compressed bundles verify without runtime state | `directory_bundle_verifies_without_runtime_state`; `compressed_bundle_verifies_via_standalone_extraction`; `standalone_binary_verifies_and_reports_exit_code` | PASS |
 | Strict review quorum counts signed principals | `strict_review_requires_a_principal_attestation`; `strict_quorum_counts_principals_not_sessions`; `signed_review_rejects_a_claim_for_a_different_tree` | PASS |
 | Attested reviews survive offline bundle verification | `signed_review_attestation_survives_standalone_verification`; `signed_review_verifies_and_tampering_fails` | PASS |
+| Strict execution requires a signed, tree-bound work lease | `signed_work_lease_allows_strict_start_and_produce`; `strict_start_and_produce_require_a_work_lease`; `work_lease_rejects_a_stale_tree_and_wrong_session`; `work_lease_rejects_a_foreign_authority_or_tampered_proof`; `work_lease_that_is_already_expired_cannot_start_work` | PASS |
+| Leased execution survives offline bundle verification under a pinned authority | `leased_start_survives_standalone_verification_with_a_pinned_authority`; `cli_issues_a_lease_and_starts_strict_work_with_it` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.
@@ -90,7 +92,7 @@ See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.
 | Policy changes and reinclude/trash/key hygiene | `PolicyChanged` events, broad-reinclude/trash warnings, `cleanup_artifact_trash`, and local `.goodtime/revoked_keys.json` are implemented; hardware-backed signing and remote key distribution remain external | hardware-backed signing or remote key distribution if required |
 | Crash and checkpoint-fault testing cover process exit and synchronous I/O errors, not power loss | Filesystem durability under sudden power loss remains uncertain | power-loss fault injection |
 | Archive verification streams workspace hashes without extracting workspace trees | Workspace files are hashed in stream; only `.goodtime/artifacts/` evidence files are staged for `assess_with_tree` | purely in-memory `ArtifactStore` if artifact-only staging is ever eliminated |
-| Release and review signing key lifecycle is external | A compromised or unauthorized principal key can sign manifest or review claims until trust anchors and revocation exist | principal allowlist, key rotation/revocation, or hardware-backed signing |
+| Release, review, and execution key lifecycle is external | A compromised or unauthorized principal or authority key can sign manifest, review, or lease claims until trust anchors and revocation exist | principal allowlist, authority key rotation/revocation, or hardware-backed signing |
 | Release artifact binaries are not cryptographically reproducible | Source evidence and manifest signatures do not prove bit-identical rebuilds | reproducible-build measurement |
 | Windows runner runtime is not locally executed | Cross-compile and leader-exit/PID-death regression exist, but runtime behavior is unverified here | Windows CI execution |
 | Unix detached-before-observation residual | A daemon that detaches between snapshots can escape termination | sandbox or job supervisor if untrusted runners are supported |

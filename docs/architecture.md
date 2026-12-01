@@ -16,6 +16,9 @@
 - `gts-identity`: Ed25519 principal keys and signed review attestations.
 - Strict review quorum counts attested principals; the runtime and `gts-verify`
   both reject tampered or mismatched review claims.
+- Strict execution uses Ed25519 work leases issued by the local authority and
+  signed use proofs from the worker; leases bind run, node, round, tree, session,
+  actions, and expiry. `gts-verify --authority-key` pins the issuer offline.
 - `gts-port`: platform-neutral capability contracts.
 - `gts-host-protocol`: versioned stdio JSON-RPC DTOs and framing.
 - `gts-broker`: policy delegation, capability negotiation and idempotency.
