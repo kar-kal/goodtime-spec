@@ -183,6 +183,10 @@ enum Command {
         #[command(subcommand)]
         command: WorkerCommand,
     },
+    Authority {
+        #[command(subcommand)]
+        command: AuthorityCommand,
+    },
     Produce {
         node: String,
         #[command(flatten)]
@@ -637,6 +641,24 @@ enum WorkerCommand {
 }
 
 #[derive(Debug, Subcommand)]
+enum AuthorityCommand {
+    Create {
+        #[arg(long)]
+        name: String,
+        #[arg(long, default_value = "code")]
+        kind: KindArg,
+        #[arg(long, default_value = "standard")]
+        profile: ProfileArg,
+        #[arg(long = "authority-root", default_value = ".")]
+        authority_root: PathBuf,
+    },
+    List {
+        #[arg(long = "authority-root", default_value = ".")]
+        authority_root: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum LeaseCommand {
     Rotate {
         #[command(flatten)]
@@ -820,6 +842,9 @@ pub fn run() -> std::process::ExitCode {
 fn dispatch(cli: &Cli) -> Result<(), CliError> {
     if matches!(cli.command, Command::PluginHost) {
         return run_plugin_host(&cli.root);
+    }
+    if let Command::Authority { command } = &cli.command {
+        return dispatch_authority(command, cli.json);
     }
     let mut app = App::open_with_durable_grants(&cli.root).map_err(map_app)?;
     if let Some(worker) = &cli.worker_command {
@@ -1788,7 +1813,37 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
             app.reopen_with_capability(&actor.identity(), actor.capability(), reason)
                 .map_err(map_app)?,
         )?,
-        Command::PluginHost => unreachable!("handled before application composition"),
+        Command::PluginHost | Command::Authority { .. } => {
+            unreachable!("handled before application composition")
+        }
+    }
+    Ok(())
+}
+
+fn dispatch_authority(command: &AuthorityCommand, json: bool) -> Result<(), CliError> {
+    let map = |error: crate::authority::AuthorityError| CliError {
+        code: 1,
+        message: error.to_string(),
+    };
+    match command {
+        AuthorityCommand::Create {
+            name,
+            kind,
+            profile,
+            authority_root,
+        } => {
+            let authority =
+                crate::authority::MultiRunAuthority::open(authority_root).map_err(map)?;
+            let run = authority
+                .create_run(name, (*kind).into(), (*profile).into())
+                .map_err(map)?;
+            emit(json, &run)?;
+        }
+        AuthorityCommand::List { authority_root } => {
+            let authority =
+                crate::authority::MultiRunAuthority::open(authority_root).map_err(map)?;
+            emit(json, &authority.list_runs().map_err(map)?)?;
+        }
     }
     Ok(())
 }
