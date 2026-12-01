@@ -132,23 +132,22 @@ The remaining work is no longer about the local workflow engine. It is about
 making execution provenance independently verifiable, making remote execution
 operable across hosts, and hardening durability and trust distribution.
 
-## Gate 9 — Verifiable execution provenance (in progress)
+## Gate 9 — Verifiable execution provenance (passed)
 
-- Bind a signed worker execution receipt into observation, semantic, and effect
-  events: request id, run, node, action, output hash, worker key, grant id.
-  (Implemented for observation and semantic evidence; the effect path shares the
-  same verifier and needs dedicated negative coverage.)
-- Verify receipts offline in `gts-verify`; a bundle must prove which worker
-  produced which evidence.
-- Reject wrong run/node/action, revoked/expired grants, replayed request ids, and
-  mismatched output hashes.
-- Keep local execution receipts optional and hash-compatible.
+- Signed worker receipts are stored in observation, semantic, and effect events.
+- `gts-verify` checks receipt signatures, request/action/run/node binding, output
+  and tree hashes, grant enrollment, revocation order, action scope, and grant
+  worker key.
+- Negative coverage: tampered observation/effect receipts, missing grants,
+  revocation before evidence, and revocation after evidence.
 
-Exit evidence: a delivered bundle verifies worker receipts without the runtime;
-tampered, unsigned, or revoked-worker receipts fail closed.
+Exit evidence: `valid_worker_receipt_survives_offline_verification`,
+`valid_semantic_worker_receipt_survives_offline_verification`,
+`valid_effect_worker_receipt_survives_offline_verification`, and the negative
+receipt/grant/revocation tests.
 
-No-go: an observation or effect can claim remote provenance without a receipt
-that the verifier can check.
+No-go: an observation, semantic run, or effect can claim remote provenance
+without a receipt that the verifier can check.
 
 ## Gate 10 — Remote execution transport
 

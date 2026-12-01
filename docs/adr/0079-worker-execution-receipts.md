@@ -72,11 +72,14 @@ the last major gap between the execution plane and offline verification.
 | V-2 | A valid observation receipt survives offline verification | Verifier integration test | `valid_worker_receipt_survives_offline_verification` | PASS |
 | V-3 | A tampered observation receipt fails offline verification | Verifier integration test | `invalid_worker_receipt_fails_offline_verification` | PASS |
 | V-4 | A semantic command receipt survives offline verification | Verifier integration test | `valid_semantic_worker_receipt_survives_offline_verification` | PASS |
-| V-5 | Existing worker, lease, and bundle paths still pass | Full workspace suite | `cargo test --workspace` | PASS |
+| V-5 | A valid effect receipt survives offline verification | Verifier integration test | `valid_effect_worker_receipt_survives_offline_verification` | PASS |
+| V-6 | A tampered effect receipt fails offline verification | Verifier integration test | `invalid_effect_worker_receipt_fails_offline_verification` | PASS |
+| V-7 | Revocation before evidence fails; revocation after evidence verifies | Verifier integration tests | `revocation_before_evidence_fails_offline_verification`; `revocation_after_evidence_still_verifies` | PASS |
+| V-8 | A missing grant fails offline verification | Verifier integration test | `missing_worker_grant_fails_offline_verification` | PASS |
+| V-9 | Existing worker, lease, and bundle paths still pass | Full workspace suite | `cargo test --workspace` | PASS |
 
 ## Revisit triggers
 
-- Effect receipt-specific negative tests.
 - Worker clock attestation or monotonic time.
 - Receipt compaction or sidecar storage.
 - Cross-host receipt transport and grant distribution.
