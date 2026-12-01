@@ -74,7 +74,7 @@ previously successful operation-id replays remain available.
 ```
 
 The broker validates the actor and negotiated capabilities, then delegates the
-command to `gts-app`. Object and review actors must use a session registered by
+command to the authority kernel through the `gts-app` facade. Object and review actors must use a session registered by
 `spawn`; node-bound commands must target that session's node. The broker does
 not evaluate workflow or evidence rules itself.
 

@@ -24,7 +24,8 @@
 - `gts-port`: platform-neutral capability contracts.
 - `gts-host-protocol`: versioned stdio JSON-RPC DTOs and framing.
 - `gts-broker`: policy delegation, capability negotiation and idempotency.
-- `gts-app`: use cases and policy; the only workflow authority.
+- `gts-kernel`: workflow authority, evidence, delivery, leases, and lifecycle.
+- `gts-app`: runtime-facing facade that re-exports the kernel; no policy.
 - `gts-cli`: argument translation and exit-code mapping.
 
 ## Truth model
