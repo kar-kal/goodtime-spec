@@ -5,9 +5,9 @@ use chrono::{SecondsFormat, Utc};
 use ed25519_dalek::SigningKey;
 use gts_identity::{
     AuthorityRotation, WorkLease, WorkLeaseClaim, WorkLeaseExecution, WorkerGrant,
-    WorkerGrantClaim, generate_keys, sign_authority_rotation, sign_work_lease, sign_worker_grant,
-    signing_key_from_pem, verify_authority_rotation, verify_work_lease, verify_work_lease_use,
-    verify_worker_grant, verifying_key_from_pem,
+    WorkerGrantClaim, generate_keys, public_key_pem, sign_authority_rotation, sign_work_lease,
+    sign_worker_grant, signing_key_from_pem, verify_authority_rotation, verify_work_lease,
+    verify_work_lease_use, verify_worker_grant, verifying_key_from_pem,
 };
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -255,6 +255,91 @@ impl App {
         )
     }
 
+    pub fn worker_registry(&self) -> Result<WorkerRegistryReport, AppError> {
+        let snapshot = self.snapshot()?;
+        let now = self.clock.now();
+        let authority = TrustAnchorReport {
+            current_public_key: self
+                .authority_verifying_key()
+                .ok()
+                .and_then(|key| public_key_pem(&key).ok()),
+            rotations: snapshot
+                .events
+                .events
+                .iter()
+                .filter_map(|event| {
+                    let EventBody::AuthorityKeyRotated { rotation } = &event.body else {
+                        return None;
+                    };
+                    Some(AuthorityRotationEntry {
+                        previous_public_key: rotation.previous_public_key.clone(),
+                        next_public_key: rotation.next_public_key.clone(),
+                        rotated_at: rotation.rotated_at.clone(),
+                        seq: event.seq,
+                    })
+                })
+                .collect(),
+        };
+        let mut entries: BTreeMap<String, WorkerRegistryEntry> = BTreeMap::new();
+        for event in &snapshot.events.events {
+            match &event.body {
+                EventBody::WorkerEnrolled { grant } => {
+                    entries.insert(
+                        grant.claim.grant_id.clone(),
+                        WorkerRegistryEntry {
+                            grant_id: grant.claim.grant_id.clone(),
+                            principal: grant.claim.principal.clone(),
+                            worker_public_key: grant.claim.worker_public_key.clone(),
+                            actions: grant.claim.actions.clone(),
+                            run_id: grant.claim.run_id.clone(),
+                            node: grant.claim.node.clone(),
+                            issued_at: grant.claim.issued_at.clone(),
+                            expires_at: grant.claim.expires_at.clone(),
+                            status: "active".into(),
+                            enrolled_seq: event.seq,
+                            revoked_seq: None,
+                            revoked_reason: None,
+                        },
+                    );
+                }
+                EventBody::WorkerRevoked {
+                    grant_id, reason, ..
+                } => {
+                    if let Some(entry) = entries.get_mut(grant_id) {
+                        entry.status = "revoked".into();
+                        entry.revoked_seq = Some(event.seq);
+                        entry.revoked_reason = Some(reason.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        for entry in entries.values_mut() {
+            if entry.status == "revoked" {
+                continue;
+            }
+            entry.status = match (
+                chrono::DateTime::parse_from_rfc3339(&entry.expires_at),
+                chrono::DateTime::parse_from_rfc3339(&now),
+            ) {
+                (Ok(expires), Ok(now)) if expires <= now => "expired".into(),
+                (Ok(_), Ok(_)) => "active".into(),
+                _ => "invalid".into(),
+            };
+        }
+        let active_grants = self
+            .worker_grants()?
+            .into_iter()
+            .filter(|grant| grant.claim.assert_active_at(&now).is_ok())
+            .collect();
+        Ok(WorkerRegistryReport {
+            run: snapshot.graph.run.id,
+            authority,
+            workers: entries.into_values().collect(),
+            active_grants,
+        })
+    }
+
     pub fn worker_grants(&self) -> Result<Vec<WorkerGrant>, AppError> {
         let snapshot = self.snapshot()?;
         let mut grants: BTreeMap<String, WorkerGrant> = BTreeMap::new();
@@ -268,6 +353,17 @@ impl App {
                     grants.remove(grant_id);
                 }
                 _ => {}
+            }
+        }
+        if grants.is_empty() {
+            return Ok(Vec::new());
+        }
+        let authority = self.authority_verifying_key()?;
+        let rotations = authority_rotations(&snapshot.events, &snapshot.graph.run.id)?;
+        for grant in grants.values() {
+            let issuer = verifying_key_from_pem(&grant.issuer_public_key)?;
+            if !authority_allows_issuer(&rotations, &authority, &issuer, &grant.claim.issued_at)? {
+                return Err(reject("worker grant was not issued by the local authority"));
             }
         }
         Ok(grants.into_values().collect())

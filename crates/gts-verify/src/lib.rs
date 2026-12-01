@@ -274,6 +274,41 @@ impl Verifier {
                         problems.push(format!("worker grant invalid: {error}"));
                         continue;
                     }
+                    if let Some(keys) = trusted_keys.as_ref().or(self_authority.as_ref()) {
+                        let issuer =
+                            match gts_identity::verifying_key_from_pem(&grant.issuer_public_key) {
+                                Ok(issuer) => issuer,
+                                Err(error) => {
+                                    problems.push(format!("worker grant issuer invalid: {error}"));
+                                    continue;
+                                }
+                            };
+                        match grant_issuer_trusted(
+                            keys,
+                            &rotations,
+                            &issuer,
+                            &grant.claim.issued_at,
+                        ) {
+                            Ok(true) => {}
+                            Ok(false) => {
+                                if expected_authority.is_some() {
+                                    authority_ok = Some(false);
+                                }
+                                problems.push(format!(
+                                    "worker grant {} issuer is not trusted",
+                                    grant.claim.grant_id
+                                ));
+                                continue;
+                            }
+                            Err(error) => {
+                                problems.push(format!(
+                                    "worker grant {} issuer check failed: {error}",
+                                    grant.claim.grant_id
+                                ));
+                                continue;
+                            }
+                        }
+                    }
                     worker_grants.insert(
                         grant.claim.grant_id.clone(),
                         (grant.clone(), event.seq, None),
@@ -573,6 +608,32 @@ fn resolve(root: &Path, path: &Path) -> PathBuf {
     } else {
         root.join(path)
     }
+}
+
+fn grant_issuer_trusted(
+    keys: &[ed25519_dalek::VerifyingKey],
+    rotations: &[gts_identity::AuthorityRotation],
+    issuer: &ed25519_dalek::VerifyingKey,
+    issued_at: &str,
+) -> Result<bool, String> {
+    if !keys.contains(issuer) {
+        return Ok(false);
+    }
+    if keys.last() == Some(issuer) {
+        return Ok(true);
+    }
+    let issued = chrono::DateTime::parse_from_rfc3339(issued_at)
+        .map_err(|error| format!("worker grant issued_at is invalid: {error}"))?;
+    for rotation in rotations {
+        let previous = gts_identity::verifying_key_from_pem(&rotation.previous_public_key)
+            .map_err(|error| error.to_string())?;
+        if previous == *issuer {
+            let rotated_at = chrono::DateTime::parse_from_rfc3339(&rotation.rotated_at)
+                .map_err(|error| format!("rotation time is invalid: {error}"))?;
+            return Ok(issued <= rotated_at);
+        }
+    }
+    Ok(false)
 }
 
 fn read_text(path: &Path, limit: u64) -> Result<String, VerifyError> {

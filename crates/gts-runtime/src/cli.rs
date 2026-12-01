@@ -249,6 +249,7 @@ enum Command {
         #[arg(long)]
         output: Option<PathBuf>,
     },
+    Workers,
     Status,
     DeliveryCheck,
     Deliver {
@@ -1775,6 +1776,7 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 None => emit(cli.json, &value)?,
             }
         }
+        Command::Workers => emit(cli.json, &app.worker_registry().map_err(map_app)?)?,
         Command::Status => emit(cli.json, &app.status().map_err(map_app)?)?,
         Command::Deliver { actor } => emit_event(
             cli,

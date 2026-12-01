@@ -1,4 +1,4 @@
-use gts_app::App;
+use gts_app::{App, WorkerGrantRequest};
 use gts_model::{ActorIdentity, ActorRole, Profile, RunKind};
 use serde_json::Value;
 use std::fs;
@@ -62,6 +62,24 @@ fn audit_and_journal_commands_export_observability() {
         "reviews/N-001.md",
     )
     .unwrap();
+
+    let worker = gts_identity::generate_keys().unwrap();
+    app.enroll_worker(
+        &meta,
+        WorkerGrantRequest {
+            principal: "worker@example".into(),
+            worker_public_key: worker.public_pem.clone(),
+            actions: vec!["command".into()],
+            run_id: None,
+            node: None,
+            ttl_seconds: 3600,
+        },
+    )
+    .unwrap();
+    let registry = run(&root, &["--json", "workers"]);
+    assert_eq!(registry["workers"][0]["principal"], "worker@example");
+    assert_eq!(registry["workers"][0]["status"], "active");
+    assert!(registry["authority"]["current_public_key"].is_string());
 
     let audit_path = root.join("evidence/audit.json");
     let summary = run(

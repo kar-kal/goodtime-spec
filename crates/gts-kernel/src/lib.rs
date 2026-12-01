@@ -136,6 +136,44 @@ pub struct BundleTrust {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct AuthorityRotationEntry {
+    pub previous_public_key: String,
+    pub next_public_key: String,
+    pub rotated_at: String,
+    pub seq: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TrustAnchorReport {
+    pub current_public_key: Option<String>,
+    pub rotations: Vec<AuthorityRotationEntry>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkerRegistryEntry {
+    pub grant_id: String,
+    pub principal: String,
+    pub worker_public_key: String,
+    pub actions: Vec<String>,
+    pub run_id: Option<String>,
+    pub node: Option<String>,
+    pub issued_at: String,
+    pub expires_at: String,
+    pub status: String,
+    pub enrolled_seq: u64,
+    pub revoked_seq: Option<u64>,
+    pub revoked_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkerRegistryReport {
+    pub run: String,
+    pub authority: TrustAnchorReport,
+    pub workers: Vec<WorkerRegistryEntry>,
+    pub active_grants: Vec<WorkerGrant>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ArchiveBinding {
     pub run_id: String,
     pub run_sha256: String,

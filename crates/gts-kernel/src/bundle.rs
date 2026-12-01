@@ -578,7 +578,7 @@ impl App {
                         "bundle does not cover archived artifacts for {run_id}"
                     )));
                 }
-                eligible_bindings.insert(run_id.clone(), binding.clone());
+                eligible_bindings.insert(run_id.clone(), (*binding).clone());
             }
             eligible_runs.insert(run_id);
         }

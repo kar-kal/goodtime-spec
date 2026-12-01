@@ -559,6 +559,21 @@ pub fn sign_worker_grant(
     })
 }
 
+pub fn verify_worker_grant_trusted(
+    grant: &WorkerGrant,
+    trusted_issuers: &[ed25519_dalek::VerifyingKey],
+) -> Result<(), IdentityError> {
+    verify_worker_grant(grant)?;
+    let issuer = verifying_key_from_pem(&grant.issuer_public_key)?;
+    if trusted_issuers.contains(&issuer) {
+        Ok(())
+    } else {
+        Err(IdentityError::Invalid(
+            "worker grant issuer is not trusted".into(),
+        ))
+    }
+}
+
 pub fn verify_worker_grant(grant: &WorkerGrant) -> Result<(), IdentityError> {
     if grant.schema != WORKER_GRANT_SCHEMA {
         return Err(IdentityError::Invalid(
@@ -1065,6 +1080,33 @@ mod tests {
         let mut tampered = grant.clone();
         tampered.claim.worker_public_key = generate_keys().unwrap().public_pem;
         assert!(verify_worker_grant(&tampered).is_err());
+    }
+
+    #[test]
+    fn worker_grant_issuer_must_be_trusted() {
+        let issuer = generate_keys().unwrap();
+        let worker = generate_keys().unwrap();
+        let issuer_key = signing_key_from_pem(&issuer.private_pem).unwrap();
+        let grant = sign_worker_grant(
+            &issuer_key,
+            WorkerGrantClaim {
+                grant_id: "grant-trusted".into(),
+                principal: "worker@example".into(),
+                actions: vec!["command".into()],
+                run_id: None,
+                node: None,
+                worker_public_key: worker.public_pem.clone(),
+                issued_at: "2026-12-01T00:00:00Z".into(),
+                expires_at: "2099-12-01T00:00:00Z".into(),
+                issuer: "authority@example".into(),
+            },
+        )
+        .unwrap();
+        let trusted = verifying_key_from_pem(&issuer.public_pem).unwrap();
+        verify_worker_grant_trusted(&grant, &[trusted]).unwrap();
+        let foreign = verifying_key_from_pem(&generate_keys().unwrap().public_pem).unwrap();
+        let error = verify_worker_grant_trusted(&grant, &[foreign]).unwrap_err();
+        assert!(error.to_string().contains("not trusted"), "{error}");
     }
 
     #[test]

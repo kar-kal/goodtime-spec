@@ -431,3 +431,32 @@ fn invalid_effect_worker_receipt_fails_offline_verification() {
             .any(|problem| problem.contains("effect worker receipt invalid"))
     );
 }
+
+#[test]
+fn untrusted_authority_fails_worker_grant_verification() {
+    let dir = tempfile::tempdir().unwrap();
+    let report = fixture(
+        dir.path(),
+        Options {
+            valid: true,
+            ..Options::default()
+        },
+    );
+    assert!(report.manifest_ok, "{report:?}");
+
+    let foreign = generate_keys().unwrap();
+    let key_path = dir.path().join("foreign.spki.pem");
+    std::fs::write(&key_path, foreign.public_pem).unwrap();
+    let report = gts_verify::Verifier::new(dir.path())
+        .verify_trusted(&dir.path().join("proof"), None, &key_path)
+        .unwrap();
+    assert!(!report.manifest_ok, "{report:?}");
+    assert_eq!(report.authority_ok, Some(false));
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|problem| problem.contains("issuer is not trusted")),
+        "{report:?}"
+    );
+}
