@@ -12,7 +12,8 @@
 - `gts-store`: advisory locking, optimistic concurrency, journaling and atomic IO.
 - `gts-artifact`: content-addressed evidence storage.
 - `gts-proof`: Merkle snapshots and bundle manifests.
-- `gts-verify`: standalone, runtime-independent directory-bundle verification.
+- `gts-verify`: standalone, runtime-independent directory/compressed bundle verification.
+- `gts-identity`: Ed25519 principal keys and signed review attestations.
 - `gts-port`: platform-neutral capability contracts.
 - `gts-host-protocol`: versioned stdio JSON-RPC DTOs and framing.
 - `gts-broker`: policy delegation, capability negotiation and idempotency.
