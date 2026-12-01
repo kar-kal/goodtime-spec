@@ -111,6 +111,7 @@ tests are the current evidence for the affected claims.
 | Remote bundle sinks consume all entry variants and retention reads archives through the store port | `remote_bundle_destination_materializes_verifiable_directory_and_archive`; `artifact_retention_reads_archives_through_the_store_port` | PASS |
 | Worker, journal, and audit observability reports are available | `journal_status_reports_durable_entries_and_limits`; `doctor_exposes_runner_health_and_control_warnings`; `audit_report_summarizes_actors_operations_and_artifacts`; `audit_and_journal_commands_export_observability` | PASS |
 | Journal fsync boundaries never replay side effects under process crash | `journal_fsync_fault_matrix_never_replays_side_effects` | PASS |
+| Worker grants require a trusted authority and the registry exposes rotation/revocation | `worker_grant_issuer_must_be_trusted`; `worker_registry_reports_trust_anchors_and_revocation`; `untrusted_authority_fails_worker_grant_verification` | PASS |
 | Authority store crash and I/O faults recover committed state | `real_process_crash_matrix_recovers_committed_state`; `checkpoint_io_faults_never_expose_mixed_state` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 

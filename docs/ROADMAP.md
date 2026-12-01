@@ -195,10 +195,12 @@ destination, and operator-visible worker state.
 Status: passed at the process-crash and fsync-boundary level. Hardware power-loss
 evidence is explicitly out of scope for this gate and remains a revisit trigger.
 
-## Gate 12 — Trust and scale
+## Gate 12 — Trust and scale (in progress)
 
 - Add a principal/worker registry with trust anchors and key rotation/revocation
-  distribution.
+  distribution. (Implemented: derived `WorkerRegistryReport`, trusted grant
+  issuers in kernel and verifier, rotation-window checks, `gts workers`, and an
+  active-grant distribution payload.)
 - Support multi-run/multi-tenant authority state and remote store adapters.
 - Keep local single-run mode as the default.
 - Evaluate hardware-backed keys and platform SSO as optional trust anchors.
