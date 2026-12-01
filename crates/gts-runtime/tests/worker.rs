@@ -1171,3 +1171,122 @@ fn cancel_kills_worker_descendants_in_the_process_group() {
 fn process_exists(pid: i32) -> bool {
     unsafe { libc::kill(pid, 0) == 0 }
 }
+
+#[cfg(unix)]
+#[test]
+fn journal_started_marker_survives_a_worker_crash_and_blocks_replay() {
+    use std::os::unix::fs::PermissionsExt;
+    let workspace = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let journal = state.path().join("journal");
+    let count = workspace.path().join("count");
+    let crash_script = state.path().join("crashing-worker.sh");
+    std::fs::write(
+        &crash_script,
+        format!(
+            "#!/bin/sh\nGTS_WORKER_TEST_CRASH_AFTER_START=1 exec '{}' --journal-dir '{}'\n",
+            env!("CARGO_BIN_EXE_gts-worker"),
+            journal.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&crash_script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let argv = vec![
+        "sh".into(),
+        "-c".into(),
+        format!("printf x >> {}; printf ok", count.display()),
+    ];
+    let first = RemoteTestRunner::new(vec![crash_script.display().to_string()]);
+    let error = first
+        .run_command_with_id(
+            99,
+            &argv,
+            workspace.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("disconnected"), "{error}");
+    assert!(journal.join("99.started").is_file());
+    assert!(
+        !count.exists(),
+        "crashed worker must not execute the command"
+    );
+
+    let second = RemoteTestRunner::new(vec![
+        env!("CARGO_BIN_EXE_gts-worker").into(),
+        "--journal-dir".into(),
+        journal.display().to_string(),
+    ]);
+    let error = second
+        .run_command_with_id(
+            99,
+            &argv,
+            workspace.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("started but no response"),
+        "{error}"
+    );
+    assert!(!count.exists(), "replay must be refused");
+}
+
+#[test]
+fn journal_compaction_removes_orphan_temp_files() {
+    let workspace = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let journal = state.path().join("journal");
+    std::fs::create_dir_all(&journal).unwrap();
+    std::fs::write(journal.join(".99.123.4.tmp"), b"partial").unwrap();
+    let runner = RemoteTestRunner::new(vec![
+        env!("CARGO_BIN_EXE_gts-worker").into(),
+        "--journal-dir".into(),
+        journal.display().to_string(),
+    ]);
+    runner
+        .run_command_with_id(
+            1,
+            &["sh".into(), "-c".into(), "printf clean".into()],
+            workspace.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+    drop(runner);
+    let temp_files = std::fs::read_dir(&journal)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+        .count();
+    assert_eq!(temp_files, 0);
+}
+
+#[test]
+fn journal_expired_markers_are_bounded() {
+    let workspace = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let journal = state.path().join("journal");
+    let runner = RemoteTestRunner::new(vec![
+        env!("CARGO_BIN_EXE_gts-worker").into(),
+        "--journal-dir".into(),
+        journal.display().to_string(),
+        "--journal-max-entries".into(),
+        "1".into(),
+        "--journal-max-expired".into(),
+        "1".into(),
+    ]);
+    for id in 1..=3 {
+        runner
+            .run_command_with_id(
+                id,
+                &["sh".into(), "-c".into(), format!("printf {id}")],
+                workspace.path(),
+                std::time::Duration::from_secs(5),
+            )
+            .unwrap();
+    }
+    drop(runner);
+    assert!(!journal.join("1.expired").exists());
+    assert!(journal.join("2.expired").exists());
+    assert!(journal.join("3.response.json").exists());
+}

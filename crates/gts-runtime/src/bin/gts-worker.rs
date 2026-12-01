@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 const MAX_CACHED_RESPONSES: usize = 1024;
@@ -28,15 +29,22 @@ struct Journal {
     dir: PathBuf,
     max_entries: usize,
     max_bytes: u64,
+    max_expired: usize,
 }
 
 impl Journal {
-    fn open(dir: PathBuf, max_entries: usize, max_bytes: u64) -> Result<Self, String> {
+    fn open(
+        dir: PathBuf,
+        max_entries: usize,
+        max_bytes: u64,
+        max_expired: usize,
+    ) -> Result<Self, String> {
         std::fs::create_dir_all(&dir).map_err(|error| format!("journal dir: {error}"))?;
         let journal = Self {
             dir,
             max_entries: max_entries.max(1),
             max_bytes: max_bytes.max(1),
+            max_expired: max_expired.max(1),
         };
         journal.compact()?;
         Ok(journal)
@@ -46,8 +54,53 @@ impl Journal {
         self.dir.join(format!("{id}.expired"))
     }
 
+    fn response_path(&self, id: u64) -> PathBuf {
+        self.dir.join(format!("{id}.response.json"))
+    }
+
+    fn started_path(&self, id: u64) -> PathBuf {
+        self.dir.join(format!("{id}.started"))
+    }
+
+    fn sync_dir(&self) -> Result<(), String> {
+        sync_directory(&self.dir)
+    }
+
+    fn temp_path(&self, name: &str) -> PathBuf {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        self.dir.join(format!(
+            ".{name}.{}.{}.tmp",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    fn write_atomic(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "journal".into());
+        let temp = self.temp_path(&name);
+        let result = (|| {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp)
+                .map_err(|error| format!("journal temp: {error}"))?;
+            file.write_all(bytes)
+                .and_then(|()| file.sync_all())
+                .map_err(|error| format!("journal write: {error}"))
+        })();
+        if let Err(error) = result {
+            let _ = std::fs::remove_file(&temp);
+            return Err(error);
+        }
+        std::fs::rename(&temp, path).map_err(|error| format!("journal rename: {error}"))?;
+        self.sync_dir()
+    }
+
     fn compact(&self) -> Result<(), String> {
-        let mut responses = Vec::new();
+        let mut entries: Vec<(u64, PathBuf, u64, bool)> = Vec::new();
         let mut total_bytes = 0_u64;
         for entry in
             std::fs::read_dir(&self.dir).map_err(|error| format!("journal scan: {error}"))?
@@ -55,45 +108,81 @@ impl Journal {
             let entry = entry.map_err(|error| format!("journal scan: {error}"))?;
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            let Some(id) = name.strip_suffix(".response.json") else {
+            if name.starts_with('.') && name.ends_with(".tmp") {
+                let _ = std::fs::remove_file(entry.path());
                 continue;
+            }
+            let parsed = if let Some(id) = name.strip_suffix(".response.json") {
+                id.parse::<u64>().ok().map(|id| (id, true))
+            } else {
+                name.strip_suffix(".started")
+                    .and_then(|id| id.parse::<u64>().ok())
+                    .map(|id| (id, false))
             };
-            let Ok(id) = id.parse::<u64>() else {
+            let Some((id, is_response)) = parsed else {
                 continue;
             };
             let metadata = entry
                 .metadata()
                 .map_err(|error| format!("journal metadata: {error}"))?;
             total_bytes += metadata.len();
-            responses.push((id, entry.path(), metadata.len()));
+            entries.push((id, entry.path(), metadata.len(), is_response));
         }
-        let mut count = responses.len();
-        if count <= self.max_entries && total_bytes <= self.max_bytes {
-            return Ok(());
-        }
-        responses.sort_by_key(|(id, _, _)| *id);
-        for (id, path, bytes) in responses {
+        let mut count = entries.len();
+        entries.sort_by_key(|(id, _, _, _)| *id);
+        let mut removed = false;
+        for (id, path, bytes, is_response) in entries {
             if count <= self.max_entries && total_bytes <= self.max_bytes {
                 break;
             }
-            if let Ok(data) = std::fs::read(&path) {
-                if let Ok(entry) = serde_json::from_slice::<JournalEntry>(&data) {
-                    let _ = std::fs::write(self.expired_path(id), entry.payload_sha256);
-                }
-            }
-            let _ = std::fs::remove_file(path);
+            let payload_sha256 = if is_response {
+                let data =
+                    std::fs::read(&path).map_err(|error| format!("journal read: {error}"))?;
+                serde_json::from_slice::<JournalEntry>(&data)
+                    .map_err(|error| format!("journal entry: {error}"))?
+                    .payload_sha256
+            } else {
+                let data =
+                    std::fs::read(&path).map_err(|error| format!("journal read: {error}"))?;
+                String::from_utf8_lossy(&data).trim().to_string()
+            };
+            self.write_atomic(&self.expired_path(id), payload_sha256.as_bytes())?;
+            std::fs::remove_file(&path).map_err(|error| format!("journal remove: {error}"))?;
+            removed = true;
             count = count.saturating_sub(1);
             total_bytes = total_bytes.saturating_sub(bytes);
         }
-        Ok(())
+        if removed {
+            self.sync_dir()?;
+        }
+        self.compact_expired()
     }
 
-    fn response_path(&self, id: u64) -> PathBuf {
-        self.dir.join(format!("{id}.response.json"))
-    }
-
-    fn started_path(&self, id: u64) -> PathBuf {
-        self.dir.join(format!("{id}.started"))
+    fn compact_expired(&self) -> Result<(), String> {
+        let mut expired = Vec::new();
+        for entry in
+            std::fs::read_dir(&self.dir).map_err(|error| format!("journal scan: {error}"))?
+        {
+            let entry = entry.map_err(|error| format!("journal scan: {error}"))?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let Some(id) = name.strip_suffix(".expired") else {
+                continue;
+            };
+            let Ok(id) = id.parse::<u64>() else {
+                continue;
+            };
+            expired.push((id, entry.path()));
+        }
+        if expired.len() <= self.max_expired {
+            return Ok(());
+        }
+        expired.sort_by_key(|(id, _)| *id);
+        let remove = expired.len() - self.max_expired;
+        for (_, path) in expired.into_iter().take(remove) {
+            std::fs::remove_file(path).map_err(|error| format!("journal remove: {error}"))?;
+        }
+        self.sync_dir()
     }
 
     fn lookup(&self, id: u64, payload_sha256: &str) -> Result<Option<WorkerResponse>, String> {
@@ -133,10 +222,13 @@ impl Journal {
             .create_new(true)
             .open(&path)
         {
-            Ok(mut file) => file
-                .write_all(payload_sha256.as_bytes())
-                .and_then(|()| file.sync_all())
-                .map_err(|error| format!("journal started: {error}")),
+            Ok(mut file) => {
+                file.write_all(payload_sha256.as_bytes())
+                    .and_then(|()| file.sync_all())
+                    .map_err(|error| format!("journal started: {error}"))?;
+                drop(file);
+                self.sync_dir()
+            }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 let bytes =
                     std::fs::read(&path).map_err(|error| format!("journal started: {error}"))?;
@@ -162,12 +254,24 @@ impl Journal {
         };
         let bytes =
             serde_json::to_vec(&entry).map_err(|error| format!("journal entry: {error}"))?;
-        let path = self.response_path(id);
-        let temp = self.dir.join(format!(".{id}.{}.tmp", std::process::id()));
-        std::fs::write(&temp, bytes).map_err(|error| format!("journal write: {error}"))?;
-        std::fs::rename(&temp, &path).map_err(|error| format!("journal rename: {error}"))?;
+        self.write_atomic(&self.response_path(id), &bytes)?;
         let _ = std::fs::remove_file(self.started_path(id));
+        self.sync_dir()?;
         let _ = self.compact();
+        Ok(())
+    }
+}
+
+fn sync_directory(path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        std::fs::File::open(path)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|error| format!("journal dir sync: {error}"))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
         Ok(())
     }
 }
@@ -268,6 +372,7 @@ fn journal_from_args() -> Result<Option<Journal>, String> {
     let mut dir = None;
     let mut max_entries = 4096_usize;
     let mut max_bytes = 256_u64 * 1024 * 1024;
+    let mut max_expired = 4096_usize;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--journal-dir" => {
@@ -290,11 +395,24 @@ fn journal_from_args() -> Result<Option<Journal>, String> {
                     .parse()
                     .map_err(|_| "--journal-max-bytes must be an integer".to_string())?;
             }
+            "--journal-max-expired" => {
+                max_expired = args
+                    .next()
+                    .ok_or_else(|| "--journal-max-expired requires a number".to_string())?
+                    .parse()
+                    .map_err(|_| "--journal-max-expired must be an integer".to_string())?;
+            }
             _ => {}
         }
     }
     match dir {
-        Some(dir) => Journal::open(Path::new(&dir).to_path_buf(), max_entries, max_bytes).map(Some),
+        Some(dir) => Journal::open(
+            Path::new(&dir).to_path_buf(),
+            max_entries,
+            max_bytes,
+            max_expired,
+        )
+        .map(Some),
         None => Ok(None),
     }
 }
@@ -460,6 +578,9 @@ fn main() -> ExitCode {
                     return ExitCode::from(1);
                 }
                 continue;
+            }
+            if std::env::var_os("GTS_WORKER_TEST_CRASH_AFTER_START").is_some() {
+                std::process::exit(70);
             }
         }
         let response = match request.request {
