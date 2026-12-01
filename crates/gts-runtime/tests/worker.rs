@@ -1327,3 +1327,92 @@ fn journal_status_reports_durable_entries_and_limits() {
     assert_eq!(status.newest_response_id, Some(2));
     assert_eq!(status.max_entries, 1);
 }
+
+#[cfg(unix)]
+#[test]
+fn journal_fsync_fault_matrix_never_replays_side_effects() {
+    use std::os::unix::fs::PermissionsExt;
+    let cases = [
+        ("before-file-sync", false),
+        ("after-file-sync", false),
+        ("after-rename", true),
+        ("after-dir-sync", true),
+        ("before-started-remove", true),
+        ("after-started-remove", true),
+    ];
+    for (point, cached) in cases {
+        let workspace = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let journal = state.path().join("journal");
+        let count = workspace.path().join("count");
+        let script = state.path().join("fault-worker.sh");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nGTS_JOURNAL_FAULT_POINT={point} exec '{}' --journal-dir '{}'\n",
+                env!("CARGO_BIN_EXE_gts-worker"),
+                journal.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let argv = vec![
+            "sh".into(),
+            "-c".into(),
+            format!("printf x >> {}; printf ok", count.display()),
+        ];
+        let first = RemoteTestRunner::new(vec![script.display().to_string()]);
+        let error = first
+            .run_command_with_id(
+                9,
+                &argv,
+                workspace.path(),
+                std::time::Duration::from_secs(5),
+            )
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("disconnected"),
+            "{point}: {error}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&count).unwrap(),
+            "x",
+            "{point}: first execution"
+        );
+        drop(first);
+
+        let second = RemoteTestRunner::new(vec![
+            env!("CARGO_BIN_EXE_gts-worker").into(),
+            "--journal-dir".into(),
+            journal.display().to_string(),
+        ]);
+        let replay = second.run_command_with_id(
+            9,
+            &argv,
+            workspace.path(),
+            std::time::Duration::from_secs(5),
+        );
+        if cached {
+            let output = replay.unwrap_or_else(|error| panic!("{point}: {error}"));
+            assert_eq!(output.stdout, b"ok", "{point}: cached response");
+        } else {
+            let error = replay.unwrap_err();
+            assert!(
+                error.to_string().contains("started but no response"),
+                "{point}: {error}"
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(&count).unwrap(),
+            "x",
+            "{point}: replay executed twice"
+        );
+        drop(second);
+        let temporary = std::fs::read_dir(&journal)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .count();
+        assert_eq!(temporary, 0, "{point}: temp debris");
+    }
+}

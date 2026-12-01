@@ -119,15 +119,21 @@ impl Journal {
                 .open(&temp)
                 .map_err(|error| format!("journal temp: {error}"))?;
             file.write_all(bytes)
-                .and_then(|()| file.sync_all())
+                .map_err(|error| format!("journal write: {error}"))?;
+            journal_fault("before-file-sync");
+            file.sync_all()
                 .map_err(|error| format!("journal write: {error}"))
         })();
         if let Err(error) = result {
             let _ = std::fs::remove_file(&temp);
             return Err(error);
         }
+        journal_fault("after-file-sync");
         std::fs::rename(&temp, path).map_err(|error| format!("journal rename: {error}"))?;
-        self.sync_dir()
+        journal_fault("after-rename");
+        self.sync_dir()?;
+        journal_fault("after-dir-sync");
+        Ok(())
     }
 
     fn compact(&self) -> Result<(), String> {
@@ -255,10 +261,15 @@ impl Journal {
         {
             Ok(mut file) => {
                 file.write_all(payload_sha256.as_bytes())
-                    .and_then(|()| file.sync_all())
+                    .map_err(|error| format!("journal started: {error}"))?;
+                journal_fault("before-started-sync");
+                file.sync_all()
                     .map_err(|error| format!("journal started: {error}"))?;
                 drop(file);
-                self.sync_dir()
+                journal_fault("after-started-sync");
+                self.sync_dir()?;
+                journal_fault("after-started-dir-sync");
+                Ok(())
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 let bytes =
@@ -286,7 +297,9 @@ impl Journal {
         let bytes =
             serde_json::to_vec(&entry).map_err(|error| format!("journal entry: {error}"))?;
         self.write_atomic(&self.response_path(id), &bytes)?;
+        journal_fault("before-started-remove");
         let _ = std::fs::remove_file(self.started_path(id));
+        journal_fault("after-started-remove");
         self.sync_dir()?;
         let _ = self.compact();
         Ok(())
@@ -349,6 +362,12 @@ pub fn status(config: &JournalConfig) -> Result<JournalStatus, String> {
         max_bytes: config.max_bytes,
         max_expired: config.max_expired,
     })
+}
+
+fn journal_fault(point: &str) {
+    if std::env::var_os("GTS_JOURNAL_FAULT_POINT").as_deref() == Some(std::ffi::OsStr::new(point)) {
+        std::process::exit(2);
+    }
 }
 
 fn sync_directory(path: &Path) -> Result<(), String> {
