@@ -223,7 +223,8 @@ integration are optional follow-ups rather than required gate items.
 - Add a typed runtime command API/SDK and broker worker-management methods.
   (Implemented: `gts_runtime::sdk` with in-process and framed transports,
   `host.workers` capability, and worker enroll/revoke/registry/audit broker
-  commands. CLI sharing and non-local transport security remain.)
+  commands. `gts authority create/list` exposes multi-run management. Full CLI
+  command-layer sharing and non-local transport security remain.)
 - Complete Windows runtime CI, reproducible-build measurement, and dependency
   advisory handling.
 - Write the threat model, operations guide, and ADR consolidation.
