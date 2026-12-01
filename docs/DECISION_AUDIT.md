@@ -71,6 +71,8 @@ tests are the current evidence for the affected claims.
 | Stateless HMAC secrets are redacted from debug output | `stateless_authority_debug_output_redacts_secrets` | PASS |
 | Plugin-host frames are bounded before allocation | `oversized_frame_is_rejected_before_unbounded_allocation` | PASS |
 | Backups are unique and symlinked trash is ignored | `backup_paths_are_unique_for_repeated_migrations`; `trash_cleanup_does_not_follow_symlinked_gc_entries` | PASS |
+| Exemption reason/owner appear in the proof report | `docs_report_and_next_share_current_assessment` | PASS |
+| Legacy semantic events without exemption details keep their hash | `legacy_semantic_events_without_exemption_details_remain_hash_compatible` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.
 
@@ -80,6 +82,7 @@ See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.
 |---|---|---|
 | Durable grants rely on local `.goodtime/grants.json` | CLI and `plugin-host` now share durable grants; `StatelessCapabilityAuthority` (HMAC-SHA256) remains library-only for remote runners | wire `StatelessCapabilityAuthority` into remote execution backends |
 | Legacy snapshot evidence without a stored artifact | Old `SnapshotAttested` events may require re-attestation before their bundles can verify | explicit artifact backfill or a documented re-attestation path |
+| Local event-log header `run_id` is not hash-bound | A writer with local access can relabel the header and graph consistently; exported bundles bind run identity, but the live log does not | schema v3 migration that includes `run_id` in the event hash and validates legacy chains |
 | Policy changes and reinclude/trash/key hygiene | `PolicyChanged` events, broad-reinclude/trash warnings, `cleanup_artifact_trash`, and local `.goodtime/revoked_keys.json` are implemented; hardware-backed signing and remote key distribution remain external | hardware-backed signing or remote key distribution if required |
 | Crash and checkpoint-fault testing cover process exit and synchronous I/O errors, not power loss | Filesystem durability under sudden power loss remains uncertain | power-loss fault injection |
 | Archive verification streams workspace hashes without extracting workspace trees | Workspace files are hashed in stream; only `.goodtime/artifacts/` evidence files are staged for `assess_with_tree` | purely in-memory `ArtifactStore` if artifact-only staging is ever eliminated |

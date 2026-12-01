@@ -29,7 +29,9 @@ R16 red. `no_tests` and `other` cannot be reviewed away. Reviews are append-only
 events bound to provider, mutant, tree digest, reason, and reviewer. A stale
 provider or unknown mutant rejects review.
 
-Docs runs require an owner/reason exemption bound to the current tree.
+Docs runs require an owner/reason exemption bound to the current tree. The
+exemption event records the reason and owner, and `gts report --proof` exposes
+them as first-class audit entries.
 
 Research and Operation runs can attest an external snapshot. The snapshot bytes
 are stored in the content-addressed artifact store, so exported bundles can

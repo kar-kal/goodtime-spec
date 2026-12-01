@@ -43,6 +43,13 @@ data is rejected. Artifact files are streamed through the writer while their
 SHA-256 is checked. The archive is only a transport container; all manifest,
 Merkle, event, artifact, delivery, and signature checks still run.
 
+## Federated bundle digests
+
+`FederatedAttested` records a bundle digest and a manifest digest. For `.tar.gz`
+inputs the bundle digest is the archive byte hash; a directory bundle has no
+single byte stream, so its bundle digest is the verified canonical manifest
+hash. `manifest_sha256` is always the canonical manifest hash.
+
 ## Independent verification
 
 `gts verify-bundle dist/proof` validates the manifest, state hashes, event chain,

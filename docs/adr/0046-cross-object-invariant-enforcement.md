@@ -50,8 +50,9 @@ were cross-object invariants, not missing happy-path coverage.
 7. Hardening follow-ups: redact stateless HMAC key material from `Debug`,
    lock and prune the durable grant registry, bound plugin-host frame reads,
    drain adapter stderr, ignore symlinked trash entries, make backup paths
-   unique, and recheck the workspace tree inside the delivery/review commit
-   while the store lock is held.
+   unique, recheck the workspace tree inside the delivery/review commit while
+   the store lock is held, and carry exemption reason/owner into the proof
+   report.
 
 ## Assumptions
 
@@ -93,6 +94,8 @@ were cross-object invariants, not missing happy-path coverage.
 | V-10 | Stateless HMAC secrets are not exposed by `Debug` | Unit test | `stateless_authority_debug_output_redacts_secrets` | PASS |
 | V-11 | Oversized plugin-host frames fail before unbounded allocation | CLI integration test | `oversized_frame_is_rejected_before_unbounded_allocation` | PASS |
 | V-12 | Repeated backups and symlinked trash entries are safe | Store and app tests | `backup_paths_are_unique_for_repeated_migrations`; `trash_cleanup_does_not_follow_symlinked_gc_entries` | PASS |
+| V-13 | Exemption reason/owner are available in the proof report | Integration test | `docs_report_and_next_share_current_assessment` | PASS |
+| V-14 | Legacy semantic events without exemption details keep their hash | Unit test | `legacy_semantic_events_without_exemption_details_remain_hash_compatible` | PASS |
 
 ## Revisit triggers
 
