@@ -217,12 +217,14 @@ impl StorePort for MemoryStore {
         Err(StoreError::Io("memory store cannot archive".into()))
     }
 
-    fn paths(&self) -> (PathBuf, PathBuf, PathBuf) {
-        (
-            PathBuf::from("memory/run.nexus"),
-            PathBuf::from("memory/events.ndjson"),
-            PathBuf::from("memory/journal"),
-        )
+    fn read_run(&self) -> Result<String, StoreError> {
+        let snapshot = self.load()?;
+        gts_nexus::serialize(&snapshot.graph).map_err(StoreError::from)
+    }
+
+    fn read_events(&self) -> Result<String, StoreError> {
+        let snapshot = self.load()?;
+        gts_store::serialize_events(&snapshot.events)
     }
 }
 
@@ -392,6 +394,7 @@ fn bundle_export_reads_workspace_and_artifacts_through_ports() {
     std::fs::create_dir_all(&workspace_root).unwrap();
     std::fs::write(workspace_root.join("GUIDE.md"), "# Guide\n").unwrap();
     let app = App::open(&workspace_root)
+        .with_store(Arc::new(MemoryStore::default()))
         .with_artifacts(artifacts.clone())
         .with_workspace(workspace.clone());
     let meta = actor(ActorRole::Meta, "meta-1");

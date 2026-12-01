@@ -26,11 +26,8 @@ impl App {
         std::fs::create_dir_all(&dest).map_err(|error| AppError::Io(error.to_string()))?;
         let snapshot = self.snapshot()?;
         let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
-        let (run_path, events_path, _) = self.store.paths();
-        let run_text =
-            std::fs::read_to_string(&run_path).map_err(|error| AppError::Io(error.to_string()))?;
-        let events_text = std::fs::read_to_string(&events_path)
-            .map_err(|error| AppError::Io(error.to_string()))?;
+        let run_text = self.store.read_run()?;
+        let events_text = self.store.read_events()?;
         let (entries, manifest) = self.bundle_entries(&snapshot, &tree, &run_text, &events_text)?;
         for entry in &entries {
             let target = safe_join(&dest, &entry.path)?;
@@ -86,11 +83,8 @@ impl App {
         }
         let snapshot = self.snapshot()?;
         let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
-        let (run_path, events_path, _) = self.store.paths();
-        let run_text =
-            std::fs::read_to_string(&run_path).map_err(|error| AppError::Io(error.to_string()))?;
-        let events_text = std::fs::read_to_string(&events_path)
-            .map_err(|error| AppError::Io(error.to_string()))?;
+        let run_text = self.store.read_run()?;
+        let events_text = self.store.read_events()?;
         let (entries, manifest) = self.bundle_entries(&snapshot, &tree, &run_text, &events_text)?;
         let archive_bytes =
             bundle_archive::write_archive(&dest, &entries, false).map_err(AppError::Io)?;

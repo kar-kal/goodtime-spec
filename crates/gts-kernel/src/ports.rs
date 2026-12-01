@@ -40,7 +40,9 @@ pub trait StorePort: Send + Sync {
 
     fn archive(&self, run_id: &str, run: &str, events: &str) -> Result<PathBuf, StoreError>;
 
-    fn paths(&self) -> (PathBuf, PathBuf, PathBuf);
+    fn read_run(&self) -> Result<String, StoreError>;
+
+    fn read_events(&self) -> Result<String, StoreError>;
 }
 
 pub struct FileStore {
@@ -96,8 +98,14 @@ impl StorePort for FileStore {
         self.inner.archive(run_id, run, events)
     }
 
-    fn paths(&self) -> (PathBuf, PathBuf, PathBuf) {
-        self.inner.paths()
+    fn read_run(&self) -> Result<String, StoreError> {
+        let (run, _, _) = self.inner.paths();
+        std::fs::read_to_string(run).map_err(|error| StoreError::Io(error.to_string()))
+    }
+
+    fn read_events(&self) -> Result<String, StoreError> {
+        let (_, events, _) = self.inner.paths();
+        std::fs::read_to_string(events).map_err(|error| StoreError::Io(error.to_string()))
     }
 }
 
