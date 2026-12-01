@@ -4,9 +4,10 @@ use super::*;
 use chrono::{SecondsFormat, Utc};
 use ed25519_dalek::SigningKey;
 use gts_identity::{
-    AuthorityRotation, WorkLease, WorkLeaseClaim, WorkLeaseExecution, generate_keys,
-    sign_authority_rotation, sign_work_lease, signing_key_from_pem, verify_authority_rotation,
-    verify_work_lease, verify_work_lease_use, verifying_key_from_pem,
+    AuthorityRotation, WorkLease, WorkLeaseClaim, WorkLeaseExecution, WorkerGrant,
+    WorkerGrantClaim, generate_keys, sign_authority_rotation, sign_work_lease, sign_worker_grant,
+    signing_key_from_pem, verify_authority_rotation, verify_work_lease, verify_work_lease_use,
+    verify_worker_grant, verifying_key_from_pem,
 };
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -141,6 +142,124 @@ impl App {
                 Err(error)
             }
         }
+    }
+
+    pub fn enroll_worker(
+        &self,
+        actor: &ActorIdentity,
+        principal: &str,
+        worker_public_key: &str,
+        ttl_seconds: i64,
+    ) -> Result<(WorkerGrant, Event), AppError> {
+        authorize(actor, Action::EnrollWorker)?;
+        if principal.trim().is_empty() {
+            return Err(reject("worker principal must not be empty"));
+        }
+        verifying_key_from_pem(worker_public_key)?;
+        if ttl_seconds <= 0 || ttl_seconds > MAX_LEASE_TTL_SECS {
+            return Err(reject(
+                "worker grant ttl must be between 1 second and 30 days",
+            ));
+        }
+        let snapshot = self.snapshot()?;
+        let workflow = project(&snapshot.graph, &snapshot.events)?;
+        ensure_active(&workflow)?;
+        let issued = chrono::DateTime::parse_from_rfc3339(&self.clock.now())
+            .map_err(|error| reject(format!("clock returned an invalid timestamp: {error}")))?
+            .with_timezone(&Utc);
+        let expires = issued + chrono::Duration::seconds(ttl_seconds);
+        let issued_at = issued.to_rfc3339_opts(SecondsFormat::Secs, true);
+        let expires_at = expires.to_rfc3339_opts(SecondsFormat::Secs, true);
+        let mut nonce = [0_u8; 16];
+        getrandom::getrandom(&mut nonce)
+            .map_err(|error| reject(format!("worker grant entropy: {error}")))?;
+        let grant_id = format!("worker-{}", &gts_model::sha256_hex(&nonce)[..16]);
+        let claim = WorkerGrantClaim {
+            grant_id,
+            principal: principal.into(),
+            worker_public_key: worker_public_key.into(),
+            issued_at,
+            expires_at,
+            issuer: "local-authority".into(),
+        };
+        let signing = self.load_or_create_authority_key()?;
+        self.assert_authority_current(&snapshot.events, &snapshot.graph.run.id, &signing)?;
+        let grant = sign_worker_grant(&signing, claim)?;
+        let event = self.append(
+            actor,
+            EventBody::WorkerEnrolled {
+                grant: grant.clone(),
+            },
+            false,
+        )?;
+        Ok((grant, event))
+    }
+
+    pub fn revoke_worker(
+        &self,
+        actor: &ActorIdentity,
+        grant_id: &str,
+        reason: &str,
+    ) -> Result<Event, AppError> {
+        authorize(actor, Action::RevokeWorker)?;
+        if reason.trim().is_empty() {
+            return Err(reject("worker revocation requires a reason"));
+        }
+        let snapshot = self.snapshot()?;
+        let workflow = project(&snapshot.graph, &snapshot.events)?;
+        ensure_active(&workflow)?;
+        let exists = snapshot.events.events.iter().any(|event| {
+            matches!(
+                &event.body,
+                EventBody::WorkerEnrolled { grant } if grant.claim.grant_id == grant_id
+            )
+        });
+        if !exists {
+            return Err(reject(format!("unknown worker grant {grant_id}")));
+        }
+        if let Some(event) = snapshot.events.events.iter().find(|event| {
+            matches!(
+                &event.body,
+                EventBody::WorkerRevoked { grant_id: seen, .. } if seen == grant_id
+            )
+        }) {
+            return match &event.body {
+                EventBody::WorkerRevoked {
+                    reason: seen_reason,
+                    ..
+                } if seen_reason == reason => Ok(event.clone()),
+                EventBody::WorkerRevoked { .. } => Err(reject(
+                    "worker grant was already revoked with a different reason",
+                )),
+                _ => unreachable!("matched worker revocation"),
+            };
+        }
+        self.append(
+            actor,
+            EventBody::WorkerRevoked {
+                grant_id: grant_id.into(),
+                reason: reason.into(),
+            },
+            false,
+        )
+    }
+
+    pub fn worker_grants(&self) -> Result<Vec<WorkerGrant>, AppError> {
+        let snapshot = self.snapshot()?;
+        let mut grants: BTreeMap<String, WorkerGrant> = BTreeMap::new();
+        for event in &snapshot.events.events {
+            match &event.body {
+                EventBody::WorkerEnrolled { grant } => {
+                    verify_worker_grant(grant)?;
+                    grants.insert(grant.claim.grant_id.clone(), grant.clone());
+                }
+                EventBody::WorkerRevoked { grant_id, .. } => {
+                    grants.remove(grant_id);
+                }
+                _ => {}
+            }
+        }
+        Ok(grants.into_values().collect())
     }
 
     pub fn revoke_work_lease(

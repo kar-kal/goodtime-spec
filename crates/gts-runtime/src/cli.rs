@@ -179,6 +179,10 @@ enum Command {
         #[command(subcommand)]
         command: LeaseCommand,
     },
+    Worker {
+        #[command(subcommand)]
+        command: WorkerCommand,
+    },
     Produce {
         node: String,
         #[command(flatten)]
@@ -594,6 +598,30 @@ enum SemanticCommand {
 }
 
 #[derive(Debug, Subcommand)]
+enum WorkerCommand {
+    Enroll {
+        #[arg(long)]
+        principal: String,
+        #[arg(long = "worker-key")]
+        worker_key: std::path::PathBuf,
+        #[arg(long = "ttl-seconds", default_value = "86400")]
+        ttl_seconds: i64,
+        #[arg(long)]
+        out: std::path::PathBuf,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+    Revoke {
+        #[arg(long)]
+        grant: std::path::PathBuf,
+        #[arg(long)]
+        reason: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum LeaseCommand {
     Rotate {
         #[command(flatten)]
@@ -819,6 +847,12 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 message: format!("{}: {error}", path.display()),
             })?;
             runner = runner.with_worker_key_pem(&pem).map_err(|error| CliError {
+                code: 1,
+                message: error.to_string(),
+            })?;
+        }
+        for grant in app.worker_grants().map_err(map_app)? {
+            runner = runner.with_worker_grant(grant).map_err(|error| CliError {
                 code: 1,
                 message: error.to_string(),
             })?;
@@ -1359,6 +1393,53 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
             .map_err(map_app)?;
             emit_event(cli, event)?
         }
+        Command::Worker { command } => match command {
+            WorkerCommand::Enroll {
+                principal,
+                worker_key,
+                ttl_seconds,
+                out,
+                actor,
+            } => {
+                let worker_public_key =
+                    std::fs::read_to_string(worker_key).map_err(|error| CliError {
+                        code: 1,
+                        message: format!("{}: {error}", worker_key.display()),
+                    })?;
+                let (grant, _) = app
+                    .enroll_worker(
+                        &actor.identity(),
+                        principal,
+                        &worker_public_key,
+                        *ttl_seconds,
+                    )
+                    .map_err(map_app)?;
+                write_json_new(out, &grant)?;
+                if cli.json {
+                    emit(
+                        true,
+                        &serde_json::json!({
+                            "grant_id": grant.claim.grant_id,
+                            "principal": grant.claim.principal,
+                            "path": out.display().to_string(),
+                        }),
+                    )?;
+                } else {
+                    println!("{}", out.display());
+                }
+            }
+            WorkerCommand::Revoke {
+                grant,
+                reason,
+                actor,
+            } => {
+                let grant: gts_app::WorkerGrant = read_json(grant)?;
+                let event = app
+                    .revoke_worker(&actor.identity(), &grant.claim.grant_id, reason)
+                    .map_err(map_app)?;
+                emit_event(cli, event)?;
+            }
+        },
         Command::Lease { command } => match command {
             LeaseCommand::Rotate { actor } => {
                 let event = app

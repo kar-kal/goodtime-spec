@@ -39,6 +39,8 @@ pub enum Action {
     IssueLease,
     RevokeLease,
     RotateAuthorityKey,
+    EnrollWorker,
+    RevokeWorker,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,6 +124,8 @@ pub fn authorize(
         Action::IssueLease
         | Action::RevokeLease
         | Action::RotateAuthorityKey
+        | Action::EnrollWorker
+        | Action::RevokeWorker
         | Action::Escalate
         | Action::ResolveEscalation
         | Action::RevisePlan

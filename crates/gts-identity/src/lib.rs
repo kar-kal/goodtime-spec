@@ -13,6 +13,7 @@ pub const REVIEW_ATTESTATION_SCHEMA: &str = "goodtime-spec/review-attestation/v1
 pub const WORK_LEASE_SCHEMA: &str = "goodtime-spec/work-lease/v1";
 pub const WORK_LEASE_USE_SCHEMA: &str = "goodtime-spec/work-lease-use/v1";
 pub const AUTHORITY_ROTATION_SCHEMA: &str = "goodtime-spec/authority-rotation/v1";
+pub const WORKER_GRANT_SCHEMA: &str = "goodtime-spec/worker-grant/v1";
 
 #[derive(Debug, thiserror::Error)]
 pub enum IdentityError {
@@ -285,6 +286,105 @@ pub fn verify_authority_rotation(rotation: &AuthorityRotation) -> Result<(), Ide
         &rotation.signature,
         "authority rotation",
     )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerGrantClaim {
+    pub grant_id: String,
+    pub principal: String,
+    pub worker_public_key: String,
+    pub issued_at: String,
+    pub expires_at: String,
+    pub issuer: String,
+}
+
+impl WorkerGrantClaim {
+    pub fn validate(&self) -> Result<(), IdentityError> {
+        if self.grant_id.trim().is_empty()
+            || self.principal.trim().is_empty()
+            || self.issuer.trim().is_empty()
+        {
+            return Err(IdentityError::Invalid(
+                "worker grant fields must not be empty".into(),
+            ));
+        }
+        verifying_key_from_pem(&self.worker_public_key)?;
+        let issued = parse_time(&self.issued_at)?;
+        let expires = parse_time(&self.expires_at)?;
+        if expires <= issued {
+            return Err(IdentityError::Invalid(
+                "worker grant expires_at must be after issued_at".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn assert_active_at(&self, at: &str) -> Result<(), IdentityError> {
+        let at = parse_time(at)?;
+        let issued = parse_time(&self.issued_at)?;
+        let expires = parse_time(&self.expires_at)?;
+        if at < issued || at > expires {
+            return Err(IdentityError::Invalid(
+                "worker grant is not active at the requested time".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerGrant {
+    pub schema: String,
+    pub claim: WorkerGrantClaim,
+    pub issuer_public_key: String,
+    pub signature: String,
+}
+
+#[derive(Serialize)]
+struct SignedWorkerGrant<'a> {
+    schema: &'a str,
+    claim: &'a WorkerGrantClaim,
+    issuer_public_key: &'a str,
+}
+
+pub fn sign_worker_grant(
+    issuer_key: &SigningKey,
+    claim: WorkerGrantClaim,
+) -> Result<WorkerGrant, IdentityError> {
+    claim.validate()?;
+    let issuer_public_key = public_key_pem(&issuer_key.verifying_key())?;
+    let signed = SignedWorkerGrant {
+        schema: WORKER_GRANT_SCHEMA,
+        claim: &claim,
+        issuer_public_key: &issuer_public_key,
+    };
+    let payload =
+        serde_json::to_vec(&signed).map_err(|error| IdentityError::Encoding(error.to_string()))?;
+    let signature = issuer_key.sign(&payload);
+    Ok(WorkerGrant {
+        schema: WORKER_GRANT_SCHEMA.into(),
+        claim,
+        issuer_public_key,
+        signature: hex_encode(&signature.to_bytes()),
+    })
+}
+
+pub fn verify_worker_grant(grant: &WorkerGrant) -> Result<(), IdentityError> {
+    if grant.schema != WORKER_GRANT_SCHEMA {
+        return Err(IdentityError::Invalid(
+            "unsupported worker grant schema".into(),
+        ));
+    }
+    grant.claim.validate()?;
+    let verifying = verifying_key_from_pem(&grant.issuer_public_key)?;
+    let signed = SignedWorkerGrant {
+        schema: WORKER_GRANT_SCHEMA,
+        claim: &grant.claim,
+        issuer_public_key: &grant.issuer_public_key,
+    };
+    let payload =
+        serde_json::to_vec(&signed).map_err(|error| IdentityError::Encoding(error.to_string()))?;
+    verify_signature(&verifying, &payload, &grant.signature, "worker grant")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -742,6 +842,36 @@ mod tests {
             .is_err()
         );
         assert!(verify_authority_rotation(&rotation).is_ok());
+    }
+
+    #[test]
+    fn worker_grant_binds_principal_key_and_expiry() {
+        let issuer = generate_keys().unwrap();
+        let worker = generate_keys().unwrap();
+        let issuer_key = signing_key_from_pem(&issuer.private_pem).unwrap();
+        let claim = WorkerGrantClaim {
+            grant_id: "grant-1".into(),
+            principal: "worker@example".into(),
+            worker_public_key: worker.public_pem.clone(),
+            issued_at: "2026-12-01T00:00:00Z".into(),
+            expires_at: "2026-12-02T00:00:00Z".into(),
+            issuer: "authority@example".into(),
+        };
+        let grant = sign_worker_grant(&issuer_key, claim).unwrap();
+        verify_worker_grant(&grant).unwrap();
+        grant
+            .claim
+            .assert_active_at("2026-12-01T12:00:00Z")
+            .unwrap();
+        assert!(
+            grant
+                .claim
+                .assert_active_at("2026-12-03T00:00:00Z")
+                .is_err()
+        );
+        let mut tampered = grant.clone();
+        tampered.claim.worker_public_key = generate_keys().unwrap().public_pem;
+        assert!(verify_worker_grant(&tampered).is_err());
     }
 
     #[test]

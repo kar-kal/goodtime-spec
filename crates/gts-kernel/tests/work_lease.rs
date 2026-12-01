@@ -401,3 +401,25 @@ fn authority_rotation_preserves_old_leases_and_rejects_reissue_after_rotation() 
     let error = app.rotate_authority_key(&object).unwrap_err();
     assert!(error.to_string().contains("rotateauthoritykey"), "{error}");
 }
+
+#[test]
+fn worker_grants_are_enrolled_and_revoked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, meta, object) = strict_app(dir.path());
+    let worker = gts_identity::generate_keys().unwrap();
+    let (grant, _) = app
+        .enroll_worker(&meta, "worker@example", &worker.public_pem, 3600)
+        .unwrap();
+    assert_eq!(app.worker_grants().unwrap().len(), 1);
+    let error = app
+        .enroll_worker(&object, "other@example", &worker.public_pem, 3600)
+        .unwrap_err();
+    assert!(error.to_string().contains("enrollworker"), "{error}");
+    app.revoke_worker(&meta, &grant.claim.grant_id, "retired")
+        .unwrap();
+    assert!(app.worker_grants().unwrap().is_empty());
+    let error = app
+        .revoke_worker(&meta, &grant.claim.grant_id, "different")
+        .unwrap_err();
+    assert!(error.to_string().contains("different reason"), "{error}");
+}

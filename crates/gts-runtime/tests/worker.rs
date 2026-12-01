@@ -563,3 +563,38 @@ fn signed_worker_rejects_an_untrusted_response_key() {
         "unexpected error: {error}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn signed_worker_accepts_an_enrolled_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let authority = gts_identity::generate_keys().unwrap();
+    let worker = gts_identity::generate_keys().unwrap();
+    let script = signed_worker(dir.path(), &authority.public_pem, &worker.private_pem);
+    let authority_key = gts_identity::signing_key_from_pem(&authority.private_pem).unwrap();
+    let grant = gts_identity::sign_worker_grant(
+        &authority_key,
+        gts_identity::WorkerGrantClaim {
+            grant_id: "grant-runtime".into(),
+            principal: "worker@example".into(),
+            worker_public_key: worker.public_pem.clone(),
+            issued_at: "2026-12-01T00:00:00Z".into(),
+            expires_at: "2099-12-01T00:00:00Z".into(),
+            issuer: "authority@example".into(),
+        },
+    )
+    .unwrap();
+    let runner = RemoteTestRunner::new(vec![script.display().to_string()])
+        .with_authority_key_pem(&authority.private_pem)
+        .unwrap()
+        .with_worker_grant(grant)
+        .unwrap();
+    let output = runner
+        .run_command(
+            &["sh".into(), "-c".into(), "printf granted".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+    assert_eq!(output.stdout, b"granted");
+}

@@ -6,7 +6,9 @@ mod diagnostics;
 pub use diagnostics::{
     ProofEffectEntry, ProofExemptionEntry, ProofNodeEntry, ProofReport, ProofRequirementEntry,
 };
-pub use gts_identity::{ReviewAttestation, WorkLease, WorkLeaseExecution, WorkLeaseUse};
+pub use gts_identity::{
+    ReviewAttestation, WorkLease, WorkLeaseExecution, WorkLeaseUse, WorkerGrant,
+};
 pub use gts_verify::BundleVerification;
 pub use lease::WorkLeaseRequest;
 pub use ports::{

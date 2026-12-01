@@ -2,7 +2,9 @@
 
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use gts_evidence::{CommandOutput, EvidenceError};
-use gts_identity::{IdentityError, public_key_pem, verifying_key_from_pem};
+use gts_identity::{
+    IdentityError, WorkerGrant, public_key_pem, verify_worker_grant, verifying_key_from_pem,
+};
 use gts_kernel::TestRunner;
 use gts_model::{ObservationData, RunGraph};
 use serde::{Deserialize, Serialize};
@@ -472,6 +474,14 @@ impl RemoteTestRunner {
 
     pub fn with_worker_key_pem(mut self, pem: &str) -> Result<Self, IdentityError> {
         self.worker_keys.push(verifying_key_from_pem(pem)?);
+        Ok(self)
+    }
+
+    pub fn with_worker_grant(mut self, grant: WorkerGrant) -> Result<Self, IdentityError> {
+        verify_worker_grant(&grant)?;
+        grant.claim.assert_active_at(&gts_model::now())?;
+        self.worker_keys
+            .push(verifying_key_from_pem(&grant.claim.worker_public_key)?);
         Ok(self)
     }
 

@@ -97,6 +97,7 @@ tests are the current evidence for the affected claims.
 | Worker replay survives restart and transport retries are safe | `remote_worker_replays_from_a_durable_journal_after_restart`; `remote_worker_retries_transport_failures_with_the_same_id` | PASS |
 | Worker journal is bounded and worker requests require a token | `journal_compaction_expires_old_ids_instead_of_reexecuting`; `remote_worker_accepts_a_matching_auth_token`; `remote_worker_rejects_missing_auth_token` | PASS |
 | Worker requests and responses carry principal signatures | `signed_worker_verifies_authority_and_response_keys`; `signed_worker_rejects_an_untrusted_authority`; `signed_worker_rejects_an_untrusted_response_key` | PASS |
+| Worker trust has an auditable enrollment and revocation lifecycle | `worker_grant_binds_principal_key_and_expiry`; `worker_grants_are_enrolled_and_revoked`; `signed_worker_accepts_an_enrolled_grant` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.

@@ -293,6 +293,13 @@ pub enum EventBody {
     AuthorityKeyRotated {
         rotation: gts_identity::AuthorityRotation,
     },
+    WorkerEnrolled {
+        grant: gts_identity::WorkerGrant,
+    },
+    WorkerRevoked {
+        grant_id: String,
+        reason: String,
+    },
     Review {
         node: String,
         round: u32,

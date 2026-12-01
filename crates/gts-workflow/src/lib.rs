@@ -321,6 +321,8 @@ pub fn project(
             | EventBody::WorktreeConflictResolved { .. }
             | EventBody::WorkLeaseRevoked { .. }
             | EventBody::AuthorityKeyRotated { .. }
+            | EventBody::WorkerEnrolled { .. }
+            | EventBody::WorkerRevoked { .. }
             | EventBody::PolicyChanged { .. } => {}
         }
     }

@@ -39,8 +39,8 @@
 - `gts-runtime`: CLI dispatch, plugin-host framing, broker composition, remote
   pooled persistent test/command worker protocol with bounded responses,
   per-request cancellation, durable bounded idempotent replay, transport retries,
-  worker token authentication, signed authority/worker identity, and runtime
-  services.
+  worker token authentication, signed authority/worker identity, enrollment and
+  revocation grants, and runtime services.
 - `gts-cli`: thin binary entry point into the runtime.
 
 ## Truth model
