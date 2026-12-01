@@ -21,8 +21,8 @@ use gts_capability::{
     CapabilityReservation, authorize,
 };
 use gts_evidence::{
-    CheckReport, RuleVerdict, argv_for, assess, assess_with_tree, capture_tree_scoped, file_hash,
-    read_evidence_artifact, run_command, run_test,
+    CheckReport, RuleVerdict, argv_for, assess, assess_with_tree, capture_bundle_tree,
+    capture_tree_scoped, file_hash, read_evidence_artifact, run_command, run_test,
 };
 use gts_model::{
     ActorIdentity, DeliveryDefinition, Event, EventBody, EventLog, EvidenceScope, EvidenceStrength,

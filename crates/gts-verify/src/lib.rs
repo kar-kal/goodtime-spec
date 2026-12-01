@@ -151,7 +151,7 @@ impl Verifier {
         }
 
         let workspace = bundle.join("workspace");
-        let tree = gts_evidence::capture_tree_scoped(&workspace, &graph.scope)?;
+        let tree = gts_evidence::capture_bundle_tree(&workspace, &graph.scope)?;
         if tree.files != manifest.files {
             problems.push("workspace file set mismatch".into());
         }

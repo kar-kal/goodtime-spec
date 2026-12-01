@@ -74,6 +74,22 @@ fn directory_bundle_verifies_without_runtime_state() {
 }
 
 #[test]
+fn bundle_inside_a_git_repo_verifies_with_the_non_git_walk() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let status = Command::new("git").arg("init").arg(root).status().unwrap();
+    assert!(status.success());
+    let app = delivered(root);
+    let output = root.join("dist/proof");
+    app.export_bundle(&output).unwrap();
+
+    let report = gts_verify::Verifier::new(root)
+        .verify(&output, None)
+        .unwrap();
+    assert!(report.ok, "{report:?}");
+}
+
+#[test]
 fn tampered_workspace_fails() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

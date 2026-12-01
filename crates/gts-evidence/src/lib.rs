@@ -138,12 +138,28 @@ pub fn capture_tree_scoped(
     root: &Path,
     scope: &EvidenceScope,
 ) -> Result<TreeSnapshot, EvidenceError> {
+    capture_tree_scoped_with_git(root, scope, true)
+}
+
+/// Capture a bundle workspace without consulting an enclosing git repository.
+pub fn capture_bundle_tree(
+    root: &Path,
+    scope: &EvidenceScope,
+) -> Result<TreeSnapshot, EvidenceError> {
+    capture_tree_scoped_with_git(root, scope, false)
+}
+
+fn capture_tree_scoped_with_git(
+    root: &Path,
+    scope: &EvidenceScope,
+    use_git: bool,
+) -> Result<TreeSnapshot, EvidenceError> {
     let matcher = ScopeMatcher::new(scope)?;
     let root = root
         .canonicalize()
         .map_err(|error| EvidenceError::Io(error.to_string()))?;
     let mut paths = BTreeSet::new();
-    let in_git = git(&root, &["rev-parse", "--is-inside-work-tree"]).is_some();
+    let in_git = use_git && git(&root, &["rev-parse", "--is-inside-work-tree"]).is_some();
     if in_git {
         if let Some(output) = git(
             &root,
@@ -187,8 +203,12 @@ pub fn capture_tree_scoped(
             files.insert(rel, hash);
         }
     }
-    let commit = git(&root, &["rev-parse", "--verify", "HEAD"])
-        .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string());
+    let commit = use_git
+        .then(|| {
+            git(&root, &["rev-parse", "--verify", "HEAD"])
+                .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string())
+        })
+        .flatten();
     let mut snapshot = tree_snapshot_from_files(files, scope)?;
     snapshot.commit = commit;
     Ok(snapshot)

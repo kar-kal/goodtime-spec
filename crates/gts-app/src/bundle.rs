@@ -752,7 +752,7 @@ impl App {
             problems.push("event head mismatch".into());
         }
         let workspace = bundle.join("workspace");
-        let tree = match capture_tree_scoped(&workspace, &graph.scope) {
+        let tree = match capture_bundle_tree(&workspace, &graph.scope) {
             Ok(tree) => tree,
             Err(error) => {
                 problems.push(format!("tree reconstruction failed: {error}"));
