@@ -10,8 +10,13 @@ name = "gts_runtime"
 path = "src/lib.rs"
 
 [dependencies]
+clap.workspace = true
+gts-app = { path = "../gts-app" }
 gts-broker = { path = "../gts-broker" }
+gts-evidence = { path = "../gts-evidence" }
 gts-host-protocol = { path = "../gts-host-protocol" }
 gts-kernel = { path = "../gts-kernel" }
+gts-model = { path = "../gts-model" }
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

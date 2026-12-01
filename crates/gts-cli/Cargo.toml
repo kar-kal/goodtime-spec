@@ -10,18 +10,14 @@ name = "gts"
 path = "src/main.rs"
 
 [dependencies]
-gts-app = { path = "../gts-app" }
-gts-evidence = { path = "../gts-evidence" }
-gts-model = { path = "../gts-model" }
 gts-runtime = { path = "../gts-runtime" }
-anyhow.workspace = true
-clap.workspace = true
-serde.workspace = true
-serde_json.workspace = true
 
 [dev-dependencies]
 ed25519-dalek.workspace = true
+gts-app = { path = "../gts-app" }
 gts-host-protocol = { path = "../gts-host-protocol" }
 gts-identity = { path = "../gts-identity" }
+gts-model = { path = "../gts-model" }
 pkcs8.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true

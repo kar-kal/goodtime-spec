@@ -88,9 +88,14 @@ fn runtime_facade_depends_on_the_kernel_and_policy_does_not_depend_on_the_facade
 #[test]
 fn cli_delegates_plugin_host_composition_to_the_runtime() {
     let cli = fs::read_to_string(root().join("crates/gts-cli/Cargo.toml")).unwrap();
-    assert!(cli.contains("gts-runtime"));
+    let binary_deps = cli.split("[dev-dependencies]").next().unwrap();
+    assert!(binary_deps.contains("gts-runtime"));
+    assert!(!binary_deps.contains("gts-broker"));
+    assert!(!binary_deps.contains("gts-app"));
+    assert!(!binary_deps.contains("clap"));
     assert!(!cli.contains("gts-broker"));
     let runtime = fs::read_to_string(root().join("crates/gts-runtime/Cargo.toml")).unwrap();
     assert!(runtime.contains("gts-broker"));
+    assert!(runtime.contains("clap"));
     assert!(!runtime.contains("gts-cli"));
 }

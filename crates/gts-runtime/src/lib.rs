@@ -1,4 +1,7 @@
-//! Runtime composition for the plugin host and future platform services.
+//! Runtime composition for the CLI, plugin host, and future platform services.
+
+mod cli;
+pub use cli::run;
 
 use gts_broker::Broker;
 use gts_host_protocol::{MAX_FRAME_BYTES, Request, decode_frame, encode_response};

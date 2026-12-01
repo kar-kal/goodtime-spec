@@ -68,12 +68,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "anyhow"
-version = "1.0.105"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
-
-[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -419,17 +413,13 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 name = "goodtime-spec"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "clap",
  "ed25519-dalek",
  "gts-app",
- "gts-evidence",
  "gts-host-protocol",
  "gts-identity",
  "gts-model",
  "gts-runtime",
  "pkcs8",
- "serde",
  "serde_json",
  "tempfile",
 ]
@@ -602,9 +592,14 @@ dependencies = [
 name = "gts-runtime"
 version = "0.1.0"
 dependencies = [
+ "clap",
+ "gts-app",
  "gts-broker",
+ "gts-evidence",
  "gts-host-protocol",
  "gts-kernel",
+ "gts-model",
+ "serde",
  "serde_json",
  "thiserror",
 ]
