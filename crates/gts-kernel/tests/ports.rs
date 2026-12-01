@@ -1,7 +1,7 @@
 use gts_artifact::{ArtifactError, ArtifactInventory};
 use gts_evidence::{CheckReport, CommandOutput, EvidenceError, TreeSnapshot};
 use gts_kernel::{
-    App, ArtifactPort, Clock, EvidencePort, NewTest, StorePort, TestRunner, TreePort,
+    App, ArtifactPort, Clock, EvidencePort, NewTest, StorePort, TestRunner, TreePort, WorkspacePort,
 };
 use gts_model::{
     ActorIdentity, ActorRole, EventLog, EvidenceScope, ObservationData, Profile, RunGraph, RunKind,
@@ -256,6 +256,22 @@ impl TreePort for FixedTree {
 }
 
 #[derive(Default)]
+struct FixedWorkspace {
+    reads: Mutex<Vec<String>>,
+}
+
+impl WorkspacePort for FixedWorkspace {
+    fn read(&self, _root: &Path, relative: &str) -> Result<Vec<u8>, gts_kernel::AppError> {
+        self.reads.lock().unwrap().push(relative.into());
+        Ok(b"PASS\n".to_vec())
+    }
+
+    fn exists(&self, _root: &Path, _relative: &str) -> bool {
+        false
+    }
+}
+
+#[derive(Default)]
 struct FixedArtifacts {
     stored: Mutex<Vec<Vec<u8>>>,
 }
@@ -283,9 +299,11 @@ impl ArtifactPort for FixedArtifacts {
 fn tree_and_artifact_ports_drive_review_hashing() {
     let dir = tempfile::tempdir().unwrap();
     let artifacts = Arc::new(FixedArtifacts::default());
+    let workspace = Arc::new(FixedWorkspace::default());
     let app = App::open(dir.path())
         .with_tree(Arc::new(FixedTree))
-        .with_artifacts(artifacts.clone());
+        .with_artifacts(artifacts.clone())
+        .with_workspace(workspace.clone());
     let meta = actor(ActorRole::Meta, "meta-1");
     let object = actor(ActorRole::Object, "object-1");
     let review = actor(ActorRole::Review, "review-1");
@@ -303,8 +321,6 @@ fn tree_and_artifact_ports_drive_review_hashing() {
     std::fs::write(dir.path().join("GUIDE.md"), "# Guide\n").unwrap();
     app.start(&object, "N-001").unwrap();
     app.produce(&object, "N-001").unwrap();
-    std::fs::create_dir_all(dir.path().join("reviews")).unwrap();
-    std::fs::write(dir.path().join("reviews/N-001.md"), "PASS\n").unwrap();
     let event = app
         .review(
             &review,
@@ -324,6 +340,10 @@ fn tree_and_artifact_ports_drive_review_hashing() {
     assert_eq!(report_sha256, "a".repeat(64));
     assert_eq!(tree_sha256, "b".repeat(64));
     assert_eq!(artifacts.stored.lock().unwrap()[0], b"PASS\n");
+    assert_eq!(
+        workspace.reads.lock().unwrap().as_slice(),
+        ["reviews/N-001.md"]
+    );
 }
 
 #[derive(Default)]

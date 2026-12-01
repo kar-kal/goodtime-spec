@@ -11,7 +11,8 @@ pub use gts_verify::BundleVerification;
 pub use lease::WorkLeaseRequest;
 pub use ports::{
     ArtifactPort, CheckFn, Clock, EvidencePort, FileStore, LocalArtifacts, LocalEvidence,
-    LocalTestRunner, LocalTree, ReferenceFn, StorePort, SystemClock, TestRunner, TreePort,
+    LocalTestRunner, LocalTree, LocalWorkspace, ReferenceFn, StorePort, SystemClock, TestRunner,
+    TreePort, WorkspacePort,
 };
 mod effect;
 mod evidence;
@@ -369,6 +370,7 @@ pub struct App {
     tree: Arc<dyn TreePort>,
     artifacts: Arc<dyn ArtifactPort>,
     evidence: Arc<dyn EvidencePort>,
+    workspace: Arc<dyn WorkspacePort>,
 }
 
 impl App {
@@ -385,6 +387,7 @@ impl App {
             tree: Arc::new(LocalTree),
             artifacts,
             evidence: Arc::new(LocalEvidence),
+            workspace: Arc::new(LocalWorkspace),
         }
     }
 
@@ -418,6 +421,11 @@ impl App {
         self
     }
 
+    pub fn with_workspace(mut self, workspace: Arc<dyn WorkspacePort>) -> Self {
+        self.workspace = workspace;
+        self
+    }
+
     pub fn open_with_durable_grants(root: impl Into<PathBuf>) -> Result<Self, AppError> {
         let root = root.into();
         let registry =
@@ -433,6 +441,7 @@ impl App {
             tree: Arc::new(LocalTree),
             artifacts,
             evidence: Arc::new(LocalEvidence),
+            workspace: Arc::new(LocalWorkspace),
         })
     }
 
@@ -776,8 +785,9 @@ fn read_report_hash(
     root: &Path,
     relative: &str,
     artifacts: &dyn ArtifactPort,
+    workspace: &dyn WorkspacePort,
 ) -> Result<(String, Vec<u8>), AppError> {
-    let bytes = read_inside(root, relative)?;
+    let bytes = workspace.read(root, relative)?;
     let hash = artifacts.put_bytes(&bytes)?;
     Ok((hash, bytes))
 }

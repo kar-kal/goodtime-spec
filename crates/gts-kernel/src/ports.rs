@@ -211,6 +211,24 @@ impl EvidencePort for LocalEvidence {
     }
 }
 
+pub trait WorkspacePort: Send + Sync {
+    fn read(&self, root: &Path, relative: &str) -> Result<Vec<u8>, crate::AppError>;
+
+    fn exists(&self, root: &Path, relative: &str) -> bool;
+}
+
+pub struct LocalWorkspace;
+
+impl WorkspacePort for LocalWorkspace {
+    fn read(&self, root: &Path, relative: &str) -> Result<Vec<u8>, crate::AppError> {
+        crate::read_inside(root, relative)
+    }
+
+    fn exists(&self, root: &Path, relative: &str) -> bool {
+        root.join(relative).exists()
+    }
+}
+
 pub trait Clock: Send + Sync {
     fn now(&self) -> String;
 }

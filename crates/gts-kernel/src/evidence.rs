@@ -101,10 +101,15 @@ impl App {
                 "semantic report must be outside the evidence scope (for example dist/mutation.json)",
             ));
         }
-        let bytes = read_inside(&self.root, report)?;
+        let bytes = self.workspace.read(&self.root, report)?;
         let parsed: SemanticReport = serde_json::from_slice(&bytes)
             .map_err(|error| reject(format!("invalid semantic report: {error}")))?;
-        validate_semantic_report(&snapshot.graph, &parsed, &self.root)?;
+        validate_semantic_report(
+            &snapshot.graph,
+            &parsed,
+            &self.root,
+            self.workspace.as_ref(),
+        )?;
         self.artifacts.put_bytes(&bytes)?;
         let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let provider = next_provider(&snapshot.events, "SEM-")?;
@@ -175,7 +180,7 @@ impl App {
                 "semantic report must be outside the evidence scope (for example dist/mutation.json)",
             ));
         }
-        if self.root.join(report).exists() {
+        if self.workspace.exists(&self.root, report) {
             return Err(reject(format!(
                 "report already exists: {report}; the gate must produce it"
             )));
@@ -206,10 +211,10 @@ impl App {
                 output.exit_code
             )));
         }
-        let bytes = read_inside(&self.root, report)?;
+        let bytes = self.workspace.read(&self.root, report)?;
         let parsed: SemanticReport = serde_json::from_slice(&bytes)
             .map_err(|error| reject(format!("invalid semantic report: {error}")))?;
-        validate_semantic_report(&after.graph, &parsed, &self.root)?;
+        validate_semantic_report(&after.graph, &parsed, &self.root, self.workspace.as_ref())?;
         self.artifacts.put_bytes(&bytes)?;
         let provider = next_provider(&after.events, "SEM-")?;
         let mut combined = Vec::new();
@@ -313,13 +318,18 @@ impl App {
                 "semantic measurement is stale; record a new measurement first",
             ));
         }
-        let bytes = read_inside(&self.root, report)?;
+        let bytes = self.workspace.read(&self.root, report)?;
         if gts_model::sha256_hex(&bytes) != *report_sha256 {
             return Err(reject("semantic report hash drifted"));
         }
         let parsed: SemanticReport = serde_json::from_slice(&bytes)
             .map_err(|error| reject(format!("invalid semantic report: {error}")))?;
-        validate_semantic_report(&snapshot.graph, &parsed, &self.root)?;
+        validate_semantic_report(
+            &snapshot.graph,
+            &parsed,
+            &self.root,
+            self.workspace.as_ref(),
+        )?;
         let target = parsed
             .mutants
             .iter()
@@ -502,7 +512,7 @@ impl App {
             return Err(reject(format!("unknown node {node}")));
         }
         let round = workflow.rounds.get(node).copied().unwrap_or(0);
-        let bytes = read_inside(&self.root, snapshot_path)?;
+        let bytes = self.workspace.read(&self.root, snapshot_path)?;
         let snapshot_sha256 = gts_proof::sha256_bytes(&bytes);
         self.artifacts.put_bytes(&bytes)?;
         let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
@@ -593,6 +603,7 @@ fn validate_semantic_report(
     graph: &RunGraph,
     report: &SemanticReport,
     root: &Path,
+    workspace: &dyn WorkspacePort,
 ) -> Result<(), AppError> {
     if report.frs.is_empty() || report.mutants.is_empty() {
         return Err(reject("semantic report needs requirements and mutants"));
@@ -620,7 +631,7 @@ fn validate_semantic_report(
         {
             return Err(reject("mutant line/status is invalid"));
         }
-        let bytes = read_inside(root, &mutant.file)?;
+        let bytes = workspace.read(root, &mutant.file)?;
         let lines = String::from_utf8_lossy(&bytes).lines().count();
         if mutant.line > lines {
             return Err(reject(format!(

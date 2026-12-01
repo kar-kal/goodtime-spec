@@ -306,8 +306,12 @@ impl App {
         let workflow = project(&snapshot.graph, &snapshot.events)?;
         let round = workflow.rounds.get(node).copied().unwrap_or(0);
         let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
-        let (report_hash, _report_bytes) =
-            read_report_hash(&self.root, report, self.artifacts.as_ref())?;
+        let (report_hash, _report_bytes) = read_report_hash(
+            &self.root,
+            report,
+            self.artifacts.as_ref(),
+            self.workspace.as_ref(),
+        )?;
         if expected_report_sha256.is_some_and(|expected| expected != report_hash) {
             return Err(reject("review report hash does not match attestation"));
         }

@@ -495,7 +495,7 @@ impl App {
             }
         }
         for artifact in &snapshot.graph.delivery.final_artifacts {
-            if !self.root.join(artifact).exists() {
+            if !self.workspace.exists(&self.root, artifact) {
                 push_action(
                     &mut actions,
                     &mut seen,
@@ -617,7 +617,7 @@ impl App {
             }
         }
         for artifact in &snapshot.graph.delivery.final_artifacts {
-            if !self.root.join(artifact).exists() {
+            if !self.workspace.exists(&self.root, artifact) {
                 warnings.push(format!("final artifact missing: {artifact}"));
             }
         }
