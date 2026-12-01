@@ -369,25 +369,38 @@ impl RemoteTestRunner {
         self
     }
 
-    pub fn cancel_active(&self) -> usize {
-        let Ok(mut active) = self.active.lock() else {
-            return 0;
-        };
-        let mut cancelled = 0;
-        for child in active.values() {
-            if let Ok(mut guard) = child.lock() {
-                if let Some(mut child) = guard.take() {
-                    let _ = child.kill();
-                    cancelled += 1;
-                }
-            }
-        }
-        active.clear();
-        cancelled
+    pub fn allocate_request_id(&self) -> u64 {
+        self.next_id.fetch_add(1, Ordering::Relaxed)
     }
 
-    fn call(&self, request: WorkerRequestKind) -> Result<WorkerResponse, EvidenceError> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+    pub fn cancel(&self, id: u64) -> bool {
+        let child = self
+            .active
+            .lock()
+            .ok()
+            .and_then(|mut active| active.remove(&id));
+        let Some(child) = child else {
+            return false;
+        };
+        if let Ok(mut guard) = child.lock() {
+            if let Some(mut child) = guard.take() {
+                let _ = child.kill();
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn cancel_active(&self) -> usize {
+        let ids = self
+            .active
+            .lock()
+            .map(|active| active.keys().copied().collect::<Vec<_>>())
+            .unwrap_or_default();
+        ids.into_iter().filter(|id| self.cancel(*id)).count()
+    }
+
+    fn call(&self, id: u64, request: WorkerRequestKind) -> Result<WorkerResponse, EvidenceError> {
         let request = WorkerRequest {
             protocol: WORKER_PROTOCOL.into(),
             id,
@@ -433,35 +446,43 @@ impl RemoteTestRunner {
     }
 }
 
-impl TestRunner for RemoteTestRunner {
-    fn run_test(
+impl RemoteTestRunner {
+    pub fn run_test_with_id(
         &self,
+        id: u64,
         root: &Path,
         graph: &RunGraph,
         test_id: &str,
     ) -> Result<ObservationData, EvidenceError> {
-        let response = self.call(WorkerRequestKind::Test {
-            run_id: graph.run.id.clone(),
-            graph: Box::new(graph.clone()),
-            test_id: test_id.into(),
-            workspace: root.display().to_string(),
-        })?;
+        let response = self.call(
+            id,
+            WorkerRequestKind::Test {
+                run_id: graph.run.id.clone(),
+                graph: Box::new(graph.clone()),
+                test_id: test_id.into(),
+                workspace: root.display().to_string(),
+            },
+        )?;
         response
             .observation
             .ok_or_else(|| EvidenceError::Runner("worker returned no observation".into()))
     }
 
-    fn run_command(
+    pub fn run_command_with_id(
         &self,
+        id: u64,
         argv: &[String],
         root: &Path,
         timeout: Duration,
     ) -> Result<CommandOutput, EvidenceError> {
-        let response = self.call(WorkerRequestKind::Command {
-            argv: argv.to_vec(),
-            workspace: root.display().to_string(),
-            timeout_secs: timeout.as_secs(),
-        })?;
+        let response = self.call(
+            id,
+            WorkerRequestKind::Command {
+                argv: argv.to_vec(),
+                workspace: root.display().to_string(),
+                timeout_secs: timeout.as_secs(),
+            },
+        )?;
         let command = response
             .command
             .ok_or_else(|| EvidenceError::Runner("worker returned no command output".into()))?;
@@ -481,6 +502,25 @@ impl TestRunner for RemoteTestRunner {
     }
 }
 
+impl TestRunner for RemoteTestRunner {
+    fn run_test(
+        &self,
+        root: &Path,
+        graph: &RunGraph,
+        test_id: &str,
+    ) -> Result<ObservationData, EvidenceError> {
+        self.run_test_with_id(self.allocate_request_id(), root, graph, test_id)
+    }
+
+    fn run_command(
+        &self,
+        argv: &[String],
+        root: &Path,
+        timeout: Duration,
+    ) -> Result<CommandOutput, EvidenceError> {
+        self.run_command_with_id(self.allocate_request_id(), argv, root, timeout)
+    }
+}
 pub fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut output = String::with_capacity(bytes.len() * 2);

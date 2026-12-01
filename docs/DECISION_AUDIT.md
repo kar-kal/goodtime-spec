@@ -93,6 +93,7 @@ tests are the current evidence for the affected claims.
 | Remote workers are persistent and transport-timeout bounded | `remote_worker_handles_multiple_requests_on_one_connection`; `remote_worker_transport_timeout_fails_closed` | PASS |
 | Worker pools execute parallel requests with id matching | `remote_worker_pool_handles_parallel_calls` | PASS |
 | Worker responses are bounded and active work can be cancelled | `remote_worker_rejects_oversized_responses`; `remote_worker_cancel_active_stops_inflight_requests` | PASS |
+| Requests can be cancelled individually and replayed idempotently | `remote_worker_can_cancel_one_request`; `remote_worker_replays_a_request_id_without_reexecution`; `remote_worker_rejects_id_reuse_with_a_different_payload` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.

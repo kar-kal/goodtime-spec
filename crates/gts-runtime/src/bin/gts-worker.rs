@@ -2,14 +2,21 @@ use gts_runtime::worker::{
     WORKER_PROTOCOL, WorkerCommandOutput, WorkerRequest, WorkerRequestKind, WorkerResponse,
     hex_encode,
 };
+use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::process::ExitCode;
 use std::time::Duration;
+
+const MAX_CACHED_RESPONSES: usize = 1024;
+const MAX_CACHED_BYTES: usize = 64 * 1024 * 1024;
+const MAX_CACHE_ENTRY_BYTES: usize = 4 * 1024 * 1024;
 
 fn main() -> ExitCode {
     let stdin = std::io::stdin();
     let mut reader = stdin.lock();
     let mut line = String::new();
+    let mut cache: HashMap<u64, (String, WorkerResponse)> = HashMap::new();
+    let mut cache_bytes = 0_usize;
     loop {
         line.clear();
         match reader.read_line(&mut line) {
@@ -41,6 +48,21 @@ fn main() -> ExitCode {
             continue;
         }
         let id = request.id;
+        let payload_hash = gts_model::sha256_hex(line.trim().as_bytes());
+        if let Some((seen_hash, cached)) = cache.get(&id) {
+            if seen_hash != &payload_hash {
+                let response =
+                    WorkerResponse::failure(id, "request id reused with a different payload");
+                if write_response(&response).is_err() {
+                    return ExitCode::from(1);
+                }
+                continue;
+            }
+            if write_response(cached).is_err() {
+                return ExitCode::from(1);
+            }
+            continue;
+        }
         let response = match request.request {
             WorkerRequestKind::Test {
                 graph,
@@ -76,6 +98,19 @@ fn main() -> ExitCode {
                 Err(error) => WorkerResponse::failure(id, error.to_string()),
             },
         };
+        let response_bytes = serde_json::to_vec(&response)
+            .map(|bytes| bytes.len())
+            .unwrap_or(0);
+        if response_bytes <= MAX_CACHE_ENTRY_BYTES {
+            if cache.len() >= MAX_CACHED_RESPONSES
+                || cache_bytes + response_bytes > MAX_CACHED_BYTES
+            {
+                cache.clear();
+                cache_bytes = 0;
+            }
+            cache.insert(id, (payload_hash, response.clone()));
+            cache_bytes += response_bytes;
+        }
         if write_response(&response).is_err() {
             return ExitCode::from(1);
         }

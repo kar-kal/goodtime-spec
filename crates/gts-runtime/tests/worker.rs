@@ -194,3 +194,79 @@ fn remote_worker_cancel_active_stops_inflight_requests() {
     assert!(runner.cancel_active() >= 1);
     assert!(handle.join().unwrap().is_err());
 }
+
+#[test]
+fn remote_worker_replays_a_request_id_without_reexecution() {
+    let dir = tempfile::tempdir().unwrap();
+    let count = dir.path().join("count");
+    let runner = RemoteTestRunner::new(vec![env!("CARGO_BIN_EXE_gts-worker").into()]);
+    let argv = vec![
+        "sh".into(),
+        "-c".into(),
+        format!("printf x >> {}; printf ok", count.display()),
+    ];
+    let first = runner
+        .run_command_with_id(42, &argv, dir.path(), std::time::Duration::from_secs(5))
+        .unwrap();
+    let second = runner
+        .run_command_with_id(42, &argv, dir.path(), std::time::Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(first.stdout, b"ok");
+    assert_eq!(second.stdout, b"ok");
+    assert_eq!(std::fs::read_to_string(count).unwrap(), "x");
+}
+
+#[test]
+fn remote_worker_can_cancel_one_request() {
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("started");
+    let runner = Arc::new(RemoteTestRunner::new(vec![
+        "sh".into(),
+        "-c".into(),
+        format!("touch {}; exec sleep 5", marker.display()),
+    ]));
+    let worker = runner.clone();
+    let root = dir.path().to_path_buf();
+    let handle = std::thread::spawn(move || {
+        worker.run_command_with_id(
+            77,
+            &["true".into()],
+            &root,
+            std::time::Duration::from_secs(5),
+        )
+    });
+    for _ in 0..100 {
+        if marker.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(marker.exists(), "worker did not start");
+    assert!(runner.cancel(77));
+    assert!(!runner.cancel(77));
+    assert!(handle.join().unwrap().is_err());
+}
+
+#[test]
+fn remote_worker_rejects_id_reuse_with_a_different_payload() {
+    let dir = tempfile::tempdir().unwrap();
+    let runner = RemoteTestRunner::new(vec![env!("CARGO_BIN_EXE_gts-worker").into()]);
+    runner
+        .run_command_with_id(
+            43,
+            &["sh".into(), "-c".into(), "printf first".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+    let error = runner
+        .run_command_with_id(
+            43,
+            &["sh".into(), "-c".into(), "printf second".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("different payload"), "{error}");
+}
