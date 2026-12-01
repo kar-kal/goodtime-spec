@@ -1,5 +1,6 @@
 //! Runtime composition for the CLI, plugin host, and future platform services.
 
+pub mod authority;
 mod cli;
 pub mod journal;
 pub mod worker;

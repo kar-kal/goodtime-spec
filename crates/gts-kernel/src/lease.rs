@@ -588,7 +588,14 @@ impl App {
     }
 
     fn authority_path(&self, file: &str) -> PathBuf {
-        self.root.join(gts_store::STATE_DIR).join(file)
+        let override_path = match file {
+            AUTHORITY_PRIVATE => self.authority_private_path.as_ref(),
+            AUTHORITY_PUBLIC => self.authority_public_path.as_ref(),
+            _ => None,
+        };
+        override_path
+            .cloned()
+            .unwrap_or_else(|| self.root.join(gts_store::STATE_DIR).join(file))
     }
 }
 

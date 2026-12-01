@@ -413,6 +413,8 @@ pub struct App {
     evidence: Arc<dyn EvidencePort>,
     workspace: Arc<dyn WorkspacePort>,
     bundle_destination: Arc<dyn BundleDestinationPort>,
+    authority_private_path: Option<PathBuf>,
+    authority_public_path: Option<PathBuf>,
 }
 
 impl App {
@@ -431,7 +433,19 @@ impl App {
             evidence: Arc::new(LocalEvidence),
             workspace: Arc::new(LocalWorkspace),
             bundle_destination: Arc::new(LocalBundleDestination),
+            authority_private_path: None,
+            authority_public_path: None,
         }
+    }
+
+    pub fn with_authority_paths(
+        mut self,
+        private: impl Into<PathBuf>,
+        public: impl Into<PathBuf>,
+    ) -> Self {
+        self.authority_private_path = Some(private.into());
+        self.authority_public_path = Some(public.into());
+        self
     }
 
     pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
@@ -494,6 +508,8 @@ impl App {
             evidence: Arc::new(LocalEvidence),
             workspace: Arc::new(LocalWorkspace),
             bundle_destination: Arc::new(LocalBundleDestination),
+            authority_private_path: None,
+            authority_public_path: None,
         })
     }
 
