@@ -174,6 +174,17 @@ fn cli_issues_a_lease_and_starts_strict_work_with_it() {
         &root,
         &[
             "lease",
+            "rotate",
+            "--actor",
+            "meta",
+            "--actor-session",
+            "meta-1",
+        ],
+    );
+    ok(
+        &root,
+        &[
+            "lease",
             "revoke",
             "--lease",
             lease_path.to_str().unwrap(),

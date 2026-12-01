@@ -624,6 +624,7 @@ impl Broker {
                 )?;
                 json!({"delivery": "updated"})
             }
+            "lease.rotate" => serde_json::to_value(self.app.rotate_authority_key(actor)?)?,
             "lease.revoke" => serde_json::to_value(self.app.revoke_work_lease(
                 actor,
                 &arg_json::<gts_app::WorkLease>(&args, "lease")?,
@@ -1548,8 +1549,19 @@ mod tests {
         ));
         assert!(produced.error.is_none(), "{produced:?}");
 
-        let revoked = broker.handle(request(
+        let rotated = broker.handle(request(
             7,
+            "app.invoke",
+            json!({
+                "actor": {"role": "meta", "session": "meta-1"},
+                "command": "lease.rotate",
+                "args": {}
+            }),
+        ));
+        assert!(rotated.error.is_none(), "{rotated:?}");
+
+        let revoked = broker.handle(request(
+            8,
             "app.invoke",
             json!({
                 "actor": {"role": "meta", "session": "meta-1"},

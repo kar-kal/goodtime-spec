@@ -14,7 +14,9 @@ name = "gts-verify"
 path = "src/bin/gts-verify.rs"
 
 [dependencies]
+chrono.workspace = true
 clap.workspace = true
+ed25519-dalek.workspace = true
 flate2.workspace = true
 gts-artifact = { path = "../gts-artifact" }
 gts-evidence = { path = "../gts-evidence" }

@@ -4,8 +4,9 @@ use super::*;
 use chrono::{SecondsFormat, Utc};
 use ed25519_dalek::SigningKey;
 use gts_identity::{
-    WorkLease, WorkLeaseClaim, WorkLeaseExecution, generate_keys, sign_work_lease,
-    signing_key_from_pem, verify_work_lease, verify_work_lease_use, verifying_key_from_pem,
+    AuthorityRotation, WorkLease, WorkLeaseClaim, WorkLeaseExecution, generate_keys,
+    sign_authority_rotation, sign_work_lease, signing_key_from_pem, verify_authority_rotation,
+    verify_work_lease, verify_work_lease_use, verifying_key_from_pem,
 };
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -34,6 +35,7 @@ pub(super) struct WorkLeaseBinding<'a> {
     pub action: &'a str,
     pub tree_sha256: Option<&'a str>,
     pub revoked: bool,
+    pub events: &'a EventLog,
 }
 
 impl App {
@@ -98,7 +100,45 @@ impl App {
             expires_at,
             issuer: "local-authority".into(),
         };
-        sign_work_lease(&self.load_or_create_authority_key()?, claim).map_err(AppError::Identity)
+        let signing = self.load_or_create_authority_key()?;
+        self.assert_authority_current(&snapshot.events, &snapshot.graph.run.id, &signing)?;
+        sign_work_lease(&signing, claim).map_err(AppError::Identity)
+    }
+
+    pub fn rotate_authority_key(&self, actor: &ActorIdentity) -> Result<Event, AppError> {
+        authorize(actor, Action::RotateAuthorityKey)?;
+        let snapshot = self.snapshot()?;
+        let workflow = project(&snapshot.graph, &snapshot.events)?;
+        ensure_active(&workflow)?;
+        let previous = self.existing_authority_signing_key()?;
+        self.assert_authority_current(&snapshot.events, &snapshot.graph.run.id, &previous)?;
+        let next = generate_keys()?;
+        let rotated_at = now();
+        let rotation = sign_authority_rotation(
+            &previous,
+            &snapshot.graph.run.id,
+            &next.public_pem,
+            &rotated_at,
+        )?;
+        let private_path = self.authority_path(AUTHORITY_PRIVATE);
+        let public_path = self.authority_path(AUTHORITY_PUBLIC);
+        let old_private = read_regular_text(&private_path)?;
+        let old_public = read_regular_text(&public_path)?;
+        write_replace(&private_path, next.private_pem.as_bytes(), 0o600)?;
+        write_replace(&public_path, next.public_pem.as_bytes(), 0o644)?;
+        match self.append(actor, EventBody::AuthorityKeyRotated { rotation }, false) {
+            Ok(event) => Ok(event),
+            Err(error) => {
+                let restored_private = write_replace(&private_path, old_private.as_bytes(), 0o600);
+                let restored_public = write_replace(&public_path, old_public.as_bytes(), 0o644);
+                if restored_private.is_err() || restored_public.is_err() {
+                    return Err(reject(
+                        "authority rotation failed and key rollback could not be completed",
+                    ));
+                }
+                Err(error)
+            }
+        }
     }
 
     pub fn revoke_work_lease(
@@ -116,8 +156,16 @@ impl App {
         ensure_active(&workflow)?;
         verify_work_lease(lease)?;
         let authority = self.authority_verifying_key()?;
+        let rotations = authority_rotations(&snapshot.events, &snapshot.graph.run.id)?;
+        if let Some(last) = rotations.last() {
+            if verifying_key_from_pem(&last.next_public_key)? != authority {
+                return Err(reject(
+                    "authority key file does not match the recorded rotation history",
+                ));
+            }
+        }
         let issuer = verifying_key_from_pem(&lease.issuer_public_key)?;
-        if issuer != authority {
+        if !authority_allows_issuer(&rotations, &authority, &issuer, &lease.claim.issued_at)? {
             return Err(reject("work lease was not issued by the local authority"));
         }
         if lease.claim.run_id != snapshot.graph.run.id {
@@ -165,8 +213,21 @@ impl App {
             return Err(reject("work lease has been revoked"));
         }
         let authority = self.authority_verifying_key()?;
+        let rotations = authority_rotations(binding.events, binding.run_id)?;
+        if let Some(last) = rotations.last() {
+            if verifying_key_from_pem(&last.next_public_key)? != authority {
+                return Err(reject(
+                    "authority key file does not match the recorded rotation history",
+                ));
+            }
+        }
         let issuer = verifying_key_from_pem(&execution.lease.issuer_public_key)?;
-        if issuer != authority {
+        if !authority_allows_issuer(
+            &rotations,
+            &authority,
+            &issuer,
+            &execution.lease.claim.issued_at,
+        )? {
             return Err(reject("work lease was not issued by the local authority"));
         }
         verify_work_lease(&execution.lease)?;
@@ -183,6 +244,50 @@ impl App {
             execution.lease.claim.assert_tree(tree)?;
         }
         execution.lease.claim.assert_active_at(&now())?;
+        Ok(())
+    }
+
+    fn existing_authority_signing_key(&self) -> Result<SigningKey, AppError> {
+        let private = self.authority_path(AUTHORITY_PRIVATE);
+        let text = Zeroizing::new(read_regular_text(&private).map_err(|error| {
+            if error.to_string().contains("No such file") {
+                reject("authority key is missing; issue a work lease before rotating")
+            } else {
+                error
+            }
+        })?);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&private)
+                .map_err(|error| AppError::Io(format!("{}: {error}", private.display())))?
+                .permissions()
+                .mode()
+                & 0o777;
+            if mode & 0o077 != 0 {
+                return Err(reject(format!(
+                    "authority private key {} must not be group or world readable",
+                    private.display()
+                )));
+            }
+        }
+        signing_key_from_pem(&text).map_err(AppError::Identity)
+    }
+
+    fn assert_authority_current(
+        &self,
+        events: &EventLog,
+        run_id: &str,
+        signing: &SigningKey,
+    ) -> Result<(), AppError> {
+        let rotations = authority_rotations(events, run_id)?;
+        if let Some(last) = rotations.last() {
+            if verifying_key_from_pem(&last.next_public_key)? != signing.verifying_key() {
+                return Err(reject(
+                    "authority key file does not match the recorded rotation history",
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -295,6 +400,94 @@ fn write_new(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+fn authority_rotations(
+    events: &EventLog,
+    run_id: &str,
+) -> Result<Vec<AuthorityRotation>, AppError> {
+    let mut rotations: Vec<AuthorityRotation> = Vec::new();
+    for event in &events.events {
+        let EventBody::AuthorityKeyRotated { rotation } = &event.body else {
+            continue;
+        };
+        verify_authority_rotation(rotation)?;
+        if rotation.run_id != run_id {
+            return Err(reject("authority rotation belongs to another run"));
+        }
+        if let Some(previous) = rotations.last() {
+            if rotation.previous_public_key != previous.next_public_key {
+                return Err(reject("authority rotation chain is broken"));
+            }
+        }
+        rotations.push(rotation.clone());
+    }
+    Ok(rotations)
+}
+
+fn authority_allows_issuer(
+    rotations: &[AuthorityRotation],
+    current: &ed25519_dalek::VerifyingKey,
+    issuer: &ed25519_dalek::VerifyingKey,
+    issued_at: &str,
+) -> Result<bool, AppError> {
+    if issuer == current {
+        return Ok(true);
+    }
+    let issued_at = chrono::DateTime::parse_from_rfc3339(issued_at)
+        .map_err(|error| reject(format!("lease issued_at is invalid: {error}")))?;
+    for rotation in rotations {
+        if verifying_key_from_pem(&rotation.previous_public_key)? == *issuer {
+            let rotated_at = chrono::DateTime::parse_from_rfc3339(&rotation.rotated_at)
+                .map_err(|error| reject(format!("rotation time is invalid: {error}")))?;
+            if issued_at <= rotated_at {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn write_replace(path: &Path, bytes: &[u8], mode: u32) -> Result<(), AppError> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| AppError::Io(format!("{} has no parent", path.display())))?;
+    let mut nonce = [0_u8; 16];
+    getrandom::getrandom(&mut nonce)
+        .map_err(|error| AppError::Io(format!("authority key entropy: {error}")))?;
+    let temp = parent.join(format!(
+        ".{}.{}.tmp",
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("authority"),
+        &gts_model::sha256_hex(&nonce)[..12]
+    ));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(mode);
+    }
+    let mut file = options
+        .open(&temp)
+        .map_err(|error| AppError::Io(format!("{}: {error}", temp.display())))?;
+    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        let _ = fs::remove_file(&temp);
+        return Err(AppError::Io(format!("{}: {error}", temp.display())));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&temp, fs::Permissions::from_mode(mode))
+            .map_err(|error| AppError::Io(format!("{}: {error}", temp.display())))?;
+    }
+    drop(file);
+    if let Err(error) = fs::rename(&temp, path) {
+        let _ = fs::remove_file(&temp);
+        return Err(AppError::Io(format!("{}: {error}", path.display())));
     }
     Ok(())
 }

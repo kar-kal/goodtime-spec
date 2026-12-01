@@ -320,6 +320,7 @@ pub fn project(
             | EventBody::WorktreeConflictDetected { .. }
             | EventBody::WorktreeConflictResolved { .. }
             | EventBody::WorkLeaseRevoked { .. }
+            | EventBody::AuthorityKeyRotated { .. }
             | EventBody::PolicyChanged { .. } => {}
         }
     }

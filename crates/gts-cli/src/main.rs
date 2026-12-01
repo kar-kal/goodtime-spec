@@ -579,6 +579,10 @@ enum SemanticCommand {
 
 #[derive(Debug, Subcommand)]
 enum LeaseCommand {
+    Rotate {
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
     Revoke {
         #[arg(long)]
         lease: std::path::PathBuf,
@@ -1294,6 +1298,12 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
             emit_event(cli, event)?
         }
         Command::Lease { command } => match command {
+            LeaseCommand::Rotate { actor } => {
+                let event = app
+                    .rotate_authority_key(&actor.identity())
+                    .map_err(map_app)?;
+                emit_event(cli, event)?;
+            }
             LeaseCommand::Revoke {
                 lease,
                 reason,

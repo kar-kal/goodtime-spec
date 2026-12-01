@@ -277,3 +277,35 @@ fn revocation_after_production_does_not_invalidate_the_bundle() {
         .unwrap();
     assert!(report.ok, "{report:?}");
 }
+
+#[test]
+fn authority_rotation_verifies_from_the_initial_trusted_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let trust = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let app = delivered_with(root, false, true);
+    let initial = root.join(".goodtime/authority.spki.pem");
+    let initial_copy = trust.path().join("initial-authority.spki.pem");
+    fs::copy(&initial, &initial_copy).unwrap();
+    let meta = actor(ActorRole::Meta, "meta-1");
+    let operator = actor(ActorRole::Operator, "operator-1");
+    app.reopen(&operator, "rotate authority").unwrap();
+    app.rotate_authority_key(&meta).unwrap();
+    let report = app.check().unwrap();
+    assert!(report.ok, "{:?}", report.failures);
+    app.deliver(&operator).unwrap();
+    let output = dir.path().join("proof");
+    app.export_bundle(&output).unwrap();
+
+    let report = gts_verify::Verifier::new(root)
+        .verify_trusted(&output, None, &initial_copy)
+        .unwrap();
+    assert!(report.ok, "{report:?}");
+    assert_eq!(report.authority_ok, Some(true));
+
+    let rejected = gts_verify::Verifier::new(root)
+        .verify_trusted(&output, None, &initial)
+        .unwrap();
+    assert!(!rejected.ok);
+    assert_eq!(rejected.authority_ok, Some(false));
+}

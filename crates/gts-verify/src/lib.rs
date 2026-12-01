@@ -214,6 +214,55 @@ impl Verifier {
         if gts_proof::event_head(&events) != manifest.event_head {
             problems.push("event head mismatch".into());
         }
+        let mut rotations: Vec<gts_identity::AuthorityRotation> = Vec::new();
+        for event in &events.events {
+            let gts_model::EventBody::AuthorityKeyRotated { rotation } = &event.body else {
+                continue;
+            };
+            if let Err(error) = gts_identity::verify_authority_rotation(rotation) {
+                problems.push(format!("authority rotation invalid: {error}"));
+                continue;
+            }
+            if rotation.run_id != manifest.run_id {
+                problems.push("authority rotation belongs to another run".into());
+                continue;
+            }
+            if let Some(previous) = rotations.last() {
+                if rotation.previous_public_key != previous.next_public_key {
+                    problems.push("authority rotation chain is broken".into());
+                }
+            }
+            rotations.push(rotation.clone());
+        }
+        let mut trusted_keys = expected_authority.as_ref().map(|key| vec![*key]);
+        if let Some(keys) = trusted_keys.as_mut() {
+            for rotation in &rotations {
+                let previous = gts_identity::verifying_key_from_pem(&rotation.previous_public_key)?;
+                if keys.last() != Some(&previous) {
+                    if authority_ok == Some(true) {
+                        authority_ok = Some(false);
+                    }
+                    problems.push("authority rotation does not chain from the trusted key".into());
+                    break;
+                }
+                keys.push(gts_identity::verifying_key_from_pem(
+                    &rotation.next_public_key,
+                )?);
+            }
+        }
+        let self_authority = if trusted_keys.is_none() && !rotations.is_empty() {
+            let mut keys = vec![gts_identity::verifying_key_from_pem(
+                &rotations[0].previous_public_key,
+            )?];
+            for rotation in &rotations {
+                keys.push(gts_identity::verifying_key_from_pem(
+                    &rotation.next_public_key,
+                )?);
+            }
+            Some(keys)
+        } else {
+            None
+        };
         for event in &events.events {
             if let gts_model::EventBody::Started {
                 node,
@@ -273,13 +322,32 @@ impl Verifier {
                         }
                     }
                 }
-                if let Some(expected) = &expected_authority {
-                    let trusted =
-                        gts_identity::verifying_key_from_pem(&execution.lease.issuer_public_key)
-                            .is_ok_and(|issuer| issuer == *expected);
-                    if !trusted {
-                        authority_ok = Some(false);
+                let issuer =
+                    gts_identity::verifying_key_from_pem(&execution.lease.issuer_public_key)?;
+                let allowed = if let Some(keys) = trusted_keys.as_ref().or(self_authority.as_ref())
+                {
+                    authority_issuer_allowed(
+                        keys,
+                        &rotations,
+                        &issuer,
+                        &execution.lease.claim.issued_at,
+                    )
+                } else {
+                    Ok(true)
+                };
+                match allowed {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        if expected_authority.is_some() {
+                            authority_ok = Some(false);
+                        }
                         problems.push(format!("{node} work lease issuer is not trusted"));
+                    }
+                    Err(error) => {
+                        if expected_authority.is_some() {
+                            authority_ok = Some(false);
+                        }
+                        problems.push(format!("{node} work lease issuer check failed: {error}"));
                     }
                 }
             }
@@ -472,4 +540,33 @@ fn key_inside_bundle(bundle: &Path, key: &Path) -> bool {
         (Ok(bundle), Ok(key)) => key.starts_with(bundle),
         _ => false,
     }
+}
+
+fn authority_issuer_allowed(
+    keys: &[ed25519_dalek::VerifyingKey],
+    rotations: &[gts_identity::AuthorityRotation],
+    issuer: &ed25519_dalek::VerifyingKey,
+    issued_at: &str,
+) -> Result<bool, String> {
+    if keys.last() == Some(issuer) {
+        return Ok(true);
+    }
+    if !keys.contains(issuer) {
+        return Ok(false);
+    }
+    let issued_at = chrono::DateTime::parse_from_rfc3339(issued_at)
+        .map_err(|error| format!("invalid lease issued_at: {error}"))?;
+    for rotation in rotations {
+        let previous = gts_identity::verifying_key_from_pem(&rotation.previous_public_key)
+            .map_err(|error| error.to_string())?;
+        if previous != *issuer {
+            continue;
+        }
+        let rotated_at = chrono::DateTime::parse_from_rfc3339(&rotation.rotated_at)
+            .map_err(|error| format!("invalid rotation time: {error}"))?;
+        if issued_at <= rotated_at {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

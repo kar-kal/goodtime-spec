@@ -38,6 +38,7 @@ pub enum Action {
     ManageWorktree,
     IssueLease,
     RevokeLease,
+    RotateAuthorityKey,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,6 +121,7 @@ pub fn authorize(
         Action::Approve => matches!(actor.role, ActorRole::Operator | ActorRole::Meta),
         Action::IssueLease
         | Action::RevokeLease
+        | Action::RotateAuthorityKey
         | Action::Escalate
         | Action::ResolveEscalation
         | Action::RevisePlan

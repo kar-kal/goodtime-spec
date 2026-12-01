@@ -322,3 +322,82 @@ fn only_the_authority_can_revoke_and_duplicate_reasons_are_stable() {
         .unwrap_err();
     assert!(error.to_string().contains("different reason"), "{error}");
 }
+
+#[test]
+fn authority_rotation_preserves_old_leases_and_rejects_reissue_after_rotation() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, meta, object) = strict_app(dir.path());
+    let worker = gts_identity::generate_keys().unwrap();
+    let old_lease = lease_for(
+        &app,
+        &meta,
+        "N-001",
+        &object.session,
+        worker.public_pem.clone(),
+    );
+    let old_private = fs::read_to_string(dir.path().join(".goodtime/authority.pk8.pem")).unwrap();
+    let old_public = fs::read_to_string(dir.path().join(".goodtime/authority.spki.pem")).unwrap();
+
+    app.rotate_authority_key(&meta).unwrap();
+    let new_public = fs::read_to_string(dir.path().join(".goodtime/authority.spki.pem")).unwrap();
+    assert_ne!(old_public, new_public);
+
+    let new_lease = lease_for(
+        &app,
+        &meta,
+        "N-001",
+        &object.session,
+        worker.public_pem.clone(),
+    );
+    assert_eq!(new_lease.issuer_public_key, new_public);
+
+    let old_proof = proof(&old_lease, &worker.private_pem);
+    app.start_with_lease(
+        &object,
+        "N-001",
+        gts_kernel::WorkLeaseExecution {
+            lease: old_lease,
+            proof: old_proof,
+        },
+    )
+    .unwrap();
+    app.produce(&object, "N-001").unwrap();
+
+    let old_signing = gts_identity::signing_key_from_pem(&old_private).unwrap();
+    let claim = gts_identity::WorkLeaseClaim {
+        lease_id: "late-reissue".into(),
+        run_id: "001-leased-work".into(),
+        node: "N-001".into(),
+        round: 2,
+        tree_sha256: app.check().unwrap().tree_sha256,
+        worker: "worker@example".into(),
+        worker_session: object.session.clone(),
+        role: "object".into(),
+        worker_public_key: worker.public_pem.clone(),
+        actions: vec!["start".into(), "produce".into()],
+        issued_at: "2099-01-01T00:00:00Z".into(),
+        expires_at: "2099-12-01T00:00:00Z".into(),
+        issuer: "local-authority".into(),
+    };
+    let late = gts_identity::sign_work_lease(&old_signing, claim).unwrap();
+    let signing = gts_identity::signing_key_from_pem(&worker.private_pem).unwrap();
+    let late_proof =
+        gts_identity::sign_work_lease_use(&signing, &late, "2099-01-02T00:00:00Z").unwrap();
+    let error = app
+        .start_with_lease(
+            &object,
+            "N-001",
+            gts_kernel::WorkLeaseExecution {
+                lease: late,
+                proof: late_proof,
+            },
+        )
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("local authority"),
+        "unexpected error: {error}"
+    );
+
+    let error = app.rotate_authority_key(&object).unwrap_err();
+    assert!(error.to_string().contains("rotateauthoritykey"), "{error}");
+}

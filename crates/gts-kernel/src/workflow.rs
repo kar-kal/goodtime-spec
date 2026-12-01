@@ -60,6 +60,7 @@ impl App {
                         action: "start",
                         tree_sha256: Some(&tree.tree_sha256),
                         revoked: lease_revoked(&snapshot.events, &execution.lease.claim.lease_id),
+                        events: &snapshot.events,
                     },
                 )?;
                 Some(tree)
@@ -159,6 +160,7 @@ impl App {
                     action: "produce",
                     tree_sha256: None,
                     revoked: lease_revoked(&snapshot.events, &execution.lease.claim.lease_id),
+                    events: &snapshot.events,
                 },
             )?,
             None if snapshot.graph.run.profile == gts_model::Profile::Strict => {

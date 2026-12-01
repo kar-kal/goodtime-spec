@@ -290,6 +290,9 @@ pub enum EventBody {
         round: u32,
         reason: String,
     },
+    AuthorityKeyRotated {
+        rotation: gts_identity::AuthorityRotation,
+    },
     Review {
         node: String,
         round: u32,
