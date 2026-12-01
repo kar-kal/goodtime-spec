@@ -16,6 +16,7 @@ pub const CAP_HOST_NOTIFICATIONS: &str = "host.notifications";
 pub const CAP_HOST_APPROVALS: &str = "host.approvals";
 pub const CAP_HOST_WORKTREE: &str = "host.worktree";
 pub const CAP_HOST_CAPABILITIES: &str = "host.capabilities";
+pub const CAP_HOST_WORKERS: &str = "host.workers";
 pub const CAP_HOST_SANDBOX: &str = "host.sandbox";
 pub const CAP_HOST_COLLECTOR: &str = "host.collector";
 pub const CAP_APP_COMMANDS: &str = "app.commands";
@@ -136,6 +137,7 @@ impl Broker {
                     CAP_HOST_APPROVALS,
                     CAP_HOST_WORKTREE,
                     CAP_HOST_CAPABILITIES,
+                    CAP_HOST_WORKERS,
                     CAP_HOST_SANDBOX,
                     CAP_HOST_COLLECTOR,
                     CAP_APP_COMMANDS,
@@ -394,6 +396,11 @@ impl Broker {
                 return *response;
             }
         }
+        if matches!(params.command.as_str(), "worker.enroll" | "worker.revoke") {
+            if let Err(response) = self.require(id, CAP_HOST_WORKERS) {
+                return *response;
+            }
+        }
         if matches!(
             params.command.as_str(),
             "worktree.allocate" | "worktree.sync" | "worktree.reconcile"
@@ -625,6 +632,27 @@ impl Broker {
                 json!({"delivery": "updated"})
             }
             "lease.rotate" => serde_json::to_value(self.app.rotate_authority_key(actor)?)?,
+            "worker.enroll" => {
+                let (grant, event) = self.app.enroll_worker(
+                    actor,
+                    gts_app::WorkerGrantRequest {
+                        principal: arg_str(&args, "principal")?,
+                        worker_public_key: arg_str(&args, "worker_public_key")?,
+                        actions: arg_list(&args, "actions")?,
+                        run_id: arg_opt_str(&args, "run_id")?,
+                        node: arg_opt_str(&args, "node")?,
+                        ttl_seconds: arg_u64_or(&args, "ttl_seconds", 3600)? as i64,
+                    },
+                )?;
+                json!({"grant": grant, "event": event})
+            }
+            "worker.revoke" => serde_json::to_value(self.app.revoke_worker(
+                actor,
+                &arg_str(&args, "grant_id")?,
+                &arg_str(&args, "reason")?,
+            )?)?,
+            "workers" => serde_json::to_value(self.app.worker_registry()?)?,
+            "audit" => serde_json::to_value(self.app.audit_report()?)?,
             "lease.revoke" => serde_json::to_value(self.app.revoke_work_lease(
                 actor,
                 &arg_json::<gts_app::WorkLease>(&args, "lease")?,

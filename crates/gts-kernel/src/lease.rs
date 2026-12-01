@@ -28,7 +28,7 @@ pub struct WorkLeaseRequest {
     pub ttl_seconds: i64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct WorkerGrantRequest {
     pub principal: String,
     pub worker_public_key: String,

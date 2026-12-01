@@ -53,7 +53,7 @@ pub struct ProofReport {
     pub effects: Vec<ProofEffectEntry>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuditEventEntry {
     pub seq: u64,
     pub at: String,
@@ -64,7 +64,7 @@ pub struct AuditEventEntry {
     pub operation_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuditReport {
     pub run: String,
     pub status: String,

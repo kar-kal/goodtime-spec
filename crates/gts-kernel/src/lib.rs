@@ -136,7 +136,7 @@ pub struct BundleTrust {
     pub public_key: PathBuf,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthorityRotationEntry {
     pub previous_public_key: String,
     pub next_public_key: String,
@@ -144,13 +144,13 @@ pub struct AuthorityRotationEntry {
     pub seq: u64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrustAnchorReport {
     pub current_public_key: Option<String>,
     pub rotations: Vec<AuthorityRotationEntry>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkerRegistryEntry {
     pub grant_id: String,
     pub principal: String,
@@ -166,7 +166,7 @@ pub struct WorkerRegistryEntry {
     pub revoked_reason: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkerRegistryReport {
     pub run: String,
     pub authority: TrustAnchorReport,
