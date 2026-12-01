@@ -84,6 +84,7 @@ tests are the current evidence for the affected claims.
 | Revoked work leases stop execution and are enforced offline | `revoked_work_leases_cannot_start_or_produce`; `only_the_authority_can_revoke_and_duplicate_reasons_are_stable`; `revocation_after_production_does_not_invalidate_the_bundle` | PASS |
 | Authority key rotation preserves old leases and verifies from an initial trust anchor | `authority_rotation_chains_previous_and_next_keys`; `authority_rotation_preserves_old_leases_and_rejects_reissue_after_rotation`; `authority_rotation_verifies_from_the_initial_trusted_key` | PASS |
 | CLI dispatch is owned by the runtime and the binary is thin | `cli_delegates_plugin_host_composition_to_the_runtime`; `application_core_does_not_depend_on_cli_or_agent_platform`; CLI integration suite | PASS |
+| Kernel time and test execution are replaceable ports | `clock_port_controls_run_creation_and_lease_time`; `test_runner_port_replaces_local_process_execution` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.

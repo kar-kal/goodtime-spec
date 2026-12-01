@@ -77,7 +77,9 @@ impl App {
         };
         let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
         let round = workflow.rounds.get(&request.node).copied().unwrap_or(0) + 1;
-        let issued = Utc::now();
+        let issued = chrono::DateTime::parse_from_rfc3339(&self.clock.now())
+            .map_err(|error| reject(format!("clock returned an invalid timestamp: {error}")))?
+            .with_timezone(&Utc);
         let expires = issued + chrono::Duration::seconds(request.ttl_seconds);
         let issued_at = issued.to_rfc3339_opts(SecondsFormat::Secs, true);
         let expires_at = expires.to_rfc3339_opts(SecondsFormat::Secs, true);
@@ -113,7 +115,7 @@ impl App {
         let previous = self.existing_authority_signing_key()?;
         self.assert_authority_current(&snapshot.events, &snapshot.graph.run.id, &previous)?;
         let next = generate_keys()?;
-        let rotated_at = now();
+        let rotated_at = self.clock.now();
         let rotation = sign_authority_rotation(
             &previous,
             &snapshot.graph.run.id,
@@ -243,7 +245,7 @@ impl App {
         if let Some(tree) = binding.tree_sha256 {
             execution.lease.claim.assert_tree(tree)?;
         }
-        execution.lease.claim.assert_active_at(&now())?;
+        execution.lease.claim.assert_active_at(&self.clock.now())?;
         Ok(())
     }
 

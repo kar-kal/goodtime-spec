@@ -19,7 +19,9 @@ impl App {
     ) -> Result<(Event, ObservationData), AppError> {
         authorize(actor, Action::Observe)?;
         let snapshot = self.snapshot()?;
-        let data = run_test(&self.root, &snapshot.graph, test)?;
+        let data = self
+            .test_runner
+            .run_test(&self.root, &snapshot.graph, test)?;
         let reservation = self.reserve_capability(
             actor,
             token,
@@ -52,7 +54,9 @@ impl App {
     ) -> Result<(Event, ObservationData), AppError> {
         authorize(actor, Action::Observe)?;
         let snapshot = self.snapshot()?;
-        let data = run_test(&self.root, &snapshot.graph, test)?;
+        let data = self
+            .test_runner
+            .run_test(&self.root, &snapshot.graph, test)?;
         if data.exit_code == 0 {
             return Err(reject(format!(
                 "{test} is green; red evidence requires a failing run"
@@ -171,7 +175,7 @@ impl App {
             )));
         }
         let before_tree = capture_tree_scoped(&self.root, &before.graph.scope)?;
-        let output = match run_command(&argv, &self.root, timeout) {
+        let output = match self.test_runner.run_command(&argv, &self.root, timeout) {
             Ok(output) => output,
             Err(gts_evidence::EvidenceError::TimedOut) => {
                 return Err(reject("semantic gate timed out; nothing recorded"));
@@ -232,7 +236,7 @@ impl App {
                     exit_code: output.exit_code,
                     output_sha256: gts_model::sha256_hex(&combined),
                     output_truncated: output.output_truncated,
-                    at: now(),
+                    at: self.clock.now(),
                 }),
                 exemption: None,
             },

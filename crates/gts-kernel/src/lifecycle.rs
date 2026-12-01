@@ -113,7 +113,7 @@ impl App {
             kind,
             profile,
             workspace: ".".into(),
-            created: now(),
+            created: self.clock.now(),
         });
         let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
         Ok((snapshot, graph, archive_binding, tree.tree_sha256))

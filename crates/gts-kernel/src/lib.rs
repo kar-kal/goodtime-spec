@@ -9,10 +9,12 @@ pub use diagnostics::{
 pub use gts_identity::{ReviewAttestation, WorkLease, WorkLeaseExecution, WorkLeaseUse};
 pub use gts_verify::BundleVerification;
 pub use lease::WorkLeaseRequest;
+pub use ports::{Clock, LocalTestRunner, SystemClock, TestRunner};
 mod effect;
 mod evidence;
 mod lease;
 mod lifecycle;
+mod ports;
 mod workflow;
 mod worktree;
 
@@ -23,13 +25,12 @@ use gts_capability::{
 };
 use gts_evidence::{
     CheckReport, argv_for, assess, capture_tree_scoped, file_hash, read_evidence_artifact,
-    run_command, run_test,
 };
 use gts_model::{
     ActorIdentity, DeliveryDefinition, Event, EventBody, EventLog, EvidenceScope, EvidenceStrength,
     EvidenceSubjectKind, ExecutionPolicy, Gate, ModelError, Node, ObservationData, Requirement,
     Run, RunGraph, RunKind, RunnerKind, Scenario, SemanticDisposition, SemanticKind, SemanticRun,
-    SessionOutcome, TestDecl, Verdict, now,
+    SessionOutcome, TestDecl, Verdict,
 };
 use gts_store::{Snapshot, Store, StoreError};
 use gts_workflow::{Projection, RunStatus, project};
@@ -363,6 +364,8 @@ pub struct App {
     pub store: Store,
     capabilities: Arc<CapabilityRegistry>,
     operation_id: Mutex<Option<String>>,
+    clock: Arc<dyn Clock>,
+    test_runner: Arc<dyn TestRunner>,
 }
 
 impl App {
@@ -373,7 +376,19 @@ impl App {
             root,
             capabilities: Arc::new(CapabilityRegistry::default()),
             operation_id: Mutex::new(None),
+            clock: Arc::new(SystemClock),
+            test_runner: Arc::new(LocalTestRunner),
         }
+    }
+
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    pub fn with_test_runner(mut self, test_runner: Arc<dyn TestRunner>) -> Self {
+        self.test_runner = test_runner;
+        self
     }
 
     pub fn open_with_durable_grants(root: impl Into<PathBuf>) -> Result<Self, AppError> {
@@ -385,6 +400,8 @@ impl App {
             root,
             capabilities: Arc::new(registry),
             operation_id: Mutex::new(None),
+            clock: Arc::new(SystemClock),
+            test_runner: Arc::new(LocalTestRunner),
         })
     }
 
@@ -404,7 +421,7 @@ impl App {
             kind,
             profile,
             workspace: ".".into(),
-            created: now(),
+            created: self.clock.now(),
         });
         self.store.init(&graph)?;
         Ok(graph)
