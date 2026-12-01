@@ -8,6 +8,8 @@ use serde::Serialize;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+pub mod archive;
+
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_SIGNATURE_BYTES: u64 = 64 * 1024;
 const MAX_STATE_BYTES: u64 = 128 * 1024 * 1024;
@@ -62,15 +64,33 @@ impl Verifier {
         public_key: Option<&Path>,
     ) -> Result<BundleVerification, VerifyError> {
         let bundle = resolve(&self.root, bundle);
+        let public_key = public_key.map(|path| resolve(&self.root, path));
+        if bundle.is_file() {
+            let temp = tempfile::tempdir()
+                .map_err(|error| VerifyError::Io(format!("bundle extraction: {error}")))?;
+            archive::extract_archive(&bundle, temp.path()).map_err(VerifyError::Io)?;
+            let manifest_bytes =
+                read_regular_file(&temp.path().join("manifest.json"), MAX_MANIFEST_BYTES)?;
+            return self.verify_internal(temp.path(), public_key.as_deref(), &manifest_bytes);
+        }
+        let manifest_bytes = read_regular_file(&bundle.join("manifest.json"), MAX_MANIFEST_BYTES)?;
+        self.verify_internal(&bundle, public_key.as_deref(), &manifest_bytes)
+    }
+
+    pub fn verify_with_manifest(
+        &self,
+        bundle: &Path,
+        public_key: Option<&Path>,
+        manifest_bytes: &[u8],
+    ) -> Result<BundleVerification, VerifyError> {
+        let bundle = resolve(&self.root, bundle);
         if bundle.is_file() {
             return Err(VerifyError::Invalid(
-                "gts-verify accepts directory bundles only; archive compatibility is retired"
-                    .into(),
+                "verify_with_manifest requires an extracted directory bundle".into(),
             ));
         }
         let public_key = public_key.map(|path| resolve(&self.root, path));
-        let manifest_bytes = read_regular_file(&bundle.join("manifest.json"), MAX_MANIFEST_BYTES)?;
-        self.verify_internal(&bundle, public_key.as_deref(), &manifest_bytes)
+        self.verify_internal(&bundle, public_key.as_deref(), manifest_bytes)
     }
 
     fn verify_internal(
@@ -270,7 +290,7 @@ fn read_regular_file(path: &Path, limit: u64) -> Result<Vec<u8>, VerifyError> {
     Ok(bytes)
 }
 
-fn open_regular_file_nofollow(path: &Path) -> Result<std::fs::File, VerifyError> {
+pub(crate) fn open_regular_file_nofollow(path: &Path) -> Result<std::fs::File, VerifyError> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]

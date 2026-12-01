@@ -90,6 +90,19 @@ fn bundle_inside_a_git_repo_verifies_with_the_non_git_walk() {
 }
 
 #[test]
+fn compressed_bundle_verifies_via_standalone_extraction() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let app = delivered(root);
+    let output = root.join("proof.tar.gz");
+    app.export_bundle_compressed(&output).unwrap();
+    let report = gts_verify::Verifier::new(root)
+        .verify(&output, None)
+        .unwrap();
+    assert!(report.ok, "{report:?}");
+}
+
+#[test]
 fn tampered_workspace_fails() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

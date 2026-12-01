@@ -1,19 +1,17 @@
 //! Application policy: every mutation crosses one validated transaction boundary.
 
 mod bundle;
-mod bundle_archive;
 mod declarations;
 mod diagnostics;
 pub use diagnostics::{
     ProofEffectEntry, ProofExemptionEntry, ProofNodeEntry, ProofReport, ProofRequirementEntry,
 };
+pub use gts_verify::BundleVerification;
 mod effect;
 mod evidence;
 mod lifecycle;
 mod workflow;
 mod worktree;
-
-pub(crate) use bundle::open_regular_file_nofollow;
 
 use gts_artifact::ArtifactStore;
 use gts_capability::{
@@ -21,8 +19,8 @@ use gts_capability::{
     CapabilityReservation, authorize,
 };
 use gts_evidence::{
-    CheckReport, RuleVerdict, argv_for, assess, assess_with_tree, capture_bundle_tree,
-    capture_tree_scoped, file_hash, read_evidence_artifact, run_command, run_test,
+    CheckReport, argv_for, assess, capture_tree_scoped, file_hash, read_evidence_artifact,
+    run_command, run_test,
 };
 use gts_model::{
     ActorIdentity, DeliveryDefinition, Event, EventBody, EventLog, EvidenceScope, EvidenceStrength,
@@ -62,6 +60,8 @@ pub enum AppError {
     Nexus(#[from] gts_nexus::NexusError),
     #[error("{0}")]
     Artifact(#[from] gts_artifact::ArtifactError),
+    #[error("{0}")]
+    Verify(#[from] gts_verify::VerifyError),
     #[error("workspace changed during operation; retry")]
     Conflict,
 }
@@ -316,28 +316,6 @@ pub(crate) fn list_artifact_trash(root: &Path) -> Vec<String> {
     }
     trash.sort();
     trash
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct BundleVerification {
-    /// Total gate: manifest/signature integrity and delivery assessment must pass.
-    pub ok: bool,
-    /// Manifest, signature policy, workspace, event, and artifact checks passed.
-    pub manifest_ok: bool,
-    /// The offline workflow/assurance replay passed; independent of origin.
-    pub delivery_ok: bool,
-    /// `None` for unsigned/no-key verification, `Some(false)` for a failed or
-    /// missing signature requirement, and `Some(true)` for a valid signature.
-    pub signature_ok: Option<bool>,
-    /// Run identity read from the verified manifest, when available.
-    pub run_id: Option<String>,
-    pub graph_sha256: Option<String>,
-    pub events_sha256: Option<String>,
-    pub artifacts: Vec<String>,
-    pub merkle_root: String,
-    pub event_head: Option<String>,
-    pub problems: Vec<String>,
-    pub assessment: CheckReport,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -877,8 +855,8 @@ mod tests {
         changed["run_id"] = serde_json::json!("changed-after-snapshot");
         std::fs::write(&manifest_path, serde_json::to_vec_pretty(&changed).unwrap()).unwrap();
 
-        let bound = app
-            .verify_bundle_internal(&output, Some(&public_path), Ok(snapshot.clone()))
+        let bound = gts_verify::Verifier::new(&app.root)
+            .verify_with_manifest(&output, Some(&public_path), &snapshot)
             .unwrap();
         assert!(bound.ok, "{bound:?}");
         assert_eq!(bound.signature_ok, Some(true));

@@ -1,4 +1,4 @@
-use crate::open_regular_file_nofollow;
+use crate::open_regular_file_nofollow as open_verify_file;
 use flate2::Compression;
 use flate2::read::MultiGzDecoder;
 use flate2::write::GzEncoder;
@@ -9,19 +9,23 @@ use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use tar::{Archive, Builder, EntryType, Header};
 
-pub(crate) const MAX_ARCHIVE_ENTRIES: usize = 200_000;
-pub(crate) const MAX_ARCHIVE_FILE_BYTES: u64 = 1024 * 1024 * 1024;
-pub(crate) const MAX_ARCHIVE_TOTAL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+fn open_regular_file_nofollow(path: &Path) -> Result<std::fs::File, String> {
+    open_verify_file(path).map_err(|error| error.to_string())
+}
+
+pub const MAX_ARCHIVE_ENTRIES: usize = 200_000;
+pub const MAX_ARCHIVE_FILE_BYTES: u64 = 1024 * 1024 * 1024;
+pub const MAX_ARCHIVE_TOTAL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
 #[derive(Debug)]
-pub(crate) enum BundleEntrySource {
+pub enum BundleEntrySource {
     Bytes(Vec<u8>),
     File(PathBuf),
     VerifiedFile(PathBuf, String),
 }
 
 #[derive(Debug)]
-pub(crate) struct BundleEntry {
+pub struct BundleEntry {
     pub path: String,
     pub source: BundleEntrySource,
 }
@@ -61,7 +65,7 @@ impl<R: Read> Read for HashingReader<R> {
     }
 }
 
-pub(crate) fn copy_verified_file(path: &Path, expected: &str, output: &Path) -> Result<(), String> {
+pub fn copy_verified_file(path: &Path, expected: &str, output: &Path) -> Result<(), String> {
     let file = open_regular_file_nofollow(path)?;
     let mut reader = HashingReader::new(file, expected.to_string());
     let mut target = OpenOptions::new()
@@ -74,11 +78,7 @@ pub(crate) fn copy_verified_file(path: &Path, expected: &str, output: &Path) -> 
     reader.verify()
 }
 
-pub(crate) fn write_archive(
-    output: &Path,
-    entries: &[BundleEntry],
-    replace: bool,
-) -> Result<u64, String> {
+pub fn write_archive(output: &Path, entries: &[BundleEntry], replace: bool) -> Result<u64, String> {
     let mut seen = BTreeSet::new();
     for (index, entry) in entries.iter().enumerate() {
         if !seen.insert(&entry.path) {
@@ -148,7 +148,7 @@ pub(crate) fn write_archive(
         .map_err(|error| error.to_string())
 }
 
-pub(crate) fn entries_from_directory(root: &Path) -> Result<Vec<BundleEntry>, String> {
+pub fn entries_from_directory(root: &Path) -> Result<Vec<BundleEntry>, String> {
     fn visit(root: &Path, current: &Path, entries: &mut Vec<BundleEntry>) -> Result<(), String> {
         let mut children = std::fs::read_dir(current)
             .map_err(|error| error.to_string())?
@@ -200,7 +200,7 @@ fn regular_header(size: u64) -> Header {
     header
 }
 
-pub(crate) fn extract_archive(path: &Path, destination: &Path) -> Result<(), String> {
+pub fn extract_archive(path: &Path, destination: &Path) -> Result<(), String> {
     let file = open_regular_file_nofollow(path)?;
     let decoder = MultiGzDecoder::new(file);
     let mut archive = Archive::new(decoder);
@@ -262,7 +262,7 @@ pub(crate) fn extract_archive(path: &Path, destination: &Path) -> Result<(), Str
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct StreamedBundle {
+pub struct StreamedBundle {
     pub manifest_bytes: Option<Vec<u8>>,
     pub signature_bytes: Option<Vec<u8>>,
     pub run_bytes: Option<Vec<u8>>,
@@ -313,7 +313,7 @@ fn stream_sha256<R: Read>(mut reader: R, size: u64, name: &str) -> Result<String
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-pub(crate) fn stream_verify_archive(path: &Path) -> Result<StreamedBundle, String> {
+pub fn stream_verify_archive(path: &Path) -> Result<StreamedBundle, String> {
     const MAX_STREAM_MANIFEST_BYTES: usize = 64 * 1024 * 1024;
     const MAX_STREAM_SIGNATURE_BYTES: usize = 64 * 1024;
     const MAX_STATE_BYTES: usize = 64 * 1024 * 1024;

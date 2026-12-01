@@ -36,8 +36,12 @@ keeps the verifier coupled to runtime compatibility rules.
    - strict v3 event validation;
    - optional detached Ed25519 signature with an external public key;
    - a full offline assessment replay.
-5. Keep `gts verify-bundle` for the current CLI path until the runtime is moved
-   onto `gts-verify`; archive support is a later decision.
+5. Make `gts-verify` the single verification implementation. `gts-app` delegates
+   bundle verification to it, and the bundle archive reader/writer moves into
+   the verifier crate.
+6. Verify compressed bundles by safe extraction into a temporary directory and
+   replaying the same directory verification; no workspace tree is trusted from
+   the live repository.
 
 ## Assumptions
 
@@ -56,8 +60,8 @@ keeps the verifier coupled to runtime compatibility rules.
   single-version and easier to audit.
 - Negative: old v1/v2 bundles and v2 compressed bundles are unverifiable until a
   separate legacy tool or re-export path exists.
-- Negative: `gts verify-bundle` and `gts-verify` temporarily duplicate
-  verification logic.
+- Positive: `gts verify-bundle` and `gts-verify` now share one implementation.
+- Negative: compressed verification stages extracted workspace files on disk.
 
 ## Validation
 
@@ -69,6 +73,8 @@ keeps the verifier coupled to runtime compatibility rules.
 | V-4 | Legacy event readers and migration commands are gone | Build and test removal | `cargo test --workspace`; no `gts-migration` member | PASS |
 | V-5 | v3 event parsing is the only accepted schema | Store/model tests | `cargo test -p gts-model -p gts-store` | PASS |
 | V-6 | A bundle workspace inside a git repository uses its own non-git tree for both manifest checks and assessment replay | Integration test | `bundle_inside_a_git_repo_verifies_with_the_non_git_walk` | PASS |
+| V-7 | Compressed bundles verify through the standalone verifier | Integration test | `compressed_bundle_verifies_via_standalone_extraction` | PASS |
+| V-8 | The runtime delegates verification instead of duplicating it | `cargo test --workspace`; app bundle tests | `bundle` and `bundle_archive` suites | PASS |
 
 ## Revisit triggers
 

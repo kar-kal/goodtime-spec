@@ -13,6 +13,7 @@ gts-model = { path = "../gts-model" }
 gts-proof = { path = "../gts-proof" }
 gts-nexus = { path = "../gts-nexus" }
 gts-store = { path = "../gts-store" }
+gts-verify = { path = "../gts-verify" }
 gts-workflow = { path = "../gts-workflow" }
 chrono.workspace = true
 flate2.workspace = true

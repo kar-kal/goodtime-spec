@@ -619,24 +619,6 @@ impl App {
     }
 }
 
-pub(super) fn failed_assessment(message: String) -> CheckReport {
-    CheckReport {
-        projection_version: gts_model::PROJECTION_VERSION.into(),
-        ok: false,
-        run_status: "invalid".into(),
-        tree_sha256: String::new(),
-        nodes: BTreeMap::new(),
-        tests: Vec::new(),
-        semantics: Vec::new(),
-        failures: vec![RuleVerdict {
-            rule: "BUNDLE".into(),
-            ok: false,
-            detail: message,
-        }],
-        warnings: Vec::new(),
-    }
-}
-
 fn push_action(
     actions: &mut Vec<NextAction>,
     seen: &mut BTreeSet<String>,

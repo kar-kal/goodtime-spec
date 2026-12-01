@@ -15,6 +15,7 @@ path = "src/bin/gts-verify.rs"
 
 [dependencies]
 clap.workspace = true
+flate2.workspace = true
 gts-artifact = { path = "../gts-artifact" }
 gts-evidence = { path = "../gts-evidence" }
 gts-model = { path = "../gts-model" }
@@ -23,6 +24,9 @@ gts-proof = { path = "../gts-proof" }
 gts-store = { path = "../gts-store" }
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(unix)'.dependencies]

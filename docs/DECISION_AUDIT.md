@@ -73,7 +73,7 @@ tests are the current evidence for the affected claims.
 | Exemption reason/owner appear in the proof report | `docs_report_and_next_share_current_assessment` | PASS |
 | Legacy semantic events without exemption details keep their hash | `legacy_semantic_events_without_exemption_details_remain_hash_compatible` | PASS |
 | Event hashes bind the run id | `run_id_is_part_of_the_hash_chain` | PASS |
-| A directory bundle verifies without runtime state | `directory_bundle_verifies_without_runtime_state`; `standalone_binary_verifies_and_reports_exit_code` | PASS |
+| Directory and compressed bundles verify without runtime state | `directory_bundle_verifies_without_runtime_state`; `compressed_bundle_verifies_via_standalone_extraction`; `standalone_binary_verifies_and_reports_exit_code` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.

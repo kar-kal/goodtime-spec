@@ -32,7 +32,7 @@ ln -sfn "$PWD/skills/goodtime-spec" ~/.agents/skills/goodtime-spec
 ```
 
 The runtime binary is `gts`; `gts-verify` is the standalone, runtime-independent
-verifier. It accepts current v3 directory bundles only. See [skills/goodtime-spec/SKILL.md](skills/goodtime-spec/SKILL.md)
+verifier. It accepts current v3 directory and compressed bundles. See [skills/goodtime-spec/SKILL.md](skills/goodtime-spec/SKILL.md)
 and [skills/goodtime-spec/references/commands.md](skills/goodtime-spec/references/commands.md)
 for the full agent workflow and command reference.
 
