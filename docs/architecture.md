@@ -30,8 +30,8 @@
 - `gts-host-protocol`: versioned stdio JSON-RPC DTOs and framing.
 - `gts-broker`: policy delegation, capability negotiation and idempotency.
 - `gts-kernel`: workflow authority, evidence, delivery, leases, and lifecycle;
-  clock, test execution, store state, tree capture, and artifact writes are
-  replaceable kernel ports.
+  clock, test execution, store state, tree capture, artifact writes, and
+  evidence assessment are replaceable kernel ports.
 - `gts-app`: runtime-facing facade that re-exports the kernel; no policy.
 - `gts-runtime`: CLI dispatch, plugin-host framing, broker composition, and
   runtime services.

@@ -10,8 +10,8 @@ pub use gts_identity::{ReviewAttestation, WorkLease, WorkLeaseExecution, WorkLea
 pub use gts_verify::BundleVerification;
 pub use lease::WorkLeaseRequest;
 pub use ports::{
-    ArtifactPort, CheckFn, Clock, FileStore, LocalArtifacts, LocalTestRunner, LocalTree,
-    ReferenceFn, StorePort, SystemClock, TestRunner, TreePort,
+    ArtifactPort, CheckFn, Clock, EvidencePort, FileStore, LocalArtifacts, LocalEvidence,
+    LocalTestRunner, LocalTree, ReferenceFn, StorePort, SystemClock, TestRunner, TreePort,
 };
 mod effect;
 mod evidence;
@@ -25,7 +25,7 @@ use gts_capability::{
     Action, CapabilityError, CapabilityKind, CapabilityRegistry, CapabilityRequest,
     CapabilityReservation, authorize,
 };
-use gts_evidence::{CheckReport, argv_for, assess, file_hash, read_evidence_artifact};
+use gts_evidence::{CheckReport, argv_for};
 use gts_model::{
     ActorIdentity, DeliveryDefinition, Event, EventBody, EventLog, EvidenceScope, EvidenceStrength,
     EvidenceSubjectKind, ExecutionPolicy, Gate, ModelError, Node, ObservationData, Requirement,
@@ -368,6 +368,7 @@ pub struct App {
     test_runner: Arc<dyn TestRunner>,
     tree: Arc<dyn TreePort>,
     artifacts: Arc<dyn ArtifactPort>,
+    evidence: Arc<dyn EvidencePort>,
 }
 
 impl App {
@@ -383,6 +384,7 @@ impl App {
             test_runner: Arc::new(LocalTestRunner),
             tree: Arc::new(LocalTree),
             artifacts,
+            evidence: Arc::new(LocalEvidence),
         }
     }
 
@@ -411,6 +413,11 @@ impl App {
         self
     }
 
+    pub fn with_evidence(mut self, evidence: Arc<dyn EvidencePort>) -> Self {
+        self.evidence = evidence;
+        self
+    }
+
     pub fn open_with_durable_grants(root: impl Into<PathBuf>) -> Result<Self, AppError> {
         let root = root.into();
         let registry =
@@ -425,6 +432,7 @@ impl App {
             test_runner: Arc::new(LocalTestRunner),
             tree: Arc::new(LocalTree),
             artifacts,
+            evidence: Arc::new(LocalEvidence),
         })
     }
 
@@ -457,7 +465,10 @@ impl App {
     pub fn status(&self) -> Result<serde_json::Value, AppError> {
         let snapshot = self.snapshot()?;
         let workflow = project(&snapshot.graph, &snapshot.events)?;
-        let report = assess(&snapshot.graph, &snapshot.events, &self.root)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
+        let report = self
+            .evidence
+            .assess(&snapshot.graph, &snapshot.events, &self.root, tree)?;
         let semantic: Vec<_> = snapshot
             .events
             .events

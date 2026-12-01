@@ -56,7 +56,10 @@ pub struct ProofReport {
 impl App {
     pub(super) fn assessment(&self) -> Result<(Snapshot, CheckReport), AppError> {
         let snapshot = self.snapshot()?;
-        let report = assess(&snapshot.graph, &snapshot.events, &self.root)?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
+        let report = self
+            .evidence
+            .assess(&snapshot.graph, &snapshot.events, &self.root, tree)?;
         Ok((snapshot, report))
     }
 
@@ -542,7 +545,22 @@ impl App {
                 });
             }
         };
-        let report = match assess(&snapshot.graph, &snapshot.events, &self.root) {
+        let tree = match self.tree.capture(&self.root, &snapshot.graph.scope) {
+            Ok(tree) => tree,
+            Err(error) => {
+                problems.push(error.to_string());
+                return Ok(DoctorReport {
+                    ok: false,
+                    problems,
+                    warnings,
+                    info: serde_json::json!({}),
+                });
+            }
+        };
+        let report = match self
+            .evidence
+            .assess(&snapshot.graph, &snapshot.events, &self.root, tree)
+        {
             Ok(report) => report,
             Err(error) => {
                 problems.push(error.to_string());
@@ -585,14 +603,14 @@ impl App {
             }
         }
         for (node, (report, hash)) in reviews {
-            if let Err(error) = read_evidence_artifact(&self.root, report, hash) {
+            if let Err(error) = self.evidence.read_artifact(&self.root, report, hash) {
                 problems.push(format!(
                     "{node}: review artifact unreadable or corrupt: {error}"
                 ));
             }
         }
         for (provider, (report, hash)) in semantics {
-            if let Err(error) = read_evidence_artifact(&self.root, report, hash) {
+            if let Err(error) = self.evidence.read_artifact(&self.root, report, hash) {
                 problems.push(format!(
                     "{provider}: semantic artifact unreadable or corrupt: {error}"
                 ));

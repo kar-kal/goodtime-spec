@@ -1,6 +1,8 @@
 use gts_artifact::{ArtifactError, ArtifactInventory};
-use gts_evidence::{CommandOutput, EvidenceError, TreeSnapshot};
-use gts_kernel::{App, ArtifactPort, Clock, NewTest, StorePort, TestRunner, TreePort};
+use gts_evidence::{CheckReport, CommandOutput, EvidenceError, TreeSnapshot};
+use gts_kernel::{
+    App, ArtifactPort, Clock, EvidencePort, NewTest, StorePort, TestRunner, TreePort,
+};
 use gts_model::{
     ActorIdentity, ActorRole, EventLog, EvidenceScope, ObservationData, Profile, RunGraph, RunKind,
     RunnerKind,
@@ -322,4 +324,81 @@ fn tree_and_artifact_ports_drive_review_hashing() {
     assert_eq!(report_sha256, "a".repeat(64));
     assert_eq!(tree_sha256, "b".repeat(64));
     assert_eq!(artifacts.stored.lock().unwrap()[0], b"PASS\n");
+}
+
+#[derive(Default)]
+struct FakeEvidence {
+    assessments: AtomicUsize,
+    exclusions: AtomicUsize,
+}
+
+impl EvidencePort for FakeEvidence {
+    fn assess(
+        &self,
+        _graph: &RunGraph,
+        _events: &EventLog,
+        _root: &Path,
+        tree: TreeSnapshot,
+    ) -> Result<CheckReport, EvidenceError> {
+        self.assessments.fetch_add(1, Ordering::SeqCst);
+        Ok(CheckReport {
+            projection_version: gts_model::PROJECTION_VERSION.into(),
+            ok: true,
+            run_status: "active".into(),
+            tree_sha256: tree.tree_sha256,
+            nodes: Default::default(),
+            tests: Vec::new(),
+            semantics: Vec::new(),
+            failures: Vec::new(),
+            warnings: Vec::new(),
+        })
+    }
+
+    fn read_artifact(
+        &self,
+        _root: &Path,
+        _relative: &str,
+        _expected: &str,
+    ) -> Result<Vec<u8>, String> {
+        Ok(Vec::new())
+    }
+
+    fn file_hash(&self, _root: &Path, _file: &str) -> Result<String, EvidenceError> {
+        Ok("c".repeat(64))
+    }
+
+    fn evidence_excluded(
+        &self,
+        _relative: &str,
+        _scope: &EvidenceScope,
+    ) -> Result<bool, EvidenceError> {
+        self.exclusions.fetch_add(1, Ordering::SeqCst);
+        Ok(false)
+    }
+}
+
+#[test]
+fn evidence_port_controls_assessment_and_artifact_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let evidence = Arc::new(FakeEvidence::default());
+    let app = App::open(dir.path())
+        .with_tree(Arc::new(FixedTree))
+        .with_evidence(evidence.clone());
+    let meta = actor(ActorRole::Meta, "meta-1");
+    app.init("ports", RunKind::Docs, Profile::Standard).unwrap();
+    app.add_requirement(&meta, "The guide SHALL exist", "P1")
+        .unwrap();
+    let report = app.check().unwrap();
+    assert!(report.ok);
+    assert_eq!(report.tree_sha256, "b".repeat(64));
+    assert_eq!(evidence.assessments.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        evidence.file_hash(dir.path(), "GUIDE.md").unwrap(),
+        "c".repeat(64)
+    );
+    assert!(
+        !evidence
+            .evidence_excluded("reviews/N-001.md", &EvidenceScope::default())
+            .unwrap()
+    );
 }

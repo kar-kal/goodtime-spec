@@ -77,7 +77,7 @@ impl App {
                 .iter()
                 .filter(|test| test.node.as_deref() == Some(node))
             {
-                ensure_red(&snapshot, test, &self.root)?;
+                ensure_red(&snapshot, test, &self.root, self.evidence.as_ref())?;
             }
         }
         let mut bodies = vec![EventBody::Started {
@@ -295,7 +295,10 @@ impl App {
                 return Ok(event.clone());
             }
         }
-        if !gts_evidence::evidence_excluded(report, &snapshot.graph.scope)? {
+        if !self
+            .evidence
+            .evidence_excluded(report, &snapshot.graph.scope)?
+        {
             return Err(reject(
                 "review report must be outside the evidence scope (for example reviews/N-001.md)",
             ));

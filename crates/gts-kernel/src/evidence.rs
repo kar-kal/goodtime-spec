@@ -93,7 +93,10 @@ impl App {
         if snapshot.graph.run.kind != RunKind::Code {
             return Err(reject("semantic record requires a code run"));
         }
-        if !gts_evidence::evidence_excluded(report, &snapshot.graph.scope)? {
+        if !self
+            .evidence
+            .evidence_excluded(report, &snapshot.graph.scope)?
+        {
             return Err(reject(
                 "semantic report must be outside the evidence scope (for example dist/mutation.json)",
             ));
@@ -164,7 +167,10 @@ impl App {
         if before.graph.run.kind != RunKind::Code {
             return Err(reject("semantic run requires a code run"));
         }
-        if !gts_evidence::evidence_excluded(report, &before.graph.scope)? {
+        if !self
+            .evidence
+            .evidence_excluded(report, &before.graph.scope)?
+        {
             return Err(reject(
                 "semantic report must be outside the evidence scope (for example dist/mutation.json)",
             ));
@@ -544,12 +550,13 @@ pub(super) fn ensure_red(
     snapshot: &Snapshot,
     test: &TestDecl,
     root: &Path,
+    evidence: &dyn EvidencePort,
 ) -> Result<(), AppError> {
     let argv = argv_for(test)?;
     let current_file = test
         .file
         .as_ref()
-        .map(|file| file_hash(root, file))
+        .map(|file| evidence.file_hash(root, file))
         .transpose()?;
     let red = snapshot
         .events

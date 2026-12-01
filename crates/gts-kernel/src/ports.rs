@@ -1,7 +1,7 @@
 //! Kernel I/O ports: clock and test execution.
 
 use gts_artifact::{ArtifactError, ArtifactInventory, ArtifactStore};
-use gts_evidence::{CommandOutput, EvidenceError, TreeSnapshot};
+use gts_evidence::{CheckReport, CommandOutput, EvidenceError, TreeSnapshot};
 use gts_model::{EventLog, EvidenceScope, ObservationData, RunGraph};
 use gts_store::{ArtifactGcReceipt, ArtifactGcRequest, Snapshot, Store, StoreError};
 use std::collections::BTreeSet;
@@ -152,6 +152,62 @@ impl ArtifactPort for LocalArtifacts {
         std::fs::metadata(self.store.path(hash))
             .map(|metadata| metadata.len())
             .map_err(|error| ArtifactError::Io(error.to_string()))
+    }
+}
+
+pub trait EvidencePort: Send + Sync {
+    fn assess(
+        &self,
+        graph: &RunGraph,
+        events: &EventLog,
+        root: &Path,
+        tree: TreeSnapshot,
+    ) -> Result<CheckReport, EvidenceError>;
+
+    fn read_artifact(&self, root: &Path, relative: &str, expected: &str)
+    -> Result<Vec<u8>, String>;
+
+    fn file_hash(&self, root: &Path, file: &str) -> Result<String, EvidenceError>;
+
+    fn evidence_excluded(
+        &self,
+        relative: &str,
+        scope: &EvidenceScope,
+    ) -> Result<bool, EvidenceError>;
+}
+
+pub struct LocalEvidence;
+
+impl EvidencePort for LocalEvidence {
+    fn assess(
+        &self,
+        graph: &RunGraph,
+        events: &EventLog,
+        root: &Path,
+        tree: TreeSnapshot,
+    ) -> Result<CheckReport, EvidenceError> {
+        gts_evidence::assess_with_tree(graph, events, root, tree)
+    }
+
+    fn read_artifact(
+        &self,
+        root: &Path,
+        relative: &str,
+        expected: &str,
+    ) -> Result<Vec<u8>, String> {
+        gts_evidence::read_evidence_artifact(root, relative, expected)
+    }
+
+    fn file_hash(&self, root: &Path, file: &str) -> Result<String, EvidenceError> {
+        gts_evidence::file_hash(root, file)
+    }
+
+    fn evidence_excluded(
+        &self,
+        relative: &str,
+        scope: &EvidenceScope,
+    ) -> Result<bool, EvidenceError> {
+        gts_evidence::evidence_excluded(relative, scope)
     }
 }
 
