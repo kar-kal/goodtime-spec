@@ -182,7 +182,9 @@ networked control transport move to later gates.
   local archive assumptions. (Implemented: entry streaming for destination ports,
   archive bindings through `StorePort`, and directory/archive remote-sink tests;
   an object-store client remains a later adapter.)
-- Add worker/journal/doctor observability and audit export.
+- Add worker/journal/doctor observability and audit export. (Implemented:
+  `RunnerHealthReport` in doctor, read-only journal status via `gts journal`,
+  and structured `gts audit --output`.)
 - Add power-loss and process-group fault evidence where feasible.
 
 Exit evidence: crash/restart matrices, bounded journal retention, remote bundle

@@ -42,9 +42,9 @@
   worker token authentication, signed authority/worker identity, action-scoped
   enrollment grants with live and push revocation, a versioned grant control channel,
   run/node scopes, signed execution receipts, remote workspace handles, kernel
-  test/effect composition, a crash-consistent worker journal, remote-capable
-  bundle sinks and archive inventory, pooled worker health, and process-group
-  cleanup.
+  test/effect composition, a crash-consistent worker journal with status
+  reporting, remote-capable bundle sinks and archive inventory, pooled worker
+  health, audit export, and process-group cleanup.
 - `gts-cli`: thin binary entry point into the runtime.
 
 ## Truth model
