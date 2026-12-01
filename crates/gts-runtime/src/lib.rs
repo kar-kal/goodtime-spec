@@ -1,6 +1,7 @@
 //! Runtime composition for the CLI, plugin host, and future platform services.
 
 mod cli;
+pub mod journal;
 pub mod worker;
 pub use cli::run;
 

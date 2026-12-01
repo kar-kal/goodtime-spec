@@ -241,6 +241,14 @@ enum Command {
     },
     Next,
     Doctor,
+    Journal {
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    Audit {
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
     Status,
     DeliveryCheck,
     Deliver {
@@ -1711,6 +1719,60 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                     code: 1,
                     message: String::new(),
                 });
+            }
+        }
+        Command::Journal { dir } => {
+            let dir = dir
+                .clone()
+                .or_else(|| cli.worker_journal.clone())
+                .ok_or_else(|| CliError {
+                    code: 1,
+                    message: "journal directory required: pass --dir or --worker-journal".into(),
+                })?;
+            let status = crate::journal::status(&crate::journal::JournalConfig::new(dir)).map_err(
+                |error| CliError {
+                    code: 1,
+                    message: error,
+                },
+            )?;
+            emit(cli.json, &status)?;
+        }
+        Command::Audit { output } => {
+            let report = app.audit_report().map_err(map_app)?;
+            let mut value = serde_json::to_value(&report).map_err(|error| CliError {
+                code: 1,
+                message: error.to_string(),
+            })?;
+            if let Some(dir) = &cli.worker_journal {
+                let status =
+                    crate::journal::status(&crate::journal::JournalConfig::new(dir.clone()))
+                        .map_err(|error| CliError {
+                            code: 1,
+                            message: error,
+                        })?;
+                value["journal"] = serde_json::to_value(status).map_err(|error| CliError {
+                    code: 1,
+                    message: error.to_string(),
+                })?;
+            }
+            match output {
+                Some(path) => {
+                    let target = if path.is_absolute() {
+                        path.clone()
+                    } else {
+                        cli.root.join(path)
+                    };
+                    write_json_new(&target, &value)?;
+                    emit(
+                        cli.json,
+                        &serde_json::json!({
+                            "path": target.display().to_string(),
+                            "events": report.events.len(),
+                            "artifacts": report.artifacts.len(),
+                        }),
+                    )?;
+                }
+                None => emit(cli.json, &value)?,
             }
         }
         Command::Status => emit(cli.json, &app.status().map_err(map_app)?)?,

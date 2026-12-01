@@ -53,7 +53,92 @@ pub struct ProofReport {
     pub effects: Vec<ProofEffectEntry>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct AuditEventEntry {
+    pub seq: u64,
+    pub at: String,
+    pub actor_role: String,
+    pub actor_session: String,
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operation_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AuditReport {
+    pub run: String,
+    pub status: String,
+    pub event_head: Option<String>,
+    pub tree_sha256: String,
+    pub check_ok: bool,
+    pub events: Vec<AuditEventEntry>,
+    pub operation_ids: Vec<String>,
+    pub actors: BTreeMap<String, usize>,
+    pub artifacts: Vec<String>,
+    pub invalid_artifacts: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worker: Option<RunnerHealthReport>,
+    pub warnings: Vec<String>,
+}
+
 impl App {
+    pub fn audit_report(&self) -> Result<AuditReport, AppError> {
+        let snapshot = self.snapshot()?;
+        let check = self.check()?;
+        let inventory = self.artifacts.inventory()?;
+        let mut events = Vec::with_capacity(snapshot.events.events.len());
+        let mut operation_ids = BTreeSet::new();
+        let mut actors: BTreeMap<String, usize> = BTreeMap::new();
+        for event in &snapshot.events.events {
+            let kind = serde_json::to_value(&event.body)
+                .ok()
+                .and_then(|value| {
+                    value
+                        .get("type")
+                        .and_then(|kind| kind.as_str())
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| "unknown".into());
+            let role = format!("{:?}", event.actor.role).to_ascii_lowercase();
+            *actors
+                .entry(format!("{role}:{}", event.actor.session))
+                .or_default() += 1;
+            if let Some(operation_id) = &event.operation_id {
+                operation_ids.insert(operation_id.clone());
+            }
+            events.push(AuditEventEntry {
+                seq: event.seq,
+                at: event.at.clone(),
+                actor_role: role,
+                actor_session: event.actor.session.clone(),
+                kind,
+                operation_id: event.operation_id.clone(),
+            });
+        }
+        Ok(AuditReport {
+            run: snapshot.graph.run.id,
+            status: check.run_status.clone(),
+            event_head: snapshot
+                .events
+                .events
+                .last()
+                .map(|event| event.hash.clone()),
+            tree_sha256: check.tree_sha256.clone(),
+            check_ok: check.ok,
+            events,
+            operation_ids: operation_ids.into_iter().collect(),
+            actors,
+            artifacts: inventory.hashes.into_iter().collect(),
+            invalid_artifacts: inventory.invalid_entries,
+            worker: self.test_runner.health(),
+            warnings: check
+                .warnings
+                .into_iter()
+                .map(|warning| warning.detail)
+                .collect(),
+        })
+    }
+
     pub(super) fn assessment(&self) -> Result<(Snapshot, CheckReport), AppError> {
         let snapshot = self.snapshot()?;
         let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
@@ -627,6 +712,12 @@ impl App {
         for trash in list_artifact_trash(&self.root) {
             warnings.push(format!("crash-left artifact trash: {trash}"));
         }
+        let worker = self.test_runner.health();
+        if let Some(health) = &worker {
+            if health.control_required && !health.control_connected {
+                warnings.push("worker control channel is disconnected".into());
+            }
+        }
         Ok(DoctorReport {
             ok: problems.is_empty(),
             problems,
@@ -637,6 +728,7 @@ impl App {
                 "tree_sha256": report.tree_sha256,
                 "policy": snapshot.graph.policy,
                 "scope": snapshot.graph.scope,
+                "worker": worker,
             }),
         })
     }

@@ -5,6 +5,7 @@ use gts_evidence::{CheckReport, CommandOutput, EvidenceError, TreeSnapshot};
 use gts_model::{EventLog, EvidenceScope, ObservationData, RunGraph};
 use gts_store::{ArtifactGcReceipt, ArtifactGcRequest, Snapshot, Store, StoreError};
 use gts_verify::archive::{self as bundle_archive, BundleEntry, BundleEntrySource};
+use serde::Serialize;
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -423,7 +424,23 @@ impl Clock for SystemClock {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RunnerHealthReport {
+    pub active_workers: usize,
+    pub idle_workers: usize,
+    pub max_workers: usize,
+    pub active_requests: usize,
+    pub queued_requests: usize,
+    pub control_required: bool,
+    pub control_connected: bool,
+    pub control_version: u64,
+}
+
 pub trait TestRunner: Send + Sync {
+    fn health(&self) -> Option<RunnerHealthReport> {
+        None
+    }
+
     fn run_test(
         &self,
         root: &Path,

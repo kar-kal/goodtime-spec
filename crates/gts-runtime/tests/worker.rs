@@ -1290,3 +1290,40 @@ fn journal_expired_markers_are_bounded() {
     assert!(journal.join("2.expired").exists());
     assert!(journal.join("3.response.json").exists());
 }
+
+#[test]
+fn journal_status_reports_durable_entries_and_limits() {
+    let workspace = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let journal = state.path().join("journal");
+    let runner = RemoteTestRunner::new(vec![
+        env!("CARGO_BIN_EXE_gts-worker").into(),
+        "--journal-dir".into(),
+        journal.display().to_string(),
+        "--journal-max-entries".into(),
+        "1".into(),
+        "--journal-max-expired".into(),
+        "1".into(),
+    ]);
+    for id in 1..=2 {
+        runner
+            .run_command_with_id(
+                id,
+                &["sh".into(), "-c".into(), format!("printf {id}")],
+                workspace.path(),
+                std::time::Duration::from_secs(5),
+            )
+            .unwrap();
+    }
+    drop(runner);
+    let status = gts_runtime::journal::status(
+        &gts_runtime::journal::JournalConfig::new(journal).with_limits(1, 256 * 1024 * 1024, 1),
+    )
+    .unwrap();
+    assert_eq!(status.responses, 1);
+    assert_eq!(status.expired, 1);
+    assert_eq!(status.started, 0);
+    assert_eq!(status.temporary, 0);
+    assert_eq!(status.newest_response_id, Some(2));
+    assert_eq!(status.max_entries, 1);
+}

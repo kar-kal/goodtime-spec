@@ -1316,6 +1316,20 @@ impl RemoteTestRunner {
 }
 
 impl TestRunner for RemoteTestRunner {
+    fn health(&self) -> Option<gts_kernel::RunnerHealthReport> {
+        let health = RemoteTestRunner::health(self);
+        Some(gts_kernel::RunnerHealthReport {
+            active_workers: health.pool.active,
+            idle_workers: health.pool.idle,
+            max_workers: health.pool.max,
+            active_requests: health.active_requests,
+            queued_requests: health.queued_requests,
+            control_required: health.control_required,
+            control_connected: health.control_connected,
+            control_version: health.control_version,
+        })
+    }
+
     fn run_test(
         &self,
         root: &Path,

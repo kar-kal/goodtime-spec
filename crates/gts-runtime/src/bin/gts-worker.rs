@@ -3,278 +3,22 @@ use gts_identity::{
     WorkerReceipt, WorkerReceiptClaim, public_key_pem, sign_worker_receipt, signing_key_from_pem,
     verifying_key_from_pem,
 };
+use gts_runtime::journal::{
+    DEFAULT_MAX_BYTES, DEFAULT_MAX_ENTRIES, DEFAULT_MAX_EXPIRED, Journal, JournalConfig,
+};
 use gts_runtime::worker::{
     WORKER_PROTOCOL, WorkerCommandOutput, WorkerRequest, WorkerRequestKind, WorkerResponse,
     WorkspaceFile, WorkspaceLocation, hex_decode, hex_encode, request_payload, response_payload,
 };
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 const MAX_CACHED_RESPONSES: usize = 1024;
 const MAX_CACHED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_CACHE_ENTRY_BYTES: usize = 4 * 1024 * 1024;
-
-#[derive(Serialize, Deserialize)]
-struct JournalEntry {
-    payload_sha256: String,
-    response: WorkerResponse,
-}
-
-struct Journal {
-    dir: PathBuf,
-    max_entries: usize,
-    max_bytes: u64,
-    max_expired: usize,
-}
-
-impl Journal {
-    fn open(
-        dir: PathBuf,
-        max_entries: usize,
-        max_bytes: u64,
-        max_expired: usize,
-    ) -> Result<Self, String> {
-        std::fs::create_dir_all(&dir).map_err(|error| format!("journal dir: {error}"))?;
-        let journal = Self {
-            dir,
-            max_entries: max_entries.max(1),
-            max_bytes: max_bytes.max(1),
-            max_expired: max_expired.max(1),
-        };
-        journal.compact()?;
-        Ok(journal)
-    }
-
-    fn expired_path(&self, id: u64) -> PathBuf {
-        self.dir.join(format!("{id}.expired"))
-    }
-
-    fn response_path(&self, id: u64) -> PathBuf {
-        self.dir.join(format!("{id}.response.json"))
-    }
-
-    fn started_path(&self, id: u64) -> PathBuf {
-        self.dir.join(format!("{id}.started"))
-    }
-
-    fn sync_dir(&self) -> Result<(), String> {
-        sync_directory(&self.dir)
-    }
-
-    fn temp_path(&self, name: &str) -> PathBuf {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        self.dir.join(format!(
-            ".{name}.{}.{}.tmp",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ))
-    }
-
-    fn write_atomic(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "journal".into());
-        let temp = self.temp_path(&name);
-        let result = (|| {
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temp)
-                .map_err(|error| format!("journal temp: {error}"))?;
-            file.write_all(bytes)
-                .and_then(|()| file.sync_all())
-                .map_err(|error| format!("journal write: {error}"))
-        })();
-        if let Err(error) = result {
-            let _ = std::fs::remove_file(&temp);
-            return Err(error);
-        }
-        std::fs::rename(&temp, path).map_err(|error| format!("journal rename: {error}"))?;
-        self.sync_dir()
-    }
-
-    fn compact(&self) -> Result<(), String> {
-        let mut entries: Vec<(u64, PathBuf, u64, bool)> = Vec::new();
-        let mut total_bytes = 0_u64;
-        for entry in
-            std::fs::read_dir(&self.dir).map_err(|error| format!("journal scan: {error}"))?
-        {
-            let entry = entry.map_err(|error| format!("journal scan: {error}"))?;
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with('.') && name.ends_with(".tmp") {
-                let _ = std::fs::remove_file(entry.path());
-                continue;
-            }
-            let parsed = if let Some(id) = name.strip_suffix(".response.json") {
-                id.parse::<u64>().ok().map(|id| (id, true))
-            } else {
-                name.strip_suffix(".started")
-                    .and_then(|id| id.parse::<u64>().ok())
-                    .map(|id| (id, false))
-            };
-            let Some((id, is_response)) = parsed else {
-                continue;
-            };
-            let metadata = entry
-                .metadata()
-                .map_err(|error| format!("journal metadata: {error}"))?;
-            total_bytes += metadata.len();
-            entries.push((id, entry.path(), metadata.len(), is_response));
-        }
-        let mut count = entries.len();
-        entries.sort_by_key(|(id, _, _, _)| *id);
-        let mut removed = false;
-        for (id, path, bytes, is_response) in entries {
-            if count <= self.max_entries && total_bytes <= self.max_bytes {
-                break;
-            }
-            let payload_sha256 = if is_response {
-                let data =
-                    std::fs::read(&path).map_err(|error| format!("journal read: {error}"))?;
-                serde_json::from_slice::<JournalEntry>(&data)
-                    .map_err(|error| format!("journal entry: {error}"))?
-                    .payload_sha256
-            } else {
-                let data =
-                    std::fs::read(&path).map_err(|error| format!("journal read: {error}"))?;
-                String::from_utf8_lossy(&data).trim().to_string()
-            };
-            self.write_atomic(&self.expired_path(id), payload_sha256.as_bytes())?;
-            std::fs::remove_file(&path).map_err(|error| format!("journal remove: {error}"))?;
-            removed = true;
-            count = count.saturating_sub(1);
-            total_bytes = total_bytes.saturating_sub(bytes);
-        }
-        if removed {
-            self.sync_dir()?;
-        }
-        self.compact_expired()
-    }
-
-    fn compact_expired(&self) -> Result<(), String> {
-        let mut expired = Vec::new();
-        for entry in
-            std::fs::read_dir(&self.dir).map_err(|error| format!("journal scan: {error}"))?
-        {
-            let entry = entry.map_err(|error| format!("journal scan: {error}"))?;
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            let Some(id) = name.strip_suffix(".expired") else {
-                continue;
-            };
-            let Ok(id) = id.parse::<u64>() else {
-                continue;
-            };
-            expired.push((id, entry.path()));
-        }
-        if expired.len() <= self.max_expired {
-            return Ok(());
-        }
-        expired.sort_by_key(|(id, _)| *id);
-        let remove = expired.len() - self.max_expired;
-        for (_, path) in expired.into_iter().take(remove) {
-            std::fs::remove_file(path).map_err(|error| format!("journal remove: {error}"))?;
-        }
-        self.sync_dir()
-    }
-
-    fn lookup(&self, id: u64, payload_sha256: &str) -> Result<Option<WorkerResponse>, String> {
-        let response_path = self.response_path(id);
-        if let Ok(bytes) = std::fs::read(&response_path) {
-            let entry: JournalEntry = serde_json::from_slice(&bytes)
-                .map_err(|error| format!("journal response: {error}"))?;
-            if entry.payload_sha256 != payload_sha256 {
-                return Err("request id reused with a different payload".into());
-            }
-            return Ok(Some(entry.response));
-        }
-        let started_path = self.started_path(id);
-        if let Ok(bytes) = std::fs::read(&started_path) {
-            let started = String::from_utf8_lossy(&bytes);
-            if started.trim() != payload_sha256 {
-                return Err("request id reused with a different payload".into());
-            }
-            return Err(
-                "request id was started but no response was journaled; refusing replay".into(),
-            );
-        }
-        if let Ok(bytes) = std::fs::read(self.expired_path(id)) {
-            let expired = String::from_utf8_lossy(&bytes);
-            if expired.trim() != payload_sha256 {
-                return Err("request id reused with a different payload".into());
-            }
-            return Err("journal entry expired; refusing replay".into());
-        }
-        Ok(None)
-    }
-
-    fn mark_started(&self, id: u64, payload_sha256: &str) -> Result<(), String> {
-        let path = self.started_path(id);
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(mut file) => {
-                file.write_all(payload_sha256.as_bytes())
-                    .and_then(|()| file.sync_all())
-                    .map_err(|error| format!("journal started: {error}"))?;
-                drop(file);
-                self.sync_dir()
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                let bytes =
-                    std::fs::read(&path).map_err(|error| format!("journal started: {error}"))?;
-                if String::from_utf8_lossy(&bytes).trim() == payload_sha256 {
-                    Ok(())
-                } else {
-                    Err("request id reused with a different payload".into())
-                }
-            }
-            Err(error) => Err(format!("journal started: {error}")),
-        }
-    }
-
-    fn store(
-        &self,
-        id: u64,
-        payload_sha256: &str,
-        response: &WorkerResponse,
-    ) -> Result<(), String> {
-        let entry = JournalEntry {
-            payload_sha256: payload_sha256.into(),
-            response: response.clone(),
-        };
-        let bytes =
-            serde_json::to_vec(&entry).map_err(|error| format!("journal entry: {error}"))?;
-        self.write_atomic(&self.response_path(id), &bytes)?;
-        let _ = std::fs::remove_file(self.started_path(id));
-        self.sync_dir()?;
-        let _ = self.compact();
-        Ok(())
-    }
-}
-
-fn sync_directory(path: &Path) -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        std::fs::File::open(path)
-            .and_then(|dir| dir.sync_all())
-            .map_err(|error| format!("journal dir sync: {error}"))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Ok(())
-    }
-}
 
 fn workspace_root_from_args() -> Result<Option<PathBuf>, String> {
     let mut args = std::env::args().skip(1);
@@ -367,12 +111,12 @@ impl WorkspaceStore {
     }
 }
 
-fn journal_from_args() -> Result<Option<Journal>, String> {
+fn journal_from_args() -> Result<Option<JournalConfig>, String> {
     let mut args = std::env::args().skip(1);
     let mut dir = None;
-    let mut max_entries = 4096_usize;
-    let mut max_bytes = 256_u64 * 1024 * 1024;
-    let mut max_expired = 4096_usize;
+    let mut max_entries = DEFAULT_MAX_ENTRIES;
+    let mut max_bytes = DEFAULT_MAX_BYTES;
+    let mut max_expired = DEFAULT_MAX_EXPIRED;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--journal-dir" => {
@@ -406,20 +150,27 @@ fn journal_from_args() -> Result<Option<Journal>, String> {
         }
     }
     match dir {
-        Some(dir) => Journal::open(
-            Path::new(&dir).to_path_buf(),
-            max_entries,
-            max_bytes,
-            max_expired,
-        )
-        .map(Some),
+        Some(dir) => Ok(Some(
+            JournalConfig::new(Path::new(&dir).to_path_buf()).with_limits(
+                max_entries,
+                max_bytes,
+                max_expired,
+            ),
+        )),
         None => Ok(None),
     }
 }
 
 fn main() -> ExitCode {
     let journal = match journal_from_args() {
-        Ok(journal) => journal,
+        Ok(Some(config)) => match Journal::open(config) {
+            Ok(journal) => Some(journal),
+            Err(error) => {
+                eprintln!("worker journal: {error}");
+                return ExitCode::from(1);
+            }
+        },
+        Ok(None) => None,
         Err(error) => {
             eprintln!("worker journal: {error}");
             return ExitCode::from(1);
