@@ -2,7 +2,7 @@
 
 use gts_artifact::ArtifactStore;
 use gts_evidence::RuleVerdict;
-use gts_evidence::{CheckReport, assess};
+use gts_evidence::{CheckReport, assess_with_tree};
 use gts_proof::BundleManifest;
 use serde::Serialize;
 use std::io::Read;
@@ -185,7 +185,7 @@ impl Verifier {
 
         let manifest_ok = problems.is_empty();
         let assessment = if manifest_ok {
-            assess(&graph, &events, &workspace)?
+            assess_with_tree(&graph, &events, &workspace, tree.clone())?
         } else {
             failed_assessment("bundle manifest or artifact verification failed".into())
         };

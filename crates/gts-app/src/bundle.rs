@@ -791,7 +791,7 @@ impl App {
         }
         let manifest_ok = problems.is_empty();
         let assessment = if manifest_ok {
-            assess(&graph, &events, &workspace)?
+            assess_with_tree(&graph, &events, &workspace, tree.clone())?
         } else {
             failed_assessment("bundle manifest or artifact verification failed".into())
         };
