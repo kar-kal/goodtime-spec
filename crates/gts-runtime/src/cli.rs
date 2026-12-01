@@ -604,6 +604,8 @@ enum WorkerCommand {
         principal: String,
         #[arg(long = "worker-key")]
         worker_key: std::path::PathBuf,
+        #[arg(long, default_value = "test,command")]
+        actions: String,
         #[arg(long = "ttl-seconds", default_value = "86400")]
         ttl_seconds: i64,
         #[arg(long)]
@@ -851,12 +853,12 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 message: error.to_string(),
             })?;
         }
-        for grant in app.worker_grants().map_err(map_app)? {
-            runner = runner.with_worker_grant(grant).map_err(|error| CliError {
-                code: 1,
-                message: error.to_string(),
-            })?;
-        }
+        let root = cli.root.clone();
+        runner = runner.with_grant_source(std::sync::Arc::new(move || {
+            gts_kernel::App::open(&root)
+                .worker_grants()
+                .map_err(|error| error.to_string())
+        }));
         app = app.with_test_runner(std::sync::Arc::new(runner));
     }
     app.set_operation_id(cli.operation_id.clone());
@@ -1397,6 +1399,7 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
             WorkerCommand::Enroll {
                 principal,
                 worker_key,
+                actions,
                 ttl_seconds,
                 out,
                 actor,
@@ -1406,11 +1409,18 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                         code: 1,
                         message: format!("{}: {error}", worker_key.display()),
                     })?;
+                let actions = actions
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|action| !action.is_empty())
+                    .map(str::to_string)
+                    .collect();
                 let (grant, _) = app
                     .enroll_worker(
                         &actor.identity(),
                         principal,
                         &worker_public_key,
+                        actions,
                         *ttl_seconds,
                     )
                     .map_err(map_app)?;

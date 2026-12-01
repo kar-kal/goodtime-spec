@@ -408,11 +408,23 @@ fn worker_grants_are_enrolled_and_revoked() {
     let (app, meta, object) = strict_app(dir.path());
     let worker = gts_identity::generate_keys().unwrap();
     let (grant, _) = app
-        .enroll_worker(&meta, "worker@example", &worker.public_pem, 3600)
+        .enroll_worker(
+            &meta,
+            "worker@example",
+            &worker.public_pem,
+            vec!["test".into(), "command".into()],
+            3600,
+        )
         .unwrap();
     assert_eq!(app.worker_grants().unwrap().len(), 1);
     let error = app
-        .enroll_worker(&object, "other@example", &worker.public_pem, 3600)
+        .enroll_worker(
+            &object,
+            "other@example",
+            &worker.public_pem,
+            vec!["test".into()],
+            3600,
+        )
         .unwrap_err();
     assert!(error.to_string().contains("enrollworker"), "{error}");
     app.revoke_worker(&meta, &grant.claim.grant_id, "retired")

@@ -577,6 +577,7 @@ fn signed_worker_accepts_an_enrolled_grant() {
         gts_identity::WorkerGrantClaim {
             grant_id: "grant-runtime".into(),
             principal: "worker@example".into(),
+            actions: vec!["test".into(), "command".into()],
             worker_public_key: worker.public_pem.clone(),
             issued_at: "2026-12-01T00:00:00Z".into(),
             expires_at: "2099-12-01T00:00:00Z".into(),
@@ -597,4 +598,85 @@ fn signed_worker_accepts_an_enrolled_grant() {
         )
         .unwrap();
     assert_eq!(output.stdout, b"granted");
+}
+
+#[cfg(unix)]
+fn runtime_grant(
+    authority: &gts_identity::KeyMaterial,
+    worker: &gts_identity::KeyMaterial,
+    actions: &[&str],
+) -> gts_identity::WorkerGrant {
+    let authority_key = gts_identity::signing_key_from_pem(&authority.private_pem).unwrap();
+    gts_identity::sign_worker_grant(
+        &authority_key,
+        gts_identity::WorkerGrantClaim {
+            grant_id: format!("grant-{}", actions.join("-")),
+            principal: "worker@example".into(),
+            actions: actions.iter().map(|action| (*action).to_string()).collect(),
+            worker_public_key: worker.public_pem.clone(),
+            issued_at: "2026-12-01T00:00:00Z".into(),
+            expires_at: "2099-12-01T00:00:00Z".into(),
+            issuer: "authority@example".into(),
+        },
+    )
+    .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn signed_worker_rejects_an_action_outside_the_grant_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let authority = gts_identity::generate_keys().unwrap();
+    let worker = gts_identity::generate_keys().unwrap();
+    let script = signed_worker(dir.path(), &authority.public_pem, &worker.private_pem);
+    let grant = runtime_grant(&authority, &worker, &["test"]);
+    let runner = RemoteTestRunner::new(vec![script.display().to_string()])
+        .with_authority_key_pem(&authority.private_pem)
+        .unwrap()
+        .with_worker_grant(grant)
+        .unwrap();
+    let error = runner
+        .run_command(
+            &["true".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("not authorized"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn live_grant_revocation_blocks_later_requests() {
+    use std::sync::{Arc, Mutex};
+    let dir = tempfile::tempdir().unwrap();
+    let authority = gts_identity::generate_keys().unwrap();
+    let worker = gts_identity::generate_keys().unwrap();
+    let script = signed_worker(dir.path(), &authority.public_pem, &worker.private_pem);
+    let grants = Arc::new(Mutex::new(vec![runtime_grant(
+        &authority,
+        &worker,
+        &["test", "command"],
+    )]));
+    let source = grants.clone();
+    let runner = RemoteTestRunner::new(vec![script.display().to_string()])
+        .with_authority_key_pem(&authority.private_pem)
+        .unwrap()
+        .with_grant_source(Arc::new(move || Ok(source.lock().unwrap().clone())));
+    runner
+        .run_command(
+            &["sh".into(), "-c".into(), "printf live".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+    grants.lock().unwrap().clear();
+    let error = runner
+        .run_command(
+            &["true".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("not authorized"), "{error}");
 }

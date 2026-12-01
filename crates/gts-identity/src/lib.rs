@@ -292,6 +292,7 @@ pub fn verify_authority_rotation(rotation: &AuthorityRotation) -> Result<(), Ide
 pub struct WorkerGrantClaim {
     pub grant_id: String,
     pub principal: String,
+    pub actions: Vec<String>,
     pub worker_public_key: String,
     pub issued_at: String,
     pub expires_at: String,
@@ -307,6 +308,24 @@ impl WorkerGrantClaim {
             return Err(IdentityError::Invalid(
                 "worker grant fields must not be empty".into(),
             ));
+        }
+        if self.actions.is_empty() {
+            return Err(IdentityError::Invalid(
+                "worker grant must allow at least one action".into(),
+            ));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for action in &self.actions {
+            if !matches!(action.as_str(), "test" | "command") {
+                return Err(IdentityError::Invalid(format!(
+                    "unsupported worker action {action}"
+                )));
+            }
+            if !seen.insert(action) {
+                return Err(IdentityError::Invalid(format!(
+                    "duplicate worker action {action}"
+                )));
+            }
         }
         verifying_key_from_pem(&self.worker_public_key)?;
         let issued = parse_time(&self.issued_at)?;
@@ -327,6 +346,15 @@ impl WorkerGrantClaim {
             return Err(IdentityError::Invalid(
                 "worker grant is not active at the requested time".into(),
             ));
+        }
+        Ok(())
+    }
+
+    pub fn assert_action(&self, action: &str) -> Result<(), IdentityError> {
+        if !self.actions.iter().any(|allowed| allowed == action) {
+            return Err(IdentityError::Invalid(format!(
+                "worker grant does not allow {action}"
+            )));
         }
         Ok(())
     }
@@ -852,6 +880,7 @@ mod tests {
         let claim = WorkerGrantClaim {
             grant_id: "grant-1".into(),
             principal: "worker@example".into(),
+            actions: vec!["test".into(), "command".into()],
             worker_public_key: worker.public_pem.clone(),
             issued_at: "2026-12-01T00:00:00Z".into(),
             expires_at: "2026-12-02T00:00:00Z".into(),

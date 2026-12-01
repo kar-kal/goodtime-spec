@@ -23,6 +23,8 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 const DEFAULT_POOL_SIZE: usize = 4;
 const DEFAULT_MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
+pub type WorkerGrantSource = Arc<dyn Fn() -> Result<Vec<WorkerGrant>, String> + Send + Sync>;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkerRequest {
     pub protocol: String,
@@ -411,6 +413,8 @@ pub struct RemoteTestRunner {
     auth_token: Option<String>,
     authority_key: Option<SigningKey>,
     worker_keys: Vec<VerifyingKey>,
+    worker_grants: Vec<WorkerGrant>,
+    grant_source: Option<WorkerGrantSource>,
     pool: WorkerPool,
     next_id: AtomicU64,
     active: Mutex<HashMap<u64, Arc<Mutex<Option<Child>>>>>,
@@ -426,6 +430,8 @@ impl RemoteTestRunner {
             auth_token: None,
             authority_key: None,
             worker_keys: Vec::new(),
+            worker_grants: Vec::new(),
+            grant_source: None,
             pool: WorkerPool::new(DEFAULT_POOL_SIZE),
             next_id: AtomicU64::new(1),
             active: Mutex::new(HashMap::new()),
@@ -480,9 +486,13 @@ impl RemoteTestRunner {
     pub fn with_worker_grant(mut self, grant: WorkerGrant) -> Result<Self, IdentityError> {
         verify_worker_grant(&grant)?;
         grant.claim.assert_active_at(&gts_model::now())?;
-        self.worker_keys
-            .push(verifying_key_from_pem(&grant.claim.worker_public_key)?);
+        self.worker_grants.push(grant);
         Ok(self)
+    }
+
+    pub fn with_grant_source(mut self, source: WorkerGrantSource) -> Self {
+        self.grant_source = Some(source);
+        self
     }
 
     pub fn allocate_request_id(&self) -> u64 {
@@ -516,7 +526,12 @@ impl RemoteTestRunner {
         ids.into_iter().filter(|id| self.cancel(*id)).count()
     }
 
-    fn call(&self, id: u64, request: WorkerRequestKind) -> Result<WorkerResponse, EvidenceError> {
+    fn call(
+        &self,
+        id: u64,
+        action: &str,
+        request: WorkerRequestKind,
+    ) -> Result<WorkerResponse, EvidenceError> {
         let mut request = WorkerRequest {
             protocol: WORKER_PROTOCOL.into(),
             id,
@@ -535,6 +550,15 @@ impl RemoteTestRunner {
             );
             request.signature = Some(hex_encode(&signature.to_bytes()));
         }
+        let grants = match &self.grant_source {
+            Some(source) => source().map_err(EvidenceError::Runner)?,
+            None => self.worker_grants.clone(),
+        };
+        for grant in &grants {
+            verify_worker_grant(grant).map_err(|error| EvidenceError::Runner(error.to_string()))?;
+        }
+        let require_signature =
+            self.grant_source.is_some() || !self.worker_keys.is_empty() || !grants.is_empty();
         let mut attempt = 0;
         loop {
             let mut lease = self.pool.acquire(
@@ -561,10 +585,10 @@ impl RemoteTestRunner {
                     return Err(error);
                 }
             };
-            let signature_ok = if self.worker_keys.is_empty() {
+            let signature_ok = if !require_signature {
                 Ok(())
             } else {
-                verify_worker_response(&response, &self.worker_keys)
+                verify_worker_response(&response, &self.worker_keys, &grants, action)
             };
             let validated = if let Err(error) = signature_ok {
                 Err(EvidenceError::Runner(format!(
@@ -607,6 +631,7 @@ impl RemoteTestRunner {
     ) -> Result<ObservationData, EvidenceError> {
         let response = self.call(
             id,
+            "test",
             WorkerRequestKind::Test {
                 run_id: graph.run.id.clone(),
                 graph: Box::new(graph.clone()),
@@ -628,6 +653,7 @@ impl RemoteTestRunner {
     ) -> Result<CommandOutput, EvidenceError> {
         let response = self.call(
             id,
+            "command",
             WorkerRequestKind::Command {
                 argv: argv.to_vec(),
                 workspace: root.display().to_string(),
@@ -675,6 +701,8 @@ impl TestRunner for RemoteTestRunner {
 fn verify_worker_response(
     response: &WorkerResponse,
     allowed: &[VerifyingKey],
+    grants: &[WorkerGrant],
+    action: &str,
 ) -> Result<(), IdentityError> {
     let public_key = response
         .worker_public_key
@@ -685,10 +713,17 @@ fn verify_worker_response(
         .as_deref()
         .ok_or_else(|| IdentityError::Invalid("worker response is unsigned".into()))?;
     let key = verifying_key_from_pem(public_key)?;
-    if !allowed.contains(&key) {
-        return Err(IdentityError::Invalid(
-            "worker response key is not trusted".into(),
-        ));
+    let grant_allows = grants.iter().any(|grant| {
+        verifying_key_from_pem(&grant.claim.worker_public_key)
+            .map(|grant_key| grant_key == key)
+            .unwrap_or(false)
+            && grant.claim.assert_active_at(&gts_model::now()).is_ok()
+            && grant.claim.assert_action(action).is_ok()
+    });
+    if !allowed.contains(&key) && !grant_allows {
+        return Err(IdentityError::Invalid(format!(
+            "worker response key is not authorized for {action}"
+        )));
     }
     let payload = response_payload(response)?;
     let bytes = hex_decode(signature).map_err(|error| IdentityError::Invalid(error.to_string()))?;

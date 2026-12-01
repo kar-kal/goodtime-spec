@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-12-01
 - Validation: PASS
+- Follow-up: ADR-0076 adds action scopes and live revocation.
 
 ## Context
 

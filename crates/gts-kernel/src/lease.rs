@@ -149,6 +149,7 @@ impl App {
         actor: &ActorIdentity,
         principal: &str,
         worker_public_key: &str,
+        actions: Vec<String>,
         ttl_seconds: i64,
     ) -> Result<(WorkerGrant, Event), AppError> {
         authorize(actor, Action::EnrollWorker)?;
@@ -177,6 +178,7 @@ impl App {
         let claim = WorkerGrantClaim {
             grant_id,
             principal: principal.into(),
+            actions,
             worker_public_key: worker_public_key.into(),
             issued_at,
             expires_at,
