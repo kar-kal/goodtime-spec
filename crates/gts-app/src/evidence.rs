@@ -123,6 +123,7 @@ impl App {
                 report: report.into(),
                 strength: EvidenceStrength::Attested,
                 run: None,
+                exemption: None,
             },
             true,
         )?;
@@ -233,6 +234,7 @@ impl App {
                     output_truncated: output.output_truncated,
                     at: now(),
                 }),
+                exemption: None,
             },
             true,
         )?;
@@ -415,6 +417,10 @@ impl App {
                 report: String::new(),
                 strength: EvidenceStrength::Attested,
                 run: None,
+                exemption: Some(gts_model::SemanticExemption {
+                    reason: reason.into(),
+                    owner: owner.into(),
+                }),
             },
             true,
         )?;

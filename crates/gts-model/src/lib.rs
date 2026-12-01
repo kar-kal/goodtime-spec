@@ -264,6 +264,12 @@ pub struct ObservationData {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SemanticExemption {
+    pub reason: String,
+    pub owner: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EventBody {
     Started {
@@ -294,6 +300,8 @@ pub enum EventBody {
         strength: EvidenceStrength,
         #[serde(default)]
         run: Option<SemanticRun>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exemption: Option<SemanticExemption>,
     },
     SemanticReviewed {
         provider: String,

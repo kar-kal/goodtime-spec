@@ -90,6 +90,10 @@ fn docs_report_and_next_share_current_assessment() {
         report.semantics[0].strength,
         gts_model::EvidenceStrength::Attested
     );
+    let proof = app.proof_report().unwrap();
+    assert_eq!(proof.exemptions.len(), 1);
+    assert_eq!(proof.exemptions[0].reason, "docs-only");
+    assert_eq!(proof.exemptions[0].owner, "docs-owner");
     let next = app.next().unwrap();
     assert!(next.delivery_ok);
     assert_eq!(next.actions[0].command, "none: delivery is current");

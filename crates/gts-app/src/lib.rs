@@ -4,7 +4,9 @@ mod bundle;
 mod bundle_archive;
 mod declarations;
 mod diagnostics;
-pub use diagnostics::{ProofEffectEntry, ProofNodeEntry, ProofReport, ProofRequirementEntry};
+pub use diagnostics::{
+    ProofEffectEntry, ProofExemptionEntry, ProofNodeEntry, ProofReport, ProofRequirementEntry,
+};
 mod effect;
 mod evidence;
 mod lifecycle;

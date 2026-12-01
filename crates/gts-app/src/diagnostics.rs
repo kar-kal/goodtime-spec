@@ -10,6 +10,15 @@ pub struct ProofRequirementEntry {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct ProofExemptionEntry {
+    pub provider: String,
+    pub frs: Vec<String>,
+    pub reason: String,
+    pub owner: String,
+    pub tree_sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ProofNodeEntry {
     pub id: String,
     pub effective_profile: gts_model::Profile,
@@ -40,6 +49,7 @@ pub struct ProofReport {
     pub delivery_ok: bool,
     pub requirements: Vec<ProofRequirementEntry>,
     pub nodes: Vec<ProofNodeEntry>,
+    pub exemptions: Vec<ProofExemptionEntry>,
     pub effects: Vec<ProofEffectEntry>,
 }
 
@@ -66,6 +76,7 @@ impl App {
         let mut federated: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut snapshots: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut effects: BTreeMap<String, ProofEffectEntry> = BTreeMap::new();
+        let mut exemptions = Vec::new();
 
         for event in &snapshot.events.events {
             match &event.body {
@@ -134,6 +145,22 @@ impl App {
                         entry.exit_code = Some(*exit_code);
                     }
                 }
+                EventBody::Semantic {
+                    provider,
+                    kind: SemanticKind::Exemption,
+                    frs,
+                    tree_sha256,
+                    exemption: Some(details),
+                    ..
+                } => {
+                    exemptions.push(ProofExemptionEntry {
+                        provider: provider.clone(),
+                        frs: frs.clone(),
+                        reason: details.reason.clone(),
+                        owner: details.owner.clone(),
+                        tree_sha256: tree_sha256.clone(),
+                    });
+                }
                 _ => {}
             }
         }
@@ -188,6 +215,7 @@ impl App {
             delivery_ok: report.ok,
             requirements,
             nodes,
+            exemptions,
             effects: effects.into_values().collect(),
         })
     }

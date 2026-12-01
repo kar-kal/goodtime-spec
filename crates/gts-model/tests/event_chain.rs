@@ -76,6 +76,36 @@ fn legacy_effect_prepared_events_without_timeout_remain_hash_compatible() {
 }
 
 #[test]
+fn legacy_semantic_events_without_exemption_details_remain_hash_compatible() {
+    let actor = ActorIdentity {
+        role: ActorRole::Review,
+        session: "r".into(),
+    };
+    let mut log = EventLog::empty("001-demo");
+    log.append(
+        actor,
+        EventBody::Semantic {
+            provider: "SEM-001".into(),
+            kind: gts_model::SemanticKind::Mutation,
+            frs: vec!["FR-001".into()],
+            tree_sha256: "tree".into(),
+            report_sha256: "0".repeat(64),
+            report: "dist/mutation.json".into(),
+            strength: gts_model::EvidenceStrength::Attested,
+            run: None,
+            exemption: None,
+        },
+    )
+    .unwrap();
+    let legacy = serde_json::to_string(&log.events[0]).unwrap();
+    assert!(!legacy.contains("exemption"));
+    let event: Event = serde_json::from_str(&legacy).unwrap();
+    let mut parsed = EventLog::empty("001-demo");
+    parsed.events.push(event);
+    parsed.validate("001-demo").unwrap();
+}
+
+#[test]
 fn operation_id_is_part_of_the_hash_chain() {
     let mut log = EventLog::empty("001-demo");
     log.append_with_operation(
