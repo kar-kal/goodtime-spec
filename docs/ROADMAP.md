@@ -149,26 +149,28 @@ receipt/grant/revocation tests.
 No-go: an observation, semantic run, or effect can claim remote provenance
 without a receipt that the verifier can check.
 
-## Gate 10 — Remote execution transport (in progress)
+## Gate 10 — Remote execution transport (passed)
 
-- Replace the local workspace path with a workspace handle/manifest and
-  artifact upload/download contract. (Implemented as an explicit upload/download
-  protocol and remote runner mode; kernel semantic/effect integration follows.)
-- Add a control channel for grant updates and push revocation with a grant
-  version, ACK, and fail-closed disconnect behavior. (Implemented as a versioned
-  in-process channel with ACKs, replay rejection, and fail-closed disconnect; a
-  transport adapter is a follow-up.)
-- Add remote pool health, bounded concurrency, cancellation, and process-group
-  cleanup. (Implemented: `PoolHealth`/`RunnerHealth`, queued-request cancellation,
-  and process-group termination; cross-host transport is a follow-up.)
-- Keep the local stdio worker as the reference transport.
+- Replaced the local workspace path with a workspace handle and an explicit
+  artifact upload/download contract.
+- Added a versioned grant control channel with ACKs, replay rejection, and
+  fail-closed disconnect behavior. A networked transport adapter remains a
+  later concern.
+- Added `PoolHealth`/`RunnerHealth`, bounded concurrency, queued-request
+  cancellation, and process-group termination.
+- Kept the local stdio worker as the reference transport.
+- Composed the remote runner with kernel test and effect execution, enrolled the
+  worker grant in the event log, and materialized downloaded workspace files for
+  bundle export.
 
-Exit evidence: a worker on a separate workspace handle executes a test and
-effect; revocation reaches it; disconnect fails closed; descendants are cleaned.
+Exit evidence: `kernel_test_and_effect_execute_on_a_remote_workspace_and_verify`
+runs a test and an effect over a separate workspace handle, proves the effect
+wrote only remotely, exports a bundle, and verifies both worker receipts offline.
+Control-channel tests cover revocation and disconnect; process-group tests cover
+descendant cleanup.
 
-Status: protocol and runner mechanics are complete for workspace handles,
-versioned control, health, cancellation, and cleanup. Cross-host transport and
-kernel effect composition remain before Gate 10 can be marked passed.
+Status: passed at the execution-plane level. CLI remote-worker configuration and
+networked control transport move to later gates.
 
 ## Gate 11 — Durable operations
 

@@ -105,6 +105,8 @@ tests are the current evidence for the affected claims.
 | Remote workers can execute against an uploaded workspace handle | `remote_workspace_upload_executes_and_downloads_artifacts` | PASS |
 | Grant updates are versioned, acknowledged, and fail closed on disconnect | `control_channel_pushes_signed_grants_and_receipts_bind_the_grant`; `control_channel_revocation_blocks_later_requests`; `control_channel_disconnect_fails_closed`; `control_channel_rejects_a_tampered_grant`; `control_channel_rejects_a_replayed_version` | PASS |
 | Remote pool health is observable, queued work is cancellable, and descendants are cleaned | `pool_health_reports_active_idle_and_queued_work`; `queued_request_can_be_cancelled_before_it_starts`; `cancel_kills_worker_descendants_in_the_process_group` | PASS |
+| Kernel test and effect execution work over a remote workspace and verify offline | `kernel_test_and_effect_execute_on_a_remote_workspace_and_verify` | PASS |
+| Empty-workspace bundles verify as directories and archives | `empty_workspace_bundles_verify_in_directory_and_archive_form` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.
