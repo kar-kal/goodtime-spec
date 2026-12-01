@@ -51,8 +51,9 @@ were cross-object invariants, not missing happy-path coverage.
    lock and prune the durable grant registry, bound plugin-host frame reads,
    drain adapter stderr, ignore symlinked trash entries, make backup paths
    unique, recheck the workspace tree inside the delivery/review commit while
-   the store lock is held, and carry exemption reason/owner into the proof
-   report.
+   the store lock is held, carry exemption reason/owner into the proof
+   report, and bind `run_id` into every v3 event hash with an explicit
+   v2→v3 migration.
 
 ## Assumptions
 
@@ -96,6 +97,8 @@ were cross-object invariants, not missing happy-path coverage.
 | V-12 | Repeated backups and symlinked trash entries are safe | Store and app tests | `backup_paths_are_unique_for_repeated_migrations`; `trash_cleanup_does_not_follow_symlinked_gc_entries` | PASS |
 | V-13 | Exemption reason/owner are available in the proof report | Integration test | `docs_report_and_next_share_current_assessment` | PASS |
 | V-14 | Legacy semantic events without exemption details keep their hash | Unit test | `legacy_semantic_events_without_exemption_details_remain_hash_compatible` | PASS |
+| V-15 | Event hashes bind the run id and legacy chains migrate explicitly | Unit and migration tests | `run_id_is_part_of_the_hash_chain`; `dry_run_is_byte_identical_and_apply_rewrites_hashes_for_v3` | PASS |
+| V-16 | Legacy event schemas cannot be written back after migration | Store test | `legacy_event_schema_cannot_be_written_back` | PASS |
 
 ## Revisit triggers
 
