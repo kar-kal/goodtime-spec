@@ -43,6 +43,13 @@ data is rejected. Artifact files are streamed through the writer while their
 SHA-256 is checked. The archive is only a transport container; all manifest,
 Merkle, event, artifact, delivery, and signature checks still run.
 
+## Legacy event bundles
+
+Bundles carrying `goodtime-spec/events/v1` or `v2` are still verifiable: the
+verifier validates the legacy hash chain before replaying the assessment. Their
+event hashes do not bind the run id, so origin trust for a legacy bundle must
+come from its detached signature and an externally trusted public key.
+
 ## Federated bundle digests
 
 `FederatedAttested` records a bundle digest and a manifest digest. For `.tar.gz`

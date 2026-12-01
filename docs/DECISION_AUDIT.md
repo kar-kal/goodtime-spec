@@ -75,6 +75,7 @@ tests are the current evidence for the affected claims.
 | Legacy semantic events without exemption details keep their hash | `legacy_semantic_events_without_exemption_details_remain_hash_compatible` | PASS |
 | Event hashes bind the run id | `run_id_is_part_of_the_hash_chain`; v2→v3 migration test | PASS |
 | Legacy event schemas cannot be written back | `legacy_event_schema_cannot_be_written_back` | PASS |
+| Legacy v2 bundles verify through legacy chain validation | `legacy_v2_bundle_still_verifies` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.
 
@@ -84,7 +85,7 @@ See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.
 |---|---|---|
 | Durable grants rely on local `.goodtime/grants.json` | CLI and `plugin-host` now share durable grants; `StatelessCapabilityAuthority` (HMAC-SHA256) remains library-only for remote runners | wire `StatelessCapabilityAuthority` into remote execution backends |
 | Legacy snapshot evidence without a stored artifact | Old `SnapshotAttested` events may require re-attestation before their bundles can verify | explicit artifact backfill or a documented re-attestation path |
-| Old v2 bundles cannot verify with the v3 reader | The migration converts live state, but previously exported v2 bundles remain v2 artifacts | export a fresh v3 bundle or add an explicit legacy-bundle verifier |
+| Old v2 bundles carry weaker run-id binding | The verifier accepts v2 through legacy chain validation; origin trust still requires a detached signature and trusted public key | re-export v3 bundles for run-id-bound hashes where possible |
 | Policy changes and reinclude/trash/key hygiene | `PolicyChanged` events, broad-reinclude/trash warnings, `cleanup_artifact_trash`, and local `.goodtime/revoked_keys.json` are implemented; hardware-backed signing and remote key distribution remain external | hardware-backed signing or remote key distribution if required |
 | Crash and checkpoint-fault testing cover process exit and synchronous I/O errors, not power loss | Filesystem durability under sudden power loss remains uncertain | power-loss fault injection |
 | Archive verification streams workspace hashes without extracting workspace trees | Workspace files are hashed in stream; only `.goodtime/artifacts/` evidence files are staged for `assess_with_tree` | purely in-memory `ArtifactStore` if artifact-only staging is ever eliminated |
