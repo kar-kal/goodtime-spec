@@ -120,6 +120,96 @@ Exit evidence: `effect_proxy` and `adaptive_proof` integration/negative tests, p
 
 No-go: `Object` can execute prepared effects, modified command digests execute, or adaptive rules downgrade baseline gates.
 
+## Platform review — 2026-12-02
+
+Current position: 93 commits, 78 ADRs, 17 crates, about 30k Rust LOC, and 266
+Rust tests. Verification, identity, kernel, runtime, and execution planes exist
+as explicit boundaries. WorkLease issuance, revocation, authority rotation,
+remote worker pooling, durable replay, signed worker identity, enrollment, and
+scoped grants are implemented and covered by tests.
+
+The remaining work is no longer about the local workflow engine. It is about
+making execution provenance independently verifiable, making remote execution
+operable across hosts, and hardening durability and trust distribution.
+
+## Gate 9 — Verifiable execution provenance (next)
+
+- Bind a signed worker execution receipt into observation, semantic, and effect
+  events: request id, run, node, action, output hash, worker key, grant id.
+- Verify receipts offline in `gts-verify`; a bundle must prove which worker
+  produced which evidence.
+- Reject wrong run/node/action, revoked/expired grants, replayed request ids, and
+  mismatched output hashes.
+- Keep local execution receipts optional and hash-compatible.
+
+Exit evidence: a delivered bundle verifies worker receipts without the runtime;
+tampered, unsigned, or revoked-worker receipts fail closed.
+
+No-go: an observation or effect can claim remote provenance without a receipt
+that the verifier can check.
+
+## Gate 10 — Remote execution transport
+
+- Replace the local workspace path with a workspace handle/manifest and
+  artifact upload/download contract.
+- Add a control channel for grant updates and push revocation with a grant
+  version, ACK, and fail-closed disconnect behavior.
+- Add remote pool health, bounded concurrency, cancellation, and process-group
+  cleanup.
+- Keep the local stdio worker as the reference transport.
+
+Exit evidence: a worker on a separate workspace handle executes a test and
+effect; revocation reaches it; disconnect fails closed; descendants are cleaned.
+
+## Gate 11 — Durable operations
+
+- Make the worker journal crash-consistent (fsync/rename, started/expired
+  cleanup, retention policy).
+- Port artifact GC and bundle output to remote-capable ports; remove remaining
+  local archive assumptions.
+- Add worker/journal/doctor observability and audit export.
+- Add power-loss and process-group fault evidence where feasible.
+
+Exit evidence: crash/restart matrices, bounded journal retention, remote bundle
+destination, and operator-visible worker state.
+
+## Gate 12 — Trust and scale
+
+- Add a principal/worker registry with trust anchors and key rotation/revocation
+  distribution.
+- Support multi-run/multi-tenant authority state and remote store adapters.
+- Keep local single-run mode as the default.
+- Evaluate hardware-backed keys and platform SSO as optional trust anchors.
+
+Exit evidence: key rotation and revocation across runners, multiple runs sharing
+one authority, and no cross-tenant evidence access.
+
+## Gate 13 — Productization
+
+- Add a typed runtime command API/SDK and broker worker-management methods.
+- Complete Windows runtime CI, reproducible-build measurement, and dependency
+  advisory handling.
+- Write the threat model, operations guide, and ADR consolidation.
+- Keep release packaging manual-upload-only and evidence-backed.
+
+Exit evidence: external frontend can use the runtime without clap; release
+candidate rebuilds are measured; docs match the implemented boundaries.
+
+## Execution protocol for the long run
+
+Each slice is one cycle:
+
+1. State the acceptance check and the rollback path.
+2. Implement the smallest complete change.
+3. Run `./tools/verify.sh`.
+4. Commit code and docs separately.
+5. Refresh Run 009 with a signed review and verify both bundles.
+6. Update this roadmap and report the exact evidence.
+
+Do not start a later gate while an earlier gate has a failing or unverified
+acceptance check. Stop only for a real blocker, an owner decision, or a
+high-impact action that requires approval.
+
 ## Future work
 
 - Replaceable remote/container execution backends and stateless remote capability tokens.
