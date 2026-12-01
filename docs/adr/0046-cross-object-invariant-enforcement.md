@@ -49,11 +49,10 @@ were cross-object invariants, not missing happy-path coverage.
    their audit event in one transaction.
 7. Hardening follow-ups: redact stateless HMAC key material from `Debug`,
    lock and prune the durable grant registry, bound plugin-host frame reads,
-   drain adapter stderr, ignore symlinked trash entries, make backup paths
-   unique, recheck the workspace tree inside the delivery/review commit while
-   the store lock is held, carry exemption reason/owner into the proof
-   report, and bind `run_id` into every v3 event hash with an explicit
-   v2→v3 migration.
+   drain adapter stderr, ignore symlinked trash entries, recheck the workspace
+   tree inside the delivery/review commit while the store lock is held, carry
+   exemption reason/owner into the proof report, and bind `run_id` into every
+   v3 event hash.
 
 ## Assumptions
 
@@ -94,12 +93,10 @@ were cross-object invariants, not missing happy-path coverage.
 | V-9 | The complete workspace verification still passes | `./tools/verify.sh` | Full fmt, Clippy, Rust, Python, and adapter suites | PASS |
 | V-10 | Stateless HMAC secrets are not exposed by `Debug` | Unit test | `stateless_authority_debug_output_redacts_secrets` | PASS |
 | V-11 | Oversized plugin-host frames fail before unbounded allocation | CLI integration test | `oversized_frame_is_rejected_before_unbounded_allocation` | PASS |
-| V-12 | Repeated backups and symlinked trash entries are safe | Store and app tests | `backup_paths_are_unique_for_repeated_migrations`; `trash_cleanup_does_not_follow_symlinked_gc_entries` | PASS |
+| V-12 | Symlinked trash entries are ignored | App test | `trash_cleanup_does_not_follow_symlinked_gc_entries` | PASS |
 | V-13 | Exemption reason/owner are available in the proof report | Integration test | `docs_report_and_next_share_current_assessment` | PASS |
 | V-14 | Legacy semantic events without exemption details keep their hash | Unit test | `legacy_semantic_events_without_exemption_details_remain_hash_compatible` | PASS |
-| V-15 | Event hashes bind the run id and legacy chains migrate explicitly | Unit and migration tests | `run_id_is_part_of_the_hash_chain`; `dry_run_is_byte_identical_and_apply_rewrites_hashes_for_v3` | PASS |
-| V-16 | Legacy event schemas cannot be written back after migration | Store test | `legacy_event_schema_cannot_be_written_back` | PASS |
-| V-17 | Legacy v2 bundles remain verifiable through legacy chain validation | Bundle test | `legacy_v2_bundle_still_verifies` | PASS |
+| V-15 | Event hashes bind the run id | Unit test | `run_id_is_part_of_the_hash_chain` | PASS |
 | V-18 | Oversized evidence/report reads fail closed before allocation | Unit tests | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 ## Revisit triggers
@@ -114,5 +111,5 @@ were cross-object invariants, not missing happy-path coverage.
 
 Revert the commits containing the gate-node check, the per-review artifact
 verification, the symlink-safe walk, the snapshot artifact discovery, and the
-adapter capability list. The additive event field and the snapshot artifact
-fallback require no irreversible migration; old events remain readable.
+adapter capability list. The additive event fields remain v3-only; legacy
+schemas are deliberately not restored.

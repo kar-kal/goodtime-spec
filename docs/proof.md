@@ -43,19 +43,20 @@ data is rejected. Artifact files are streamed through the writer while their
 SHA-256 is checked. The archive is only a transport container; all manifest,
 Merkle, event, artifact, delivery, and signature checks still run.
 
-## Legacy event bundles
-
-Bundles carrying `goodtime-spec/events/v1` or `v2` are still verifiable: the
-verifier validates the legacy hash chain before replaying the assessment. Their
-event hashes do not bind the run id, so origin trust for a legacy bundle must
-come from its detached signature and an externally trusted public key.
-
 ## Federated bundle digests
 
 `FederatedAttested` records a bundle digest and a manifest digest. For `.tar.gz`
 inputs the bundle digest is the archive byte hash; a directory bundle has no
 single byte stream, so its bundle digest is the verified canonical manifest
 hash. `manifest_sha256` is always the canonical manifest hash.
+
+## Standalone verifier
+
+`gts-verify` is a separate binary and library that does not link the workflow
+runtime or read `.goodtime`. It accepts current v3 directory bundles, performs
+the same manifest/event/tree/Merkle/artifact checks, and replays the assessment.
+Signatures require an externally pinned SPKI key; revocation stores are a later
+identity-plane concern.
 
 ## Independent verification
 

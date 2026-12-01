@@ -22,7 +22,6 @@ separates what is proven now from what is merely intended.
 | Execution policy | custom/external default deny; trusted policy changes; conflicting downgrade rejects atomically | PASS |
 | Evidence scope | include/exclude/reinclude work; safety paths cannot be restored; effective-set change stales evidence | PASS |
 | Diagnostics | report/next/doctor share one assessment; next cannot recommend invalid delivery; doctor separates structure from gates | PASS |
-| Schema migration | current-only reads; dry-run/backup; event rows preserved; unknown schemas rejected | PASS |
 | Capabilities | single-use, exact actor/scope/tree binding, RAII restore, exact approval challenges | PASS |
 | Review aggregation | strict dual distinct reviewers, fail veto, current-tree review freshness | PASS |
 | Lifecycle | logical sessions, cancel/timeout, escalation, approved plan revision, cycle archive | PASS |
@@ -70,12 +69,11 @@ tests are the current evidence for the affected claims.
 | Durable grants cross the CLI/plugin-host process boundary | `capability_issued_by_plugin_host_is_consumed_by_a_separate_cli_process` | PASS |
 | Stateless HMAC secrets are redacted from debug output | `stateless_authority_debug_output_redacts_secrets` | PASS |
 | Plugin-host frames are bounded before allocation | `oversized_frame_is_rejected_before_unbounded_allocation` | PASS |
-| Backups are unique and symlinked trash is ignored | `backup_paths_are_unique_for_repeated_migrations`; `trash_cleanup_does_not_follow_symlinked_gc_entries` | PASS |
+| Symlinked trash is ignored | `trash_cleanup_does_not_follow_symlinked_gc_entries` | PASS |
 | Exemption reason/owner appear in the proof report | `docs_report_and_next_share_current_assessment` | PASS |
 | Legacy semantic events without exemption details keep their hash | `legacy_semantic_events_without_exemption_details_remain_hash_compatible` | PASS |
-| Event hashes bind the run id | `run_id_is_part_of_the_hash_chain`; v2→v3 migration test | PASS |
-| Legacy event schemas cannot be written back | `legacy_event_schema_cannot_be_written_back` | PASS |
-| Legacy v2 bundles verify through legacy chain validation | `legacy_v2_bundle_still_verifies` | PASS |
+| Event hashes bind the run id | `run_id_is_part_of_the_hash_chain` | PASS |
+| A directory bundle verifies without runtime state | `directory_bundle_verifies_without_runtime_state`; `standalone_binary_verifies_and_reports_exit_code` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.
@@ -86,7 +84,7 @@ See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.
 |---|---|---|
 | Durable grants rely on local `.goodtime/grants.json` | CLI and `plugin-host` now share durable grants; `StatelessCapabilityAuthority` (HMAC-SHA256) remains library-only for remote runners | wire `StatelessCapabilityAuthority` into remote execution backends |
 | Legacy snapshot evidence without a stored artifact | Old `SnapshotAttested` events may require re-attestation before their bundles can verify | explicit artifact backfill or a documented re-attestation path |
-| Old v2 bundles carry weaker run-id binding | The verifier accepts v2 through legacy chain validation; origin trust still requires a detached signature and trusted public key | re-export v3 bundles for run-id-bound hashes where possible |
+| Old v2/archive bundles are not accepted | `gts-verify` accepts current v3 directory bundles only; old artifacts must be re-exported | add compressed transport or a separate legacy verifier if an external requirement appears |
 | Policy changes and reinclude/trash/key hygiene | `PolicyChanged` events, broad-reinclude/trash warnings, `cleanup_artifact_trash`, and local `.goodtime/revoked_keys.json` are implemented; hardware-backed signing and remote key distribution remain external | hardware-backed signing or remote key distribution if required |
 | Crash and checkpoint-fault testing cover process exit and synchronous I/O errors, not power loss | Filesystem durability under sudden power loss remains uncertain | power-loss fault injection |
 | Archive verification streams workspace hashes without extracting workspace trees | Workspace files are hashed in stream; only `.goodtime/artifacts/` evidence files are staged for `assess_with_tree` | purely in-memory `ArtifactStore` if artifact-only staging is ever eliminated |

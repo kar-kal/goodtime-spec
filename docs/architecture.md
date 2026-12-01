@@ -10,9 +10,9 @@
 - `gts-workflow`: event replay and node/run status projections.
 - `gts-evidence`: tree snapshots, test execution, freshness and assurance checks.
 - `gts-store`: advisory locking, optimistic concurrency, journaling and atomic IO.
-- `gts-migration`: explicit schema planning and evidence-preserving upgrades.
 - `gts-artifact`: content-addressed evidence storage.
 - `gts-proof`: Merkle snapshots and bundle manifests.
+- `gts-verify`: standalone, runtime-independent directory-bundle verification.
 - `gts-port`: platform-neutral capability contracts.
 - `gts-host-protocol`: versioned stdio JSON-RPC DTOs and framing.
 - `gts-broker`: policy delegation, capability negotiation and idempotency.

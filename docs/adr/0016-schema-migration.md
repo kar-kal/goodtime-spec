@@ -1,6 +1,6 @@
 # ADR-0016: Explicit, evidence-preserving schema migration
 
-- Status: accepted
+- Status: superseded by ADR-0047
 - Date: 2026-11-29
 - Validation: PASS
 

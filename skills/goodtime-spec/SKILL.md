@@ -92,7 +92,7 @@ Write `reviews/<NODE>.md` covering acceptance evidence, root cause, strongest ob
 - Escalations & revisions: `gts escalate`, `gts escalation resolve`, `gts plan revise`
 - Session control: `gts session cancel`, `gts session timeout`
 - Post-delivery changes or next milestone: `gts reopen`, `gts cycle close`, `gts cycle renew`
-- Policy, scope, migration, and artifact GC: `gts policy set`, `gts scope set`, `gts migrate`, `gts artifact plan`, `gts artifact prune`
+- Policy, scope, and artifact GC: `gts policy set`, `gts scope set`, `gts artifact plan`, `gts artifact prune`
 
 ## 4. Reference
 

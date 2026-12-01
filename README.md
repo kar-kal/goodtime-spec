@@ -27,10 +27,12 @@ The runtime implements `Code`, `Docs`, `Research`, and `Operation` vertical slic
 
 ```bash
 cargo install --path crates/gts-cli
+cargo install --path crates/gts-verify
 ln -sfn "$PWD/skills/goodtime-spec" ~/.agents/skills/goodtime-spec
 ```
 
-The binary is named `gts`. See [skills/goodtime-spec/SKILL.md](skills/goodtime-spec/SKILL.md)
+The runtime binary is `gts`; `gts-verify` is the standalone, runtime-independent
+verifier. It accepts current v3 directory bundles only. See [skills/goodtime-spec/SKILL.md](skills/goodtime-spec/SKILL.md)
 and [skills/goodtime-spec/references/commands.md](skills/goodtime-spec/references/commands.md)
 for the full agent workflow and command reference.
 
@@ -159,19 +161,6 @@ the effective file set makes existing evidence stale.
 - Evidence becomes stale when included project content changes.
 - Delivered runs can refresh observations, semantic evidence and review without
   reopening. Declaration changes require `gts reopen --reason ...`.
-
-## Migration
-
-Current readers accept only current schemas. Early run/event artifacts require
-an explicit migration:
-
-```bash
-gts migrate --dry-run
-gts migrate --backup
-```
-
-Migration preserves event rows and hash chains. Backups are written under
-`.goodtime/backups/` and can be restored manually.
 
 ## Authority and lifecycle
 

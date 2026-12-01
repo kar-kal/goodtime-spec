@@ -19,9 +19,9 @@ Exit evidence: `./tools/verify.sh`, release build, integration tests.
 - Custom/external runner constitution (implemented).
 - Evidence scope configuration (implemented).
 - Report/next/doctor diagnostics (implemented).
-- Schema migration contract (implemented; Gate 1 complete).
+- Legacy schemas retired; only events v3 is read/written (Gate 1 complete).
 
-Exit evidence: adversarial evidence tests, migration roundtrips, provenance
+Exit evidence: adversarial evidence tests, v3 hash-chain checks, provenance
 checks, and decision audit.
 
 No-go: evidence can be forged, stale, or silently narrowed without a failing

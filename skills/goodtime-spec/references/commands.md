@@ -16,7 +16,6 @@ All mutating commands require `--actor <meta|object|review|operator> --actor-ses
 - `gts delivery set --final-artifacts <PATHS> --global-acceptance <TEXT> [--non-goals <TEXT>] [--constraints <TEXT>] [--reversibility <TEXT>]`
 - `gts policy set <allow-custom-runner|allow-external-tests|require-test-file> <true|false>`
 - `gts scope set [--include <GLOBS>] [--exclude <GLOBS>] [--reinclude <GLOBS>]`
-- `gts migrate [--dry-run] [--backup]`
 
 ## Worktree Isolation (`meta` / `operator`)
 
