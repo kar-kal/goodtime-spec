@@ -1,4 +1,4 @@
-use gts_app::{App, NewTest, PolicyKey};
+use gts_kernel::{App, NewTest, PolicyKey};
 use gts_model::{ActorIdentity, ActorRole, EventBody, Profile, RunKind, RunnerKind};
 use std::fs;
 

@@ -4,7 +4,6 @@ use gts_model::{
     ActorIdentity, ActorRole, DEFAULT_EFFECT_TIMEOUT_SECS, DEFAULT_TEST_TIMEOUT_SECS,
     DeliveryDefinition, Event, Profile, RunKind, RunnerKind, SemanticDisposition, Verdict,
 };
-use std::io::BufRead;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -1538,83 +1537,19 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
     Ok(())
 }
 
-fn read_bounded_line(reader: &mut impl BufRead, bytes: &mut Vec<u8>) -> std::io::Result<usize> {
-    loop {
-        let available = reader.fill_buf()?;
-        if available.is_empty() {
-            return Ok(bytes.len());
-        }
-        if let Some(newline) = available.iter().position(|byte| *byte == b'\n') {
-            bytes.extend_from_slice(&available[..=newline]);
-            reader.consume(newline + 1);
-            return Ok(bytes.len());
-        }
-        let consumed = available.len();
-        bytes.extend_from_slice(available);
-        reader.consume(consumed);
-        if bytes.len() > gts_host_protocol::MAX_FRAME_BYTES {
-            return Ok(bytes.len());
-        }
-    }
-}
-
 fn run_plugin_host(root: &PathBuf) -> Result<(), CliError> {
-    use gts_broker::Broker;
-    use gts_host_protocol::{MAX_FRAME_BYTES, Request, decode_frame, encode_response};
-    use std::io::{BufWriter, Write};
-
-    let app = App::open_with_durable_grants(root).map_err(|error| CliError {
-        code: 1,
+    let runtime = gts_runtime::Runtime::open(root).map_err(|error| CliError {
+        code: error.exit_code(),
         message: format!("FAIL: {error}"),
     })?;
-    let mut broker = Broker::new(app);
     let stdin = std::io::stdin();
-    let mut reader = stdin.lock();
     let stdout = std::io::stdout();
-    let mut writer = BufWriter::new(stdout.lock());
-    let mut bytes = Vec::new();
-    loop {
-        bytes.clear();
-        let read = read_bounded_line(&mut reader, &mut bytes).map_err(|error| CliError {
-            code: 3,
-            message: format!("ERROR: plugin-host stdin: {error}"),
-        })?;
-        if read == 0 {
-            break;
-        }
-        if bytes.len() > MAX_FRAME_BYTES {
-            return Err(CliError {
-                code: 1,
-                message: "FAIL: plugin-host frame too large".into(),
-            });
-        }
-        let value = decode_frame(&bytes).map_err(|error| CliError {
-            code: 1,
-            message: format!("FAIL: plugin-host protocol: {error}"),
-        })?;
-        let request: Request = serde_json::from_value(value).map_err(|error| CliError {
-            code: 1,
-            message: format!("FAIL: plugin-host request: {error}"),
-        })?;
-        let response = broker.handle(request);
-        let frame = encode_response(&response).map_err(|error| CliError {
-            code: 3,
-            message: format!("ERROR: plugin-host response: {error}"),
-        })?;
-        writer.write_all(&frame).map_err(|error| CliError {
-            code: 3,
-            message: format!("ERROR: plugin-host stdout: {error}"),
-        })?;
-        writer.flush().map_err(|error| CliError {
-            code: 3,
-            message: format!("ERROR: plugin-host flush: {error}"),
-        })?;
-    }
-    writer.flush().map_err(|error| CliError {
-        code: 3,
-        message: format!("ERROR: plugin-host flush: {error}"),
-    })?;
-    Ok(())
+    runtime
+        .serve_plugin_host(stdin.lock(), stdout.lock())
+        .map_err(|error| CliError {
+            code: error.exit_code(),
+            message: format!("ERROR: {error}"),
+        })
 }
 
 fn emit_event(cli: &Cli, event: Event) -> Result<(), CliError> {

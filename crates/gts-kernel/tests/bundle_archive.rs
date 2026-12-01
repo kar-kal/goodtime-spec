@@ -1,6 +1,6 @@
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use gts_app::App;
+use gts_kernel::App;
 use gts_model::{ActorIdentity, ActorRole, DeliveryDefinition, Profile, RunKind, Verdict};
 use std::fs::{self, File};
 use std::io::Write;

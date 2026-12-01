@@ -1,5 +1,5 @@
-use gts_app::{App, BundleTrust};
 use gts_artifact::ArtifactStore;
+use gts_kernel::{App, BundleTrust};
 use gts_model::{
     ActorIdentity, ActorRole, DeliveryDefinition, EventBody, Profile, RunGraph, RunKind, Verdict,
 };
@@ -13,7 +13,7 @@ trait RenewExt {
         name: &str,
         kind: RunKind,
         profile: Profile,
-    ) -> Result<RunGraph, gts_app::AppError>;
+    ) -> Result<RunGraph, gts_kernel::AppError>;
 }
 
 impl RenewExt for App {
@@ -23,7 +23,7 @@ impl RenewExt for App {
         name: &str,
         kind: RunKind,
         profile: Profile,
-    ) -> Result<RunGraph, gts_app::AppError> {
+    ) -> Result<RunGraph, gts_kernel::AppError> {
         let challenge = self.cycle_renewal_challenge(actor, name, kind, profile)?;
         self.cycle_renew_with_capability(
             actor,

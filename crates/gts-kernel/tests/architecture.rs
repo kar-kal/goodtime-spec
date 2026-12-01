@@ -16,6 +16,7 @@ fn workspace_has_no_external_workflow_dependency() {
         root().join("Cargo.toml"),
         root().join("crates/gts-app/Cargo.toml"),
         root().join("crates/gts-kernel/Cargo.toml"),
+        root().join("crates/gts-runtime/Cargo.toml"),
         root().join("crates/gts-cli/Cargo.toml"),
     ] {
         let text = fs::read_to_string(manifest).unwrap();
@@ -82,4 +83,14 @@ fn runtime_facade_depends_on_the_kernel_and_policy_does_not_depend_on_the_facade
     let kernel = fs::read_to_string(root().join("crates/gts-kernel/Cargo.toml")).unwrap();
     assert!(!kernel.contains("gts-app"));
     assert!(!kernel.contains("gts-runtime"));
+}
+
+#[test]
+fn cli_delegates_plugin_host_composition_to_the_runtime() {
+    let cli = fs::read_to_string(root().join("crates/gts-cli/Cargo.toml")).unwrap();
+    assert!(cli.contains("gts-runtime"));
+    assert!(!cli.contains("gts-broker"));
+    let runtime = fs::read_to_string(root().join("crates/gts-runtime/Cargo.toml")).unwrap();
+    assert!(runtime.contains("gts-broker"));
+    assert!(!runtime.contains("gts-cli"));
 }

@@ -1,0 +1,17 @@
+[package]
+name = "gts-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "gts_runtime"
+path = "src/lib.rs"
+
+[dependencies]
+gts-broker = { path = "../gts-broker" }
+gts-host-protocol = { path = "../gts-host-protocol" }
+gts-kernel = { path = "../gts-kernel" }
+serde_json.workspace = true
+thiserror.workspace = true

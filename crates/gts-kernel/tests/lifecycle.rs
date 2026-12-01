@@ -1,4 +1,4 @@
-use gts_app::App;
+use gts_kernel::App;
 use gts_model::{ActorIdentity, ActorRole, Profile, RunKind};
 
 fn actor(role: ActorRole, session: &str) -> ActorIdentity {

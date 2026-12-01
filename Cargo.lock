@@ -423,11 +423,11 @@ dependencies = [
  "clap",
  "ed25519-dalek",
  "gts-app",
- "gts-broker",
  "gts-evidence",
  "gts-host-protocol",
  "gts-identity",
  "gts-model",
+ "gts-runtime",
  "pkcs8",
  "serde",
  "serde_json",
@@ -438,22 +438,7 @@ dependencies = [
 name = "gts-app"
 version = "0.1.0"
 dependencies = [
- "chrono",
- "ed25519-dalek",
- "flate2",
- "gts-artifact",
- "gts-capability",
- "gts-evidence",
- "gts-identity",
  "gts-kernel",
- "gts-model",
- "gts-proof",
- "gts-store",
- "gts-workflow",
- "pkcs8",
- "serde_json",
- "tar",
- "tempfile",
 ]
 
 [[package]]
@@ -609,6 +594,17 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "gts-runtime"
+version = "0.1.0"
+dependencies = [
+ "gts-broker",
+ "gts-host-protocol",
+ "gts-kernel",
+ "serde_json",
  "thiserror",
 ]
 

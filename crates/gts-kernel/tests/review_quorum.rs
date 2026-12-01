@@ -1,4 +1,4 @@
-use gts_app::App;
+use gts_kernel::App;
 use gts_model::{
     ActorIdentity, ActorRole, DeliveryDefinition, EventBody, Profile, RunKind, Verdict,
 };
@@ -17,7 +17,7 @@ fn start_with_work_lease(app: &App, meta: &ActorIdentity, object: &ActorIdentity
     let lease = app
         .issue_work_lease(
             meta,
-            gts_app::WorkLeaseRequest {
+            gts_kernel::WorkLeaseRequest {
                 node: node.into(),
                 worker: "worker@example".into(),
                 worker_session: object.session.clone(),
@@ -29,8 +29,12 @@ fn start_with_work_lease(app: &App, meta: &ActorIdentity, object: &ActorIdentity
         .unwrap();
     let signing = gts_identity::signing_key_from_pem(&worker.private_pem).unwrap();
     let proof = gts_identity::sign_work_lease_use(&signing, &lease, &gts_model::now()).unwrap();
-    app.start_with_lease(object, node, gts_app::WorkLeaseExecution { lease, proof })
-        .unwrap();
+    app.start_with_lease(
+        object,
+        node,
+        gts_kernel::WorkLeaseExecution { lease, proof },
+    )
+    .unwrap();
 }
 
 fn signed_review(

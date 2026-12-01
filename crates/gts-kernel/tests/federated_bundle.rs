@@ -1,6 +1,6 @@
 use ed25519_dalek::SigningKey;
 use ed25519_dalek::pkcs8::{EncodePrivateKey, EncodePublicKey};
-use gts_app::App;
+use gts_kernel::App;
 use gts_model::{
     ActorIdentity, ActorRole, DeliveryDefinition, EventBody, EvidenceSubjectKind, Profile, RunKind,
     Verdict,

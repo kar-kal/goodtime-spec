@@ -1,4 +1,4 @@
-use gts_app::App;
+use gts_kernel::App;
 use gts_model::{ActorIdentity, ActorRole, Profile, RunKind};
 use std::fs;
 
@@ -39,10 +39,10 @@ fn lease_for(
     node: &str,
     session: &str,
     worker_public_key: String,
-) -> gts_app::WorkLease {
+) -> gts_kernel::WorkLease {
     app.issue_work_lease(
         meta,
-        gts_app::WorkLeaseRequest {
+        gts_kernel::WorkLeaseRequest {
             node: node.into(),
             worker: "worker@example".into(),
             worker_session: session.into(),
@@ -54,7 +54,7 @@ fn lease_for(
     .unwrap()
 }
 
-fn proof(lease: &gts_app::WorkLease, private: &str) -> gts_app::WorkLeaseUse {
+fn proof(lease: &gts_kernel::WorkLease, private: &str) -> gts_kernel::WorkLeaseUse {
     let signing = gts_identity::signing_key_from_pem(private).unwrap();
     gts_identity::sign_work_lease_use(&signing, lease, &gts_model::now()).unwrap()
 }
@@ -76,7 +76,7 @@ fn signed_work_lease_allows_strict_start_and_produce() {
         .start_with_lease(
             &object,
             "N-001",
-            gts_app::WorkLeaseExecution {
+            gts_kernel::WorkLeaseExecution {
                 lease: lease.clone(),
                 proof,
             },
@@ -135,7 +135,7 @@ fn work_lease_rejects_a_stale_tree_and_wrong_session() {
         .start_with_lease(
             &other,
             "N-001",
-            gts_app::WorkLeaseExecution {
+            gts_kernel::WorkLeaseExecution {
                 lease: lease.clone(),
                 proof: proof.clone(),
             },
@@ -148,7 +148,7 @@ fn work_lease_rejects_a_stale_tree_and_wrong_session() {
         .start_with_lease(
             &object,
             "N-001",
-            gts_app::WorkLeaseExecution { lease, proof },
+            gts_kernel::WorkLeaseExecution { lease, proof },
         )
         .unwrap_err();
     assert!(error.to_string().contains("current tree"), "{error}");
@@ -190,7 +190,7 @@ fn work_lease_rejects_a_foreign_authority_or_tampered_proof() {
         .start_with_lease(
             &object,
             "N-001",
-            gts_app::WorkLeaseExecution {
+            gts_kernel::WorkLeaseExecution {
                 lease: forged,
                 proof: forged_proof,
             },
@@ -205,7 +205,7 @@ fn work_lease_rejects_a_foreign_authority_or_tampered_proof() {
         .start_with_lease(
             &object,
             "N-001",
-            gts_app::WorkLeaseExecution { lease, proof },
+            gts_kernel::WorkLeaseExecution { lease, proof },
         )
         .unwrap_err();
     assert!(
@@ -253,7 +253,7 @@ fn work_lease_that_is_already_expired_cannot_start_work() {
         .start_with_lease(
             &object,
             "N-001",
-            gts_app::WorkLeaseExecution { lease, proof },
+            gts_kernel::WorkLeaseExecution { lease, proof },
         )
         .unwrap_err();
     assert!(error.to_string().contains("not active"), "{error}");

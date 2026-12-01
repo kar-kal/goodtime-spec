@@ -1,4 +1,4 @@
-use gts_app::{App, WorktreeConflictStrategy};
+use gts_kernel::{App, WorktreeConflictStrategy};
 use gts_model::{ActorIdentity, ActorRole, EventBody, Profile, RunKind};
 use std::fs;
 use std::path::Path;

@@ -1,4 +1,4 @@
-use gts_app::{App, NewTest, PolicyKey};
+use gts_kernel::{App, NewTest, PolicyKey};
 use gts_model::{ActorIdentity, ActorRole, Profile, RunKind, RunnerKind};
 
 fn actor(role: ActorRole, session: &str) -> ActorIdentity {

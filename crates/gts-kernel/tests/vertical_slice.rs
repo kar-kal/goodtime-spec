@@ -1,4 +1,4 @@
-use gts_app::{App, NewTest};
+use gts_kernel::{App, NewTest};
 use gts_model::{
     ActorIdentity, ActorRole, DeliveryDefinition, Profile, RunKind, RunnerKind,
     SemanticDisposition, Verdict,

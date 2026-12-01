@@ -1,4 +1,4 @@
-use gts_app::App;
+use gts_kernel::App;
 use gts_model::{ActorIdentity, ActorRole, EventBody, EvidenceStrength, Profile, RunKind};
 use std::fs;
 use std::time::Duration;
