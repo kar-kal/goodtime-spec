@@ -36,6 +36,8 @@ fn production_and_review_share_one_round() {
             EventBody::Started {
                 node: "N-001".into(),
                 round: 1,
+                tree_sha256: None,
+                lease: None,
             },
         )
         .unwrap();
@@ -80,6 +82,8 @@ fn strict_profile_requires_two_distinct_reviewers() {
             EventBody::Started {
                 node: "N-001".into(),
                 round: 1,
+                tree_sha256: None,
+                lease: None,
             },
         )
         .unwrap();
@@ -148,6 +152,8 @@ fn failed_review_vetoes_strict_round() {
             EventBody::Started {
                 node: "N-001".into(),
                 round: 1,
+                tree_sha256: None,
+                lease: None,
             },
         )
         .unwrap();

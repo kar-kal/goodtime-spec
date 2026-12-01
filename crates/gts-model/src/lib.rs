@@ -275,6 +275,10 @@ pub enum EventBody {
     Started {
         node: String,
         round: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tree_sha256: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lease: Option<Box<gts_identity::WorkLeaseExecution>>,
     },
     Produced {
         node: String,

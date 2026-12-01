@@ -5,6 +5,24 @@ use crate::evidence::ensure_red;
 
 impl App {
     pub fn start(&self, actor: &ActorIdentity, node: &str) -> Result<Event, AppError> {
+        self.start_inner(actor, node, None)
+    }
+
+    pub fn start_with_lease(
+        &self,
+        actor: &ActorIdentity,
+        node: &str,
+        execution: gts_identity::WorkLeaseExecution,
+    ) -> Result<Event, AppError> {
+        self.start_inner(actor, node, Some(execution))
+    }
+
+    fn start_inner(
+        &self,
+        actor: &ActorIdentity,
+        node: &str,
+        lease: Option<gts_identity::WorkLeaseExecution>,
+    ) -> Result<Event, AppError> {
         authorize(actor, Action::StartWork)?;
         let snapshot = self.snapshot()?;
         let workflow = project(&snapshot.graph, &snapshot.events)?;
@@ -28,6 +46,28 @@ impl App {
                 declaration.owner
             )));
         }
+        let round = workflow.rounds.get(node).copied().unwrap_or(0) + 1;
+        let tree = match &lease {
+            Some(execution) => {
+                let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
+                self.verify_work_lease_execution(
+                    execution,
+                    crate::lease::WorkLeaseBinding {
+                        run_id: &snapshot.graph.run.id,
+                        node,
+                        round,
+                        session: &actor.session,
+                        action: "start",
+                        tree_sha256: Some(&tree.tree_sha256),
+                    },
+                )?;
+                Some(tree)
+            }
+            None if snapshot.graph.run.profile == gts_model::Profile::Strict => {
+                return Err(reject("strict start requires a signed work lease"));
+            }
+            None => None,
+        };
         if snapshot.graph.run.kind == RunKind::Code {
             for test in snapshot
                 .graph
@@ -38,10 +78,11 @@ impl App {
                 ensure_red(&snapshot, test, &self.root)?;
             }
         }
-        let round = workflow.rounds.get(node).copied().unwrap_or(0) + 1;
         let mut bodies = vec![EventBody::Started {
             node: node.into(),
             round,
+            tree_sha256: tree.map(|tree| tree.tree_sha256),
+            lease: lease.map(Box::new),
         }];
         match workflow.sessions.get(&actor.session) {
             Some(state)
@@ -92,6 +133,37 @@ impl App {
             }
         }
         let round = workflow.rounds.get(node).copied().unwrap_or(0);
+        let execution = snapshot
+            .events
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match &event.body {
+                EventBody::Started {
+                    node: started,
+                    round: started_round,
+                    lease,
+                    ..
+                } if started == node && *started_round == round => lease.clone(),
+                _ => None,
+            });
+        match &execution {
+            Some(execution) => self.verify_work_lease_execution(
+                execution,
+                crate::lease::WorkLeaseBinding {
+                    run_id: &snapshot.graph.run.id,
+                    node,
+                    round,
+                    session: &actor.session,
+                    action: "produce",
+                    tree_sha256: None,
+                },
+            )?,
+            None if snapshot.graph.run.profile == gts_model::Profile::Strict => {
+                return Err(reject("strict produce requires a leased start"));
+            }
+            None => {}
+        }
         let mut added = self.append_many(
             actor,
             vec![

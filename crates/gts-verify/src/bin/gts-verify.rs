@@ -12,6 +12,8 @@ struct Cli {
     bundle: PathBuf,
     #[arg(long)]
     public_key: Option<PathBuf>,
+    #[arg(long)]
+    authority_key: Option<PathBuf>,
     #[arg(long, default_value = ".")]
     root: PathBuf,
     #[arg(long)]
@@ -20,7 +22,15 @@ struct Cli {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match verify_bundle(&cli.root, &cli.bundle, cli.public_key.as_deref()) {
+    let result = match cli.authority_key.as_deref() {
+        Some(authority) => gts_verify::Verifier::new(&cli.root).verify_trusted(
+            &cli.bundle,
+            cli.public_key.as_deref(),
+            authority,
+        ),
+        None => verify_bundle(&cli.root, &cli.bundle, cli.public_key.as_deref()),
+    };
+    match result {
         Ok(report) => {
             let text = if cli.json {
                 serde_json::to_string_pretty(&report)

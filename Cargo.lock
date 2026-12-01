@@ -426,6 +426,7 @@ dependencies = [
  "gts-broker",
  "gts-evidence",
  "gts-host-protocol",
+ "gts-identity",
  "gts-model",
  "pkcs8",
  "serde",
@@ -532,12 +533,14 @@ dependencies = [
 name = "gts-identity"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "clap",
  "ed25519-dalek",
  "getrandom 0.2.17",
  "pkcs8",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror",
  "zeroize",

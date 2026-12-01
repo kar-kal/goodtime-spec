@@ -22,5 +22,6 @@ serde_json.workspace = true
 
 [dev-dependencies]
 ed25519-dalek.workspace = true
+gts-identity = { path = "../gts-identity" }
 pkcs8.workspace = true
 tempfile.workspace = true

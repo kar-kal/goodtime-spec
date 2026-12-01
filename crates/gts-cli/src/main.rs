@@ -153,8 +153,16 @@ enum Command {
     },
     Start {
         node: String,
+        #[arg(long)]
+        lease: Option<std::path::PathBuf>,
+        #[arg(long = "lease-use")]
+        lease_use: Option<std::path::PathBuf>,
         #[command(flatten)]
         actor: ActorArgs,
+    },
+    Lease {
+        #[command(subcommand)]
+        command: LeaseCommand,
     },
     Produce {
         node: String,
@@ -565,6 +573,28 @@ enum SemanticCommand {
         reason: String,
         #[arg(long)]
         reviewed_by: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum LeaseCommand {
+    Issue {
+        #[arg(long)]
+        node: String,
+        #[arg(long)]
+        worker: String,
+        #[arg(long = "worker-session")]
+        worker_session: String,
+        #[arg(long = "worker-key")]
+        worker_key: std::path::PathBuf,
+        #[arg(long, default_value = "start,produce")]
+        actions: String,
+        #[arg(long = "ttl-seconds", default_value = "3600")]
+        ttl_seconds: i64,
+        #[arg(long)]
+        out: std::path::PathBuf,
         #[command(flatten)]
         actor: ActorArgs,
     },
@@ -1232,9 +1262,81 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 )?
             }
         },
-        Command::Start { node, actor } => {
-            emit_event(cli, app.start(&actor.identity(), node).map_err(map_app)?)?
+        Command::Start {
+            node,
+            lease,
+            lease_use,
+            actor,
+        } => {
+            let event = match (lease, lease_use) {
+                (Some(lease), Some(proof)) => {
+                    let lease: gts_app::WorkLease = read_json(lease)?;
+                    let proof: gts_app::WorkLeaseUse = read_json(proof)?;
+                    app.start_with_lease(
+                        &actor.identity(),
+                        node,
+                        gts_app::WorkLeaseExecution { lease, proof },
+                    )
+                }
+                (None, None) => app.start(&actor.identity(), node),
+                _ => Err(gts_app::AppError::Rejected(
+                    "--lease and --lease-use must be supplied together".into(),
+                )),
+            }
+            .map_err(map_app)?;
+            emit_event(cli, event)?
         }
+        Command::Lease { command } => match command {
+            LeaseCommand::Issue {
+                node,
+                worker,
+                worker_session,
+                worker_key,
+                actions,
+                ttl_seconds,
+                out,
+                actor,
+            } => {
+                let worker_public_key =
+                    std::fs::read_to_string(worker_key).map_err(|error| CliError {
+                        code: 1,
+                        message: format!("{}: {error}", worker_key.display()),
+                    })?;
+                let actions: Vec<String> = actions
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|action| !action.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                let lease = app
+                    .issue_work_lease(
+                        &actor.identity(),
+                        gts_app::WorkLeaseRequest {
+                            node: node.clone(),
+                            worker: worker.clone(),
+                            worker_session: worker_session.clone(),
+                            worker_public_key,
+                            actions,
+                            ttl_seconds: *ttl_seconds,
+                        },
+                    )
+                    .map_err(map_app)?;
+                write_json_new(out, &lease)?;
+                if cli.json {
+                    emit(
+                        true,
+                        &serde_json::json!({
+                            "lease_id": lease.claim.lease_id,
+                            "node": lease.claim.node,
+                            "round": lease.claim.round,
+                            "path": out.display().to_string(),
+                        }),
+                    )?;
+                } else {
+                    println!("{}", out.display());
+                }
+            }
+        },
         Command::Produce { node, actor } => {
             emit_event(cli, app.produce(&actor.identity(), node).map_err(map_app)?)?
         }
@@ -1562,6 +1664,48 @@ fn bundle_trusts(
 
 fn split_opt(value: &Option<String>) -> Vec<String> {
     value.as_deref().map(split).unwrap_or_default()
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(path: &std::path::Path) -> Result<T, CliError> {
+    let text = std::fs::read_to_string(path).map_err(|error| CliError {
+        code: 1,
+        message: format!("{}: {error}", path.display()),
+    })?;
+    serde_json::from_str(&text).map_err(|error| CliError {
+        code: 1,
+        message: format!("{}: {error}", path.display()),
+    })
+}
+
+fn write_json_new<T: serde::Serialize>(path: &std::path::Path, value: &T) -> Result<(), CliError> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| CliError {
+            code: 1,
+            message: format!("{}: {error}", parent.display()),
+        })?;
+    }
+    let bytes = serde_json::to_vec_pretty(value).map_err(|error| CliError {
+        code: 1,
+        message: error.to_string(),
+    })?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| CliError {
+            code: 1,
+            message: format!("{}: {error}", path.display()),
+        })?;
+    use std::io::Write;
+    file.write_all(&bytes).map_err(|error| CliError {
+        code: 1,
+        message: format!("{}: {error}", path.display()),
+    })?;
+    file.sync_all().map_err(|error| CliError {
+        code: 1,
+        message: format!("{}: {error}", path.display()),
+    })?;
+    Ok(())
 }
 
 fn map_app(error: AppError) -> CliError {

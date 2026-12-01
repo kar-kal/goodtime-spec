@@ -1,5 +1,10 @@
+use chrono::SecondsFormat;
 use clap::{Parser, Subcommand};
-use gts_identity::{ReviewClaim, generate_keys, sign_review, signing_key_from_pem, verify_review};
+use gts_identity::{
+    ReviewClaim, WorkLease, WorkLeaseClaim, WorkLeaseUse, generate_keys, sign_review,
+    sign_work_lease, sign_work_lease_use, signing_key_from_pem, verify_review, verify_work_lease,
+    verify_work_lease_use,
+};
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -31,6 +36,35 @@ enum Command {
     },
     VerifyReview {
         attestation: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    SignLease {
+        #[arg(long)]
+        key: PathBuf,
+        #[arg(long)]
+        claim: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    UseLease {
+        #[arg(long)]
+        key: PathBuf,
+        #[arg(long)]
+        lease: PathBuf,
+        #[arg(long)]
+        used_at: Option<String>,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    VerifyLease {
+        lease: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    VerifyLeaseUse {
+        lease: PathBuf,
+        proof: PathBuf,
         #[arg(long)]
         json: bool,
     },
@@ -73,10 +107,7 @@ fn run(cli: Cli) -> Result<(), String> {
             }
         }
         Command::VerifyReview { attestation, json } => {
-            let text = fs::read_to_string(&attestation)
-                .map_err(|error| format!("{}: {error}", attestation.display()))?;
-            let attestation: gts_identity::ReviewAttestation =
-                serde_json::from_str(&text).map_err(|error| format!("attestation: {error}"))?;
+            let attestation: gts_identity::ReviewAttestation = read_json(&attestation)?;
             verify_review(&attestation).map_err(|error| error.to_string())?;
             if json {
                 println!(
@@ -88,8 +119,84 @@ fn run(cli: Cli) -> Result<(), String> {
                 println!("verified {}", attestation.claim.principal);
             }
         }
+        Command::SignLease { key, claim, out } => {
+            let key_text = read_text(&key)?;
+            let signing = signing_key_from_pem(&key_text).map_err(|error| error.to_string())?;
+            let claim: WorkLeaseClaim = read_json(&claim)?;
+            let lease = sign_work_lease(&signing, claim).map_err(|error| error.to_string())?;
+            emit_json(lease, out)?;
+        }
+        Command::UseLease {
+            key,
+            lease,
+            used_at,
+            out,
+        } => {
+            let key_text = read_text(&key)?;
+            let signing = signing_key_from_pem(&key_text).map_err(|error| error.to_string())?;
+            let lease: WorkLease = read_json(&lease)?;
+            let used_at = used_at.unwrap_or_else(now);
+            let proof = sign_work_lease_use(&signing, &lease, &used_at)
+                .map_err(|error| error.to_string())?;
+            emit_json(proof, out)?;
+        }
+        Command::VerifyLease { lease, json } => {
+            let lease: WorkLease = read_json(&lease)?;
+            verify_work_lease(&lease).map_err(|error| error.to_string())?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&lease.claim).map_err(|error| error.to_string())?
+                );
+            } else {
+                println!("verified {}", lease.claim.lease_id);
+            }
+        }
+        Command::VerifyLeaseUse { lease, proof, json } => {
+            let lease: WorkLease = read_json(&lease)?;
+            let proof: WorkLeaseUse = read_json(&proof)?;
+            verify_work_lease_use(&lease, &proof).map_err(|error| error.to_string())?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "lease_id": lease.claim.lease_id,
+                        "node": proof.node,
+                        "round": proof.round,
+                        "used_at": proof.used_at,
+                    }))
+                    .map_err(|error| error.to_string())?
+                );
+            } else {
+                println!("verified {}", lease.claim.lease_id);
+            }
+        }
     }
     Ok(())
+}
+
+fn now() -> String {
+    chrono::Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+fn read_text(path: &PathBuf) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(path: &PathBuf) -> Result<T, String> {
+    let text = read_text(path)?;
+    serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn emit_json<T: serde::Serialize>(value: T, out: Option<PathBuf>) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(&value).map_err(|error| error.to_string())?;
+    match out {
+        Some(path) => write_new(&path, &bytes, false),
+        None => {
+            println!("{}", String::from_utf8_lossy(&bytes));
+            Ok(())
+        }
+    }
 }
 
 fn write_new(path: &PathBuf, bytes: &[u8], private: bool) -> Result<(), String> {

@@ -6,10 +6,12 @@ mod diagnostics;
 pub use diagnostics::{
     ProofEffectEntry, ProofExemptionEntry, ProofNodeEntry, ProofReport, ProofRequirementEntry,
 };
-pub use gts_identity::ReviewAttestation;
+pub use gts_identity::{ReviewAttestation, WorkLease, WorkLeaseExecution, WorkLeaseUse};
 pub use gts_verify::BundleVerification;
+pub use lease::WorkLeaseRequest;
 mod effect;
 mod evidence;
+mod lease;
 mod lifecycle;
 mod workflow;
 mod worktree;

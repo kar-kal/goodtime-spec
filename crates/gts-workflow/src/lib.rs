@@ -87,7 +87,7 @@ pub fn project(
 
     for event in &events.events {
         match &event.body {
-            EventBody::Started { node, round }
+            EventBody::Started { node, round, .. }
             | EventBody::Produced { node, round }
             | EventBody::Review { node, round, .. }
             | EventBody::Retried { node, round } => {

@@ -36,6 +36,7 @@ pub enum Action {
     PrepareEffect,
     ExecuteEffect,
     ManageWorktree,
+    IssueLease,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,7 +117,8 @@ pub fn authorize(
         Action::ExecuteEffect => matches!(actor.role, ActorRole::Operator | ActorRole::Meta),
         Action::SemanticReview => actor.role == ActorRole::Review,
         Action::Approve => matches!(actor.role, ActorRole::Operator | ActorRole::Meta),
-        Action::Escalate
+        Action::IssueLease
+        | Action::Escalate
         | Action::ResolveEscalation
         | Action::RevisePlan
         | Action::CloseCycle

@@ -31,6 +31,8 @@ pub enum VerifyError {
     Evidence(#[from] gts_evidence::EvidenceError),
     #[error("{0}")]
     Proof(#[from] gts_model::ModelError),
+    #[error("{0}")]
+    Identity(#[from] gts_identity::IdentityError),
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -39,6 +41,7 @@ pub struct BundleVerification {
     pub manifest_ok: bool,
     pub delivery_ok: bool,
     pub signature_ok: Option<bool>,
+    pub authority_ok: Option<bool>,
     pub run_id: Option<String>,
     pub graph_sha256: Option<String>,
     pub events_sha256: Option<String>,
@@ -63,18 +66,56 @@ impl Verifier {
         bundle: &Path,
         public_key: Option<&Path>,
     ) -> Result<BundleVerification, VerifyError> {
+        self.verify_internal_public(bundle, public_key, None, None)
+    }
+
+    pub fn verify_trusted(
+        &self,
+        bundle: &Path,
+        public_key: Option<&Path>,
+        authority_key: &Path,
+    ) -> Result<BundleVerification, VerifyError> {
+        self.verify_internal_public(bundle, public_key, Some(authority_key), None)
+    }
+
+    fn verify_internal_public(
+        &self,
+        bundle: &Path,
+        public_key: Option<&Path>,
+        authority_key: Option<&Path>,
+        manifest_bytes: Option<&[u8]>,
+    ) -> Result<BundleVerification, VerifyError> {
         let bundle = resolve(&self.root, bundle);
         let public_key = public_key.map(|path| resolve(&self.root, path));
+        let authority_key = authority_key.map(|path| resolve(&self.root, path));
         if bundle.is_file() {
+            if manifest_bytes.is_some() {
+                return Err(VerifyError::Invalid(
+                    "verify_with_manifest requires an extracted directory bundle".into(),
+                ));
+            }
             let temp = tempfile::tempdir()
                 .map_err(|error| VerifyError::Io(format!("bundle extraction: {error}")))?;
             archive::extract_archive(&bundle, temp.path()).map_err(VerifyError::Io)?;
             let manifest_bytes =
                 read_regular_file(&temp.path().join("manifest.json"), MAX_MANIFEST_BYTES)?;
-            return self.verify_internal(temp.path(), public_key.as_deref(), &manifest_bytes);
+            return self.verify_internal(
+                temp.path(),
+                public_key.as_deref(),
+                authority_key.as_deref(),
+                &manifest_bytes,
+            );
         }
-        let manifest_bytes = read_regular_file(&bundle.join("manifest.json"), MAX_MANIFEST_BYTES)?;
-        self.verify_internal(&bundle, public_key.as_deref(), &manifest_bytes)
+        let manifest_bytes = match manifest_bytes {
+            Some(bytes) => bytes,
+            None => &read_regular_file(&bundle.join("manifest.json"), MAX_MANIFEST_BYTES)?,
+        };
+        self.verify_internal(
+            &bundle,
+            public_key.as_deref(),
+            authority_key.as_deref(),
+            manifest_bytes,
+        )
     }
 
     pub fn verify_with_manifest(
@@ -83,23 +124,27 @@ impl Verifier {
         public_key: Option<&Path>,
         manifest_bytes: &[u8],
     ) -> Result<BundleVerification, VerifyError> {
-        let bundle = resolve(&self.root, bundle);
-        if bundle.is_file() {
-            return Err(VerifyError::Invalid(
-                "verify_with_manifest requires an extracted directory bundle".into(),
-            ));
-        }
-        let public_key = public_key.map(|path| resolve(&self.root, path));
-        self.verify_internal(&bundle, public_key.as_deref(), manifest_bytes)
+        self.verify_internal_public(bundle, public_key, None, Some(manifest_bytes))
     }
 
     fn verify_internal(
         &self,
         bundle: &Path,
         public_key: Option<&Path>,
+        authority_key: Option<&Path>,
         manifest_bytes: &[u8],
     ) -> Result<BundleVerification, VerifyError> {
         let manifest: BundleManifest = serde_json::from_slice(manifest_bytes)?;
+        let expected_authority = match authority_key {
+            Some(path) => {
+                let bytes = read_regular_file(path, MAX_KEY_BYTES)?;
+                let text = std::str::from_utf8(&bytes)
+                    .map_err(|error| VerifyError::Invalid(error.to_string()))?;
+                Some(gts_identity::verifying_key_from_pem(text)?)
+            }
+            None => None,
+        };
+        let mut authority_ok = expected_authority.as_ref().map(|_| true);
         let mut problems = Vec::new();
         if manifest.schema != gts_proof::SNAPSHOT_SCHEMA {
             problems.push("unsupported bundle schema".into());
@@ -168,6 +213,53 @@ impl Verifier {
         }
         if gts_proof::event_head(&events) != manifest.event_head {
             problems.push("event head mismatch".into());
+        }
+        for event in &events.events {
+            if let gts_model::EventBody::Started {
+                node,
+                round,
+                tree_sha256,
+                lease: Some(execution),
+                ..
+            } = &event.body
+            {
+                let verified = gts_identity::verify_work_lease(&execution.lease)
+                    .and_then(|()| {
+                        gts_identity::verify_work_lease_use(&execution.lease, &execution.proof)
+                    })
+                    .and_then(|()| {
+                        execution.lease.claim.assert_binding(
+                            &manifest.run_id,
+                            node,
+                            *round,
+                            &execution.lease.claim.worker_session,
+                            "object",
+                            "start",
+                        )
+                    })
+                    .and_then(|()| {
+                        if tree_sha256.as_deref()
+                            != Some(execution.lease.claim.tree_sha256.as_str())
+                        {
+                            return Err(gts_identity::IdentityError::Invalid(
+                                "started event tree does not match its work lease".into(),
+                            ));
+                        }
+                        Ok(())
+                    });
+                if let Err(error) = verified {
+                    problems.push(format!("{node} work lease invalid: {error}"));
+                }
+                if let Some(expected) = &expected_authority {
+                    let trusted =
+                        gts_identity::verifying_key_from_pem(&execution.lease.issuer_public_key)
+                            .is_ok_and(|issuer| issuer == *expected);
+                    if !trusted {
+                        authority_ok = Some(false);
+                        problems.push(format!("{node} work lease issuer is not trusted"));
+                    }
+                }
+            }
         }
         for event in &events.events {
             if let gts_model::EventBody::Review {
@@ -247,6 +339,7 @@ impl Verifier {
             manifest_ok,
             delivery_ok: assessment.ok,
             signature_ok,
+            authority_ok,
             run_id: Some(manifest.run_id.clone()),
             graph_sha256: Some(manifest.graph_sha256),
             events_sha256: Some(manifest.events_sha256),

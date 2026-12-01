@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+ed25519-dalek.workspace = true
 gts-artifact = { path = "../gts-artifact" }
 gts-capability = { path = "../gts-capability" }
 gts-evidence = { path = "../gts-evidence" }

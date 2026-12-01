@@ -11,10 +11,10 @@ fn actor(role: ActorRole, session: &str) -> ActorIdentity {
 }
 
 fn delivered(root: &std::path::Path) -> App {
-    delivered_with(root, false)
+    delivered_with(root, false, false)
 }
 
-fn delivered_with(root: &std::path::Path, signed_review: bool) -> App {
+fn delivered_with(root: &std::path::Path, signed_review: bool, leased: bool) -> App {
     let app = App::open(root);
     let meta = actor(ActorRole::Meta, "meta-1");
     let object = actor(ActorRole::Object, "object-1");
@@ -36,7 +36,32 @@ fn delivered_with(root: &std::path::Path, signed_review: bool) -> App {
     )
     .unwrap();
     fs::write(root.join("GUIDE.md"), "# Guide\n").unwrap();
-    app.start(&object, "N-001").unwrap();
+    if leased {
+        let worker = gts_identity::generate_keys().unwrap();
+        let lease = app
+            .issue_work_lease(
+                &meta,
+                gts_app::WorkLeaseRequest {
+                    node: "N-001".into(),
+                    worker: "worker@example".into(),
+                    worker_session: object.session.clone(),
+                    worker_public_key: worker.public_pem,
+                    actions: vec!["start".into(), "produce".into()],
+                    ttl_seconds: 3600,
+                },
+            )
+            .unwrap();
+        let signing = gts_identity::signing_key_from_pem(&worker.private_pem).unwrap();
+        let proof = gts_identity::sign_work_lease_use(&signing, &lease, &gts_model::now()).unwrap();
+        app.start_with_lease(
+            &object,
+            "N-001",
+            gts_app::WorkLeaseExecution { lease, proof },
+        )
+        .unwrap();
+    } else {
+        app.start(&object, "N-001").unwrap();
+    }
     app.produce(&object, "N-001").unwrap();
     fs::create_dir_all(root.join("reviews")).unwrap();
     fs::write(root.join("reviews/N-001.md"), "PASS\n").unwrap();
@@ -177,7 +202,7 @@ fn standalone_binary_verifies_and_reports_exit_code() {
 fn signed_review_attestation_survives_standalone_verification() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let app = delivered_with(root, true);
+    let app = delivered_with(root, true, false);
     let output = dir.path().join("proof");
     app.export_bundle(&output).unwrap();
 
@@ -186,4 +211,36 @@ fn signed_review_attestation_survives_standalone_verification() {
         .unwrap();
     assert!(report.ok, "{report:?}");
     assert!(report.delivery_ok);
+}
+
+#[test]
+fn leased_start_survives_standalone_verification_with_a_pinned_authority() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let app = delivered_with(root, false, true);
+    let output = dir.path().join("proof");
+    app.export_bundle(&output).unwrap();
+    let authority = root.join(".goodtime/authority.spki.pem");
+
+    let report = gts_verify::Verifier::new(root)
+        .verify_trusted(&output, None, &authority)
+        .unwrap();
+    assert!(report.ok, "{report:?}");
+    assert!(report.delivery_ok);
+    assert_eq!(report.authority_ok, Some(true));
+
+    let other = gts_identity::generate_keys().unwrap();
+    let wrong = dir.path().join("wrong-authority.pem");
+    fs::write(&wrong, other.public_pem).unwrap();
+    let rejected = gts_verify::Verifier::new(root)
+        .verify_trusted(&output, None, &wrong)
+        .unwrap();
+    assert!(!rejected.ok);
+    assert_eq!(rejected.authority_ok, Some(false));
+    assert!(
+        rejected
+            .problems
+            .iter()
+            .any(|problem| problem.contains("issuer is not trusted"))
+    );
 }

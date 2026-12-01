@@ -12,6 +12,27 @@ fn actor(role: ActorRole, session: &str) -> ActorIdentity {
     }
 }
 
+fn start_with_work_lease(app: &App, meta: &ActorIdentity, object: &ActorIdentity, node: &str) {
+    let worker = gts_identity::generate_keys().unwrap();
+    let lease = app
+        .issue_work_lease(
+            meta,
+            gts_app::WorkLeaseRequest {
+                node: node.into(),
+                worker: "worker@example".into(),
+                worker_session: object.session.clone(),
+                worker_public_key: worker.public_pem,
+                actions: vec!["start".into(), "produce".into()],
+                ttl_seconds: 3600,
+            },
+        )
+        .unwrap();
+    let signing = gts_identity::signing_key_from_pem(&worker.private_pem).unwrap();
+    let proof = gts_identity::sign_work_lease_use(&signing, &lease, &gts_model::now()).unwrap();
+    app.start_with_lease(object, node, gts_app::WorkLeaseExecution { lease, proof })
+        .unwrap();
+}
+
 fn signed_review(
     app: &App,
     root: &Path,
@@ -73,7 +94,7 @@ fn strict_dual_review_requires_every_current_report_artifact() {
     )
     .unwrap();
     fs::write(root.join("GUIDE.md"), "# Guide\n").unwrap();
-    app.start(&object, "N-001").unwrap();
+    start_with_work_lease(&app, &meta, &object, "N-001");
     app.produce(&object, "N-001").unwrap();
 
     fs::create_dir_all(root.join("reviews")).unwrap();
@@ -163,7 +184,7 @@ fn strict_fixture(root: &std::path::Path) -> App {
     )
     .unwrap();
     fs::write(root.join("GUIDE.md"), "# Guide\n").unwrap();
-    app.start(&object, "N-001").unwrap();
+    start_with_work_lease(&app, &meta, &object, "N-001");
     app.produce(&object, "N-001").unwrap();
     fs::create_dir_all(root.join("reviews")).unwrap();
     fs::write(root.join("reviews/r1.md"), "PASS one\n").unwrap();
