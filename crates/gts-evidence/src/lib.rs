@@ -353,6 +353,7 @@ pub struct CommandOutput {
     pub output_truncated: bool,
     #[doc(hidden)]
     pub output_sha256: Option<String>,
+    pub worker_receipt: Option<gts_identity::WorkerReceipt>,
 }
 
 impl CommandOutput {
@@ -777,6 +778,7 @@ pub fn run_command(
         stderr,
         output_truncated: stdout_truncated || stderr_truncated,
         output_sha256: None,
+        worker_receipt: None,
     })
 }
 
@@ -842,6 +844,7 @@ pub fn run_test(
         commit: before.commit,
         dirty: before.files,
         scenarios_sha256: Some(scenario_hash(graph, test)?),
+        worker_receipt: None,
     })
 }
 

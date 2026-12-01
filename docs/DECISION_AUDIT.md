@@ -101,6 +101,7 @@ tests are the current evidence for the affected claims.
 | Worker grants are action-scoped and revocation is live per request | `signed_worker_rejects_an_action_outside_the_grant_scope`; `live_grant_revocation_blocks_later_requests` | PASS |
 | Worker grants can be scoped to a run and node | `worker_grant_enforces_run_and_node_scope` | PASS |
 | Grant updates can cancel matching in-flight worker requests | `push_grant_revocation_cancels_inflight_requests` | PASS |
+| Remote execution evidence carries offline-verifiable worker receipts | `worker_receipt_binds_request_and_output`; `valid_worker_receipt_survives_offline_verification`; `invalid_worker_receipt_fails_offline_verification`; `valid_semantic_worker_receipt_survives_offline_verification` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.

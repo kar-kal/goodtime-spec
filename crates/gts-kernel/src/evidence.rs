@@ -254,6 +254,7 @@ impl App {
                     output_sha256,
                     output_truncated: output.output_truncated,
                     at: self.clock.now(),
+                    worker_receipt: output.worker_receipt.clone(),
                 }),
                 exemption: None,
             },

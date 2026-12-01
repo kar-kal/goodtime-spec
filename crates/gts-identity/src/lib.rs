@@ -14,6 +14,7 @@ pub const WORK_LEASE_SCHEMA: &str = "goodtime-spec/work-lease/v1";
 pub const WORK_LEASE_USE_SCHEMA: &str = "goodtime-spec/work-lease-use/v1";
 pub const AUTHORITY_ROTATION_SCHEMA: &str = "goodtime-spec/authority-rotation/v1";
 pub const WORKER_GRANT_SCHEMA: &str = "goodtime-spec/worker-grant/v1";
+pub const WORKER_RECEIPT_SCHEMA: &str = "goodtime-spec/worker-receipt/v1";
 
 #[derive(Debug, thiserror::Error)]
 pub enum IdentityError {
@@ -286,6 +287,128 @@ pub fn verify_authority_rotation(rotation: &AuthorityRotation) -> Result<(), Ide
         &rotation.signature,
         "authority rotation",
     )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerReceiptClaim {
+    pub request_id: u64,
+    pub run_id: String,
+    pub node: Option<String>,
+    pub action: String,
+    pub output_sha256: String,
+    pub tree_sha256: Option<String>,
+    pub grant_id: Option<String>,
+    pub issued_at: String,
+    pub worker_public_key: String,
+}
+
+impl WorkerReceiptClaim {
+    pub fn validate(&self) -> Result<(), IdentityError> {
+        if self.run_id.trim().is_empty()
+            || self.output_sha256.trim().is_empty()
+            || self.issued_at.trim().is_empty()
+        {
+            return Err(IdentityError::Invalid(
+                "worker receipt fields must not be empty".into(),
+            ));
+        }
+        if !matches!(self.action.as_str(), "test" | "command") {
+            return Err(IdentityError::Invalid(
+                "worker receipt action must be test or command".into(),
+            ));
+        }
+        if self
+            .node
+            .as_deref()
+            .is_some_and(|node| node.trim().is_empty())
+            || self
+                .tree_sha256
+                .as_deref()
+                .is_some_and(|tree| tree.trim().is_empty())
+        {
+            return Err(IdentityError::Invalid(
+                "worker receipt scope fields must not be empty".into(),
+            ));
+        }
+        verifying_key_from_pem(&self.worker_public_key)?;
+        parse_time(&self.issued_at)?;
+        Ok(())
+    }
+
+    pub fn assert_binding(
+        &self,
+        run_id: &str,
+        node: Option<&str>,
+        action: &str,
+        output_sha256: &str,
+        tree_sha256: Option<&str>,
+    ) -> Result<(), IdentityError> {
+        if self.run_id != run_id
+            || self.node.as_deref() != node
+            || self.action != action
+            || self.output_sha256 != output_sha256
+            || self.tree_sha256.as_deref() != tree_sha256
+        {
+            return Err(IdentityError::Invalid(
+                "worker receipt does not match the evidence".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerReceipt {
+    pub schema: String,
+    pub claim: WorkerReceiptClaim,
+    pub signature: String,
+}
+
+#[derive(Serialize)]
+struct SignedWorkerReceipt<'a> {
+    schema: &'a str,
+    claim: &'a WorkerReceiptClaim,
+}
+
+pub fn sign_worker_receipt(
+    worker_key: &SigningKey,
+    claim: WorkerReceiptClaim,
+) -> Result<WorkerReceipt, IdentityError> {
+    claim.validate()?;
+    if verifying_key_from_pem(&claim.worker_public_key)? != worker_key.verifying_key() {
+        return Err(IdentityError::Invalid(
+            "worker receipt key does not match the signing key".into(),
+        ));
+    }
+    let signed = SignedWorkerReceipt {
+        schema: WORKER_RECEIPT_SCHEMA,
+        claim: &claim,
+    };
+    let payload =
+        serde_json::to_vec(&signed).map_err(|error| IdentityError::Encoding(error.to_string()))?;
+    let signature = worker_key.sign(&payload);
+    Ok(WorkerReceipt {
+        schema: WORKER_RECEIPT_SCHEMA.into(),
+        claim,
+        signature: hex_encode(&signature.to_bytes()),
+    })
+}
+
+pub fn verify_worker_receipt(receipt: &WorkerReceipt) -> Result<(), IdentityError> {
+    if receipt.schema != WORKER_RECEIPT_SCHEMA {
+        return Err(IdentityError::Invalid(
+            "unsupported worker receipt schema".into(),
+        ));
+    }
+    receipt.claim.validate()?;
+    let verifying = verifying_key_from_pem(&receipt.claim.worker_public_key)?;
+    let signed = SignedWorkerReceipt {
+        schema: WORKER_RECEIPT_SCHEMA,
+        claim: &receipt.claim,
+    };
+    let payload =
+        serde_json::to_vec(&signed).map_err(|error| IdentityError::Encoding(error.to_string()))?;
+    verify_signature(&verifying, &payload, &receipt.signature, "worker receipt")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -942,6 +1065,38 @@ mod tests {
         let mut tampered = grant.clone();
         tampered.claim.worker_public_key = generate_keys().unwrap().public_pem;
         assert!(verify_worker_grant(&tampered).is_err());
+    }
+
+    #[test]
+    fn worker_receipt_binds_request_and_output() {
+        let worker = generate_keys().unwrap();
+        let worker_key = signing_key_from_pem(&worker.private_pem).unwrap();
+        let claim = WorkerReceiptClaim {
+            request_id: 7,
+            run_id: "001-demo".into(),
+            node: Some("N-001".into()),
+            action: "test".into(),
+            output_sha256: "1".repeat(64),
+            tree_sha256: Some("2".repeat(64)),
+            grant_id: Some("grant-1".into()),
+            issued_at: "2026-12-02T00:00:00Z".into(),
+            worker_public_key: worker.public_pem.clone(),
+        };
+        let receipt = sign_worker_receipt(&worker_key, claim).unwrap();
+        verify_worker_receipt(&receipt).unwrap();
+        receipt
+            .claim
+            .assert_binding(
+                "001-demo",
+                Some("N-001"),
+                "test",
+                &"1".repeat(64),
+                Some(&"2".repeat(64)),
+            )
+            .unwrap();
+        let mut tampered = receipt.clone();
+        tampered.claim.output_sha256 = "3".repeat(64);
+        assert!(verify_worker_receipt(&tampered).is_err());
     }
 
     #[test]

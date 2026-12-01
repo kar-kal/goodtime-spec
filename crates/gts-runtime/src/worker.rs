@@ -3,7 +3,8 @@
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use gts_evidence::{CommandOutput, EvidenceError};
 use gts_identity::{
-    IdentityError, WorkerGrant, public_key_pem, verify_worker_grant, verifying_key_from_pem,
+    IdentityError, WorkerGrant, WorkerReceipt, public_key_pem, verify_worker_grant,
+    verify_worker_receipt, verifying_key_from_pem,
 };
 use gts_kernel::TestRunner;
 use gts_model::{ObservationData, RunGraph};
@@ -32,6 +33,8 @@ pub struct WorkerRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub authority_public_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
@@ -49,6 +52,8 @@ pub enum WorkerRequestKind {
         workspace: String,
     },
     Command {
+        run_id: Option<String>,
+        node: Option<String>,
         argv: Vec<String>,
         workspace: String,
         timeout_secs: u64,
@@ -77,6 +82,8 @@ pub struct WorkerResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<WorkerCommandOutput>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<WorkerReceipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
@@ -90,6 +97,7 @@ impl WorkerResponse {
             signature: None,
             observation: Some(observation),
             command: None,
+            receipt: None,
             error: None,
         }
     }
@@ -103,6 +111,7 @@ impl WorkerResponse {
             signature: None,
             observation: None,
             command: Some(command),
+            receipt: None,
             error: None,
         }
     }
@@ -116,6 +125,7 @@ impl WorkerResponse {
             signature: None,
             observation: None,
             command: None,
+            receipt: None,
             error: Some(error.into()),
         }
     }
@@ -126,6 +136,7 @@ struct SignedWorkerRequest<'a> {
     protocol: &'a str,
     id: u64,
     auth: &'a Option<String>,
+    grant_id: &'a Option<String>,
     request: &'a WorkerRequestKind,
 }
 
@@ -136,6 +147,7 @@ struct SignedWorkerResponse<'a> {
     ok: bool,
     observation: &'a Option<ObservationData>,
     command: &'a Option<WorkerCommandOutput>,
+    receipt: &'a Option<WorkerReceipt>,
     error: &'a Option<String>,
 }
 
@@ -144,6 +156,7 @@ pub fn request_payload(request: &WorkerRequest) -> Result<Vec<u8>, IdentityError
         protocol: &request.protocol,
         id: request.id,
         auth: &request.auth,
+        grant_id: &request.grant_id,
         request: &request.request,
     })
     .map_err(|error| IdentityError::Encoding(error.to_string()))
@@ -156,6 +169,7 @@ pub fn response_payload(response: &WorkerResponse) -> Result<Vec<u8>, IdentityEr
         ok: response.ok,
         observation: &response.observation,
         command: &response.command,
+        receipt: &response.receipt,
         error: &response.error,
     })
     .map_err(|error| IdentityError::Encoding(error.to_string()))
@@ -601,6 +615,42 @@ impl RemoteTestRunner {
         ids.into_iter().filter(|id| self.cancel(*id)).count()
     }
 
+    fn receipt(
+        &self,
+        response: &WorkerResponse,
+        run_id: Option<&str>,
+        node: Option<&str>,
+        action: &str,
+        output_sha256: &str,
+        tree_sha256: Option<&str>,
+    ) -> Result<Option<WorkerReceipt>, EvidenceError> {
+        let Some(receipt) = &response.receipt else {
+            if self.trust_required.load(Ordering::Relaxed) && run_id.is_some() {
+                return Err(EvidenceError::Runner(
+                    "worker response is missing a receipt".into(),
+                ));
+            }
+            return Ok(None);
+        };
+        verify_worker_receipt(receipt).map_err(|error| EvidenceError::Runner(error.to_string()))?;
+        receipt
+            .claim
+            .assert_binding(
+                run_id.unwrap_or_default(),
+                node,
+                action,
+                output_sha256,
+                tree_sha256,
+            )
+            .map_err(|error| EvidenceError::Runner(error.to_string()))?;
+        if response.worker_public_key.as_deref() != Some(&receipt.claim.worker_public_key) {
+            return Err(EvidenceError::Runner(
+                "worker receipt key does not match the response key".into(),
+            ));
+        }
+        Ok(Some(receipt.clone()))
+    }
+
     fn call(
         &self,
         id: u64,
@@ -613,6 +663,7 @@ impl RemoteTestRunner {
             protocol: WORKER_PROTOCOL.into(),
             id,
             auth: self.auth_token.clone(),
+            grant_id: None,
             authority_public_key: None,
             signature: None,
             request,
@@ -733,9 +784,20 @@ impl RemoteTestRunner {
                 workspace: root.display().to_string(),
             },
         )?;
-        response
+        let mut observation = response
             .observation
-            .ok_or_else(|| EvidenceError::Runner("worker returned no observation".into()))
+            .clone()
+            .ok_or_else(|| EvidenceError::Runner("worker returned no observation".into()))?;
+        let receipt = self.receipt(
+            &response,
+            Some(&graph.run.id),
+            node,
+            "test",
+            &observation.output_sha256,
+            Some(&observation.tree_sha256),
+        )?;
+        observation.worker_receipt = receipt;
+        Ok(observation)
     }
 
     pub fn run_command_with_id(
@@ -751,6 +813,8 @@ impl RemoteTestRunner {
             None,
             None,
             WorkerRequestKind::Command {
+                run_id: None,
+                node: None,
                 argv: argv.to_vec(),
                 workspace: root.display().to_string(),
                 timeout_secs: timeout.as_secs(),
@@ -758,6 +822,7 @@ impl RemoteTestRunner {
         )?;
         let command = response
             .command
+            .clone()
             .ok_or_else(|| EvidenceError::Runner("worker returned no command output".into()))?;
         let output = hex_decode(&command.output_hex)?;
         if gts_model::sha256_hex(&output) != command.output_sha256 {
@@ -765,12 +830,15 @@ impl RemoteTestRunner {
                 "worker command output hash mismatch".into(),
             ));
         }
+        let output_sha256 = command.output_sha256.clone();
+        let receipt = self.receipt(&response, None, None, "command", &output_sha256, None)?;
         Ok(CommandOutput {
             exit_code: command.exit_code,
             stdout: output,
             stderr: Vec::new(),
             output_truncated: command.output_truncated,
-            output_sha256: Some(command.output_sha256),
+            output_sha256: Some(output_sha256),
+            worker_receipt: receipt,
         })
     }
 }
@@ -809,6 +877,8 @@ impl TestRunner for RemoteTestRunner {
             run_id,
             node,
             WorkerRequestKind::Command {
+                run_id: run_id.map(str::to_string),
+                node: node.map(str::to_string),
                 argv: argv.to_vec(),
                 workspace: root.display().to_string(),
                 timeout_secs: timeout.as_secs(),
@@ -816,6 +886,7 @@ impl TestRunner for RemoteTestRunner {
         )?;
         let command = response
             .command
+            .clone()
             .ok_or_else(|| EvidenceError::Runner("worker returned no command output".into()))?;
         let output = hex_decode(&command.output_hex)?;
         if gts_model::sha256_hex(&output) != command.output_sha256 {
@@ -823,12 +894,15 @@ impl TestRunner for RemoteTestRunner {
                 "worker command output hash mismatch".into(),
             ));
         }
+        let output_sha256 = command.output_sha256.clone();
+        let receipt = self.receipt(&response, run_id, node, "command", &output_sha256, None)?;
         Ok(CommandOutput {
             exit_code: command.exit_code,
             stdout: output,
             stderr: Vec::new(),
             output_truncated: command.output_truncated,
-            output_sha256: Some(command.output_sha256),
+            output_sha256: Some(output_sha256),
+            worker_receipt: receipt,
         })
     }
 }

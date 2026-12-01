@@ -132,10 +132,12 @@ The remaining work is no longer about the local workflow engine. It is about
 making execution provenance independently verifiable, making remote execution
 operable across hosts, and hardening durability and trust distribution.
 
-## Gate 9 — Verifiable execution provenance (next)
+## Gate 9 — Verifiable execution provenance (in progress)
 
 - Bind a signed worker execution receipt into observation, semantic, and effect
   events: request id, run, node, action, output hash, worker key, grant id.
+  (Implemented for observation and semantic evidence; the effect path shares the
+  same verifier and needs dedicated negative coverage.)
 - Verify receipts offline in `gts-verify`; a bundle must prove which worker
   produced which evidence.
 - Reject wrong run/node/action, revoked/expired grants, replayed request ids, and

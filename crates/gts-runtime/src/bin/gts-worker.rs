@@ -1,5 +1,8 @@
 use ed25519_dalek::{Signature, Signer};
-use gts_identity::{public_key_pem, signing_key_from_pem, verifying_key_from_pem};
+use gts_identity::{
+    WorkerReceipt, WorkerReceiptClaim, public_key_pem, sign_worker_receipt, signing_key_from_pem,
+    verifying_key_from_pem,
+};
 use gts_runtime::worker::{
     WORKER_PROTOCOL, WorkerCommandOutput, WorkerRequest, WorkerRequestKind, WorkerResponse,
     hex_decode, hex_encode, request_payload, response_payload,
@@ -313,6 +316,7 @@ fn main() -> ExitCode {
             }
         }
         let id = request.id;
+        let grant_id = request.grant_id.clone();
         let payload_hash = gts_model::sha256_hex(line.trim().as_bytes());
         if let Some((seen_hash, cached)) = cache.get(&id) {
             if seen_hash != &payload_hash {
@@ -360,10 +364,29 @@ fn main() -> ExitCode {
                 workspace,
                 ..
             } => match gts_evidence::run_test(std::path::Path::new(&workspace), &graph, &test_id) {
-                Ok(observation) => WorkerResponse::test(id, observation),
+                Ok(observation) => {
+                    let node = graph.test(&test_id).and_then(|test| test.node.as_deref());
+                    let receipt = make_receipt(
+                        worker_key.as_ref(),
+                        ReceiptInput {
+                            request_id: id,
+                            run_id: Some(&graph.run.id),
+                            node,
+                            action: "test",
+                            output_sha256: &observation.output_sha256,
+                            tree_sha256: Some(&observation.tree_sha256),
+                            grant_id: grant_id.as_deref(),
+                        },
+                    );
+                    let mut response = WorkerResponse::test(id, observation);
+                    response.receipt = receipt;
+                    response
+                }
                 Err(error) => WorkerResponse::failure(id, error.to_string()),
             },
             WorkerRequestKind::Command {
+                run_id,
+                node,
                 argv,
                 workspace,
                 timeout_secs,
@@ -375,15 +398,30 @@ fn main() -> ExitCode {
                 Ok(output) => {
                     let mut combined = output.stdout;
                     combined.extend_from_slice(&output.stderr);
-                    WorkerResponse::command(
+                    let output_sha256 = gts_model::sha256_hex(&combined);
+                    let receipt = make_receipt(
+                        worker_key.as_ref(),
+                        ReceiptInput {
+                            request_id: id,
+                            run_id: run_id.as_deref(),
+                            node: node.as_deref(),
+                            action: "command",
+                            output_sha256: &output_sha256,
+                            tree_sha256: None,
+                            grant_id: grant_id.as_deref(),
+                        },
+                    );
+                    let mut response = WorkerResponse::command(
                         id,
                         WorkerCommandOutput {
                             exit_code: output.exit_code,
-                            output_sha256: gts_model::sha256_hex(&combined),
+                            output_sha256,
                             output_hex: hex_encode(&combined),
                             output_truncated: output.output_truncated,
                         },
-                    )
+                    );
+                    response.receipt = receipt;
+                    response
                 }
                 Err(error) => WorkerResponse::failure(id, error.to_string()),
             },
@@ -413,6 +451,42 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+struct ReceiptInput<'a> {
+    request_id: u64,
+    run_id: Option<&'a str>,
+    node: Option<&'a str>,
+    action: &'a str,
+    output_sha256: &'a str,
+    tree_sha256: Option<&'a str>,
+    grant_id: Option<&'a str>,
+}
+
+fn make_receipt(
+    worker_key: Option<&ed25519_dalek::SigningKey>,
+    input: ReceiptInput<'_>,
+) -> Option<WorkerReceipt> {
+    let worker_key = worker_key?;
+    let run_id = input.run_id?;
+    let claim = WorkerReceiptClaim {
+        request_id: input.request_id,
+        run_id: run_id.into(),
+        node: input.node.map(str::to_string),
+        action: input.action.into(),
+        output_sha256: input.output_sha256.into(),
+        tree_sha256: input.tree_sha256.map(str::to_string),
+        grant_id: input.grant_id.map(str::to_string),
+        issued_at: gts_model::now(),
+        worker_public_key: public_key_pem(&worker_key.verifying_key()).ok()?,
+    };
+    match sign_worker_receipt(worker_key, claim) {
+        Ok(receipt) => Some(receipt),
+        Err(error) => {
+            eprintln!("worker receipt: {error}");
+            None
+        }
+    }
 }
 
 fn sign_response(

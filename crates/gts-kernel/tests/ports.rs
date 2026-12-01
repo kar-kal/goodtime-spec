@@ -46,6 +46,7 @@ impl TestRunner for FakeRunner {
             commit: None,
             dirty: Default::default(),
             scenarios_sha256: None,
+            worker_receipt: None,
         })
     }
 
@@ -61,6 +62,7 @@ impl TestRunner for FakeRunner {
             stderr: Vec::new(),
             output_truncated: false,
             output_sha256: None,
+            worker_receipt: None,
         })
     }
 }

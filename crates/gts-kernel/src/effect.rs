@@ -165,6 +165,7 @@ impl App {
                 gate: gate.into(),
                 exit_code,
                 output_sha256,
+                worker_receipt: output.worker_receipt,
             },
             true,
         )?;

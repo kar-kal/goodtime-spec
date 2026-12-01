@@ -714,7 +714,10 @@ fn worker_grant_enforces_run_and_node_scope() {
         .unwrap()
         .with_worker_grant(run_grant)
         .unwrap();
-    runner.run_test(dir.path(), &graph(), "TEST-001").unwrap();
+    let observation = runner.run_test(dir.path(), &graph(), "TEST-001").unwrap();
+    let receipt = observation.worker_receipt.as_ref().expect("test receipt");
+    assert_eq!(receipt.claim.action, "test");
+    assert_eq!(receipt.claim.run_id, "001-worker");
 
     let node_grant =
         gts_identity::sign_worker_grant(&authority_key, claim(None, Some("N-001"), &["command"]))
@@ -724,7 +727,7 @@ fn worker_grant_enforces_run_and_node_scope() {
         .unwrap()
         .with_worker_grant(node_grant)
         .unwrap();
-    runner
+    let output = runner
         .run_command_scoped(
             Some("001-worker"),
             Some("N-001"),
@@ -733,6 +736,10 @@ fn worker_grant_enforces_run_and_node_scope() {
             std::time::Duration::from_secs(5),
         )
         .unwrap();
+    let receipt = output.worker_receipt.as_ref().expect("command receipt");
+    assert_eq!(receipt.claim.action, "command");
+    assert_eq!(receipt.claim.node.as_deref(), Some("N-001"));
+    assert_eq!(receipt.claim.output_sha256, output.combined_sha256());
     let error = runner
         .run_command_scoped(
             Some("001-worker"),

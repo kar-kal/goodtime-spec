@@ -263,6 +263,30 @@ impl Verifier {
         } else {
             None
         };
+        let mut worker_grants: std::collections::BTreeMap<
+            String,
+            (gts_identity::WorkerGrant, u64, Option<u64>),
+        > = std::collections::BTreeMap::new();
+        for event in &events.events {
+            match &event.body {
+                gts_model::EventBody::WorkerEnrolled { grant } => {
+                    if let Err(error) = gts_identity::verify_worker_grant(grant) {
+                        problems.push(format!("worker grant invalid: {error}"));
+                        continue;
+                    }
+                    worker_grants.insert(
+                        grant.claim.grant_id.clone(),
+                        (grant.clone(), event.seq, None),
+                    );
+                }
+                gts_model::EventBody::WorkerRevoked { grant_id, .. } => {
+                    if let Some((_, _, revoked)) = worker_grants.get_mut(grant_id) {
+                        *revoked = Some(event.seq);
+                    }
+                }
+                _ => {}
+            }
+        }
         for event in &events.events {
             if let gts_model::EventBody::Started {
                 node,
@@ -350,6 +374,72 @@ impl Verifier {
                         problems.push(format!("{node} work lease issuer check failed: {error}"));
                     }
                 }
+            }
+        }
+        for event in &events.events {
+            match &event.body {
+                gts_model::EventBody::Observation(data)
+                | gts_model::EventBody::RedObservation(data) => {
+                    let Some(receipt) = &data.worker_receipt else {
+                        continue;
+                    };
+                    let node = graph.test(&data.test).and_then(|test| test.node.as_deref());
+                    if let Err(error) = verify_receipt(
+                        receipt,
+                        ReceiptBinding {
+                            run_id: &graph.run.id,
+                            node,
+                            action: "test",
+                            output_sha256: &data.output_sha256,
+                            tree_sha256: Some(&data.tree_sha256),
+                            event_seq: event.seq,
+                        },
+                        &worker_grants,
+                    ) {
+                        problems.push(format!("{} worker receipt invalid: {error}", data.test));
+                    }
+                }
+                gts_model::EventBody::Semantic { run: Some(run), .. } => {
+                    let Some(receipt) = &run.worker_receipt else {
+                        continue;
+                    };
+                    if let Err(error) = verify_receipt(
+                        receipt,
+                        ReceiptBinding {
+                            run_id: &graph.run.id,
+                            node: None,
+                            action: "command",
+                            output_sha256: &run.output_sha256,
+                            tree_sha256: None,
+                            event_seq: event.seq,
+                        },
+                        &worker_grants,
+                    ) {
+                        problems.push(format!("semantic worker receipt invalid: {error}"));
+                    }
+                }
+                gts_model::EventBody::EffectExecuted {
+                    node,
+                    output_sha256,
+                    worker_receipt: Some(receipt),
+                    ..
+                } => {
+                    if let Err(error) = verify_receipt(
+                        receipt,
+                        ReceiptBinding {
+                            run_id: &graph.run.id,
+                            node: Some(node),
+                            action: "command",
+                            output_sha256,
+                            tree_sha256: None,
+                            event_seq: event.seq,
+                        },
+                        &worker_grants,
+                    ) {
+                        problems.push(format!("{node} effect worker receipt invalid: {error}"));
+                    }
+                }
+                _ => {}
             }
         }
         for event in &events.events {
@@ -540,6 +630,68 @@ fn key_inside_bundle(bundle: &Path, key: &Path) -> bool {
         (Ok(bundle), Ok(key)) => key.starts_with(bundle),
         _ => false,
     }
+}
+
+struct ReceiptBinding<'a> {
+    run_id: &'a str,
+    node: Option<&'a str>,
+    action: &'a str,
+    output_sha256: &'a str,
+    tree_sha256: Option<&'a str>,
+    event_seq: u64,
+}
+
+fn verify_receipt(
+    receipt: &gts_identity::WorkerReceipt,
+    binding: ReceiptBinding<'_>,
+    grants: &std::collections::BTreeMap<String, (gts_identity::WorkerGrant, u64, Option<u64>)>,
+) -> Result<(), String> {
+    gts_identity::verify_worker_receipt(receipt).map_err(|error| error.to_string())?;
+    receipt
+        .claim
+        .assert_binding(
+            binding.run_id,
+            binding.node,
+            binding.action,
+            binding.output_sha256,
+            binding.tree_sha256,
+        )
+        .map_err(|error| error.to_string())?;
+    if let Some(grant_id) = &receipt.claim.grant_id {
+        let (grant, enrolled, revoked) = grants
+            .get(grant_id)
+            .ok_or_else(|| format!("worker grant {grant_id} is missing"))?;
+        if *enrolled >= binding.event_seq {
+            return Err(format!(
+                "worker grant {grant_id} was enrolled after the evidence"
+            ));
+        }
+        if revoked.is_some_and(|revoked| revoked < binding.event_seq) {
+            return Err(format!(
+                "worker grant {grant_id} was revoked before the evidence"
+            ));
+        }
+        grant
+            .claim
+            .assert_active_at(&receipt.claim.issued_at)
+            .map_err(|error| error.to_string())?;
+        grant
+            .claim
+            .assert_action(binding.action)
+            .map_err(|error| error.to_string())?;
+        grant
+            .claim
+            .assert_scope(Some(binding.run_id), binding.node)
+            .map_err(|error| error.to_string())?;
+        let grant_key = gts_identity::verifying_key_from_pem(&grant.claim.worker_public_key)
+            .map_err(|error| error.to_string())?;
+        let receipt_key = gts_identity::verifying_key_from_pem(&receipt.claim.worker_public_key)
+            .map_err(|error| error.to_string())?;
+        if grant_key != receipt_key {
+            return Err("worker receipt key does not match its grant".into());
+        }
+    }
+    Ok(())
 }
 
 fn authority_issuer_allowed(
