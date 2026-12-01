@@ -34,7 +34,8 @@ ln -sfn "$PWD/skills/goodtime-spec" ~/.agents/skills/goodtime-spec
 
 The runtime binary is `gts`; `gts-verify` is the standalone, runtime-independent
 verifier. It accepts current v3 directory and compressed bundles. `gts-identity`
-creates Ed25519 principal keys and signs review claims. See [skills/goodtime-spec/SKILL.md](skills/goodtime-spec/SKILL.md)
+creates Ed25519 principal keys and signs review claims; `gts review --attestation`
+embeds a verified claim in the review event, and Strict profiles require one. See [skills/goodtime-spec/SKILL.md](skills/goodtime-spec/SKILL.md)
 and [skills/goodtime-spec/references/commands.md](skills/goodtime-spec/references/commands.md)
 for the full agent workflow and command reference.
 
@@ -190,8 +191,18 @@ gts cycle renew --name "next milestone" --kind code --profile standard \
   --actor operator --actor-session operator-1
 ```
 
-Strict runs require two distinct passing reviewers. Use `--operation-id` for
-retryable mutations; identical replays return the original events.
+Strict runs require two distinct passing principals. Each Strict review must
+carry a signed attestation:
+
+```bash
+gts-identity keygen --private reviewer.pk8.pem --public reviewer.spki.pem
+gts-identity sign-review --key reviewer.pk8.pem --claim claim.json --out review.json
+gts review N-001 --verdict pass --report reviews/N-001.md --attestation review.json \
+  --actor review --actor-session review-1
+```
+
+Use `--operation-id` for retryable mutations; identical replays return the
+original events.
 
 ## Host plugins
 

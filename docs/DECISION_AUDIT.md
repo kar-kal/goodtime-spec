@@ -74,6 +74,8 @@ tests are the current evidence for the affected claims.
 | Legacy semantic events without exemption details keep their hash | `legacy_semantic_events_without_exemption_details_remain_hash_compatible` | PASS |
 | Event hashes bind the run id | `run_id_is_part_of_the_hash_chain` | PASS |
 | Directory and compressed bundles verify without runtime state | `directory_bundle_verifies_without_runtime_state`; `compressed_bundle_verifies_via_standalone_extraction`; `standalone_binary_verifies_and_reports_exit_code` | PASS |
+| Strict review quorum counts signed principals | `strict_review_requires_a_principal_attestation`; `strict_quorum_counts_principals_not_sessions`; `signed_review_rejects_a_claim_for_a_different_tree` | PASS |
+| Attested reviews survive offline bundle verification | `signed_review_attestation_survives_standalone_verification`; `signed_review_verifies_and_tampering_fails` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.
@@ -84,11 +86,11 @@ See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.
 |---|---|---|
 | Durable grants rely on local `.goodtime/grants.json` | CLI and `plugin-host` now share durable grants; `StatelessCapabilityAuthority` (HMAC-SHA256) remains library-only for remote runners | wire `StatelessCapabilityAuthority` into remote execution backends |
 | Legacy snapshot evidence without a stored artifact | Old `SnapshotAttested` events may require re-attestation before their bundles can verify | explicit artifact backfill or a documented re-attestation path |
-| Old v2/archive bundles are not accepted | `gts-verify` accepts current v3 directory bundles only; old artifacts must be re-exported | add compressed transport or a separate legacy verifier if an external requirement appears |
+| Old v2/archive bundles are not accepted | `gts-verify` accepts current v3 directory and compressed bundles only; old artifacts must be re-exported | a separate legacy verifier if an external requirement appears |
 | Policy changes and reinclude/trash/key hygiene | `PolicyChanged` events, broad-reinclude/trash warnings, `cleanup_artifact_trash`, and local `.goodtime/revoked_keys.json` are implemented; hardware-backed signing and remote key distribution remain external | hardware-backed signing or remote key distribution if required |
 | Crash and checkpoint-fault testing cover process exit and synchronous I/O errors, not power loss | Filesystem durability under sudden power loss remains uncertain | power-loss fault injection |
 | Archive verification streams workspace hashes without extracting workspace trees | Workspace files are hashed in stream; only `.goodtime/artifacts/` evidence files are staged for `assess_with_tree` | purely in-memory `ArtifactStore` if artifact-only staging is ever eliminated |
-| Release signing key lifecycle is external | Compromised release keys can sign manifests until revoked out of band | key rotation/revocation or hardware-backed signing |
+| Release and review signing key lifecycle is external | A compromised or unauthorized principal key can sign manifest or review claims until trust anchors and revocation exist | principal allowlist, key rotation/revocation, or hardware-backed signing |
 | Release artifact binaries are not cryptographically reproducible | Source evidence and manifest signatures do not prove bit-identical rebuilds | reproducible-build measurement |
 | Windows runner runtime is not locally executed | Cross-compile and leader-exit/PID-death regression exist, but runtime behavior is unverified here | Windows CI execution |
 | Unix detached-before-observation residual | A daemon that detaches between snapshots can escape termination | sandbox or job supervisor if untrusted runners are supported |

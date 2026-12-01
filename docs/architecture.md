@@ -14,6 +14,8 @@
 - `gts-proof`: Merkle snapshots and bundle manifests.
 - `gts-verify`: standalone, runtime-independent directory/compressed bundle verification.
 - `gts-identity`: Ed25519 principal keys and signed review attestations.
+- Strict review quorum counts attested principals; the runtime and `gts-verify`
+  both reject tampered or mismatched review claims.
 - `gts-port`: platform-neutral capability contracts.
 - `gts-host-protocol`: versioned stdio JSON-RPC DTOs and framing.
 - `gts-broker`: policy delegation, capability negotiation and idempotency.
