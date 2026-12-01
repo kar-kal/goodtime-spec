@@ -587,6 +587,14 @@ impl App {
         Ok(verifying_key_from_pem(&text)?)
     }
 
+    pub fn authority_private_key_path(&self) -> PathBuf {
+        self.authority_path(AUTHORITY_PRIVATE)
+    }
+
+    pub fn authority_public_key_path(&self) -> PathBuf {
+        self.authority_path(AUTHORITY_PUBLIC)
+    }
+
     fn authority_path(&self, file: &str) -> PathBuf {
         let override_path = match file {
             AUTHORITY_PRIVATE => self.authority_private_path.as_ref(),

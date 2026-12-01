@@ -58,3 +58,45 @@ fn worker_registry_reports_trust_anchors_and_revocation() {
     assert!(registry.active_grants.is_empty());
     assert!(app.worker_grants().unwrap().is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn doctor_warns_about_group_accessible_authority_key() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::open(dir.path());
+    let meta = actor(ActorRole::Meta, "meta-1");
+    let worker = gts_identity::generate_keys().unwrap();
+    app.init("key hygiene", RunKind::Docs, Profile::Standard)
+        .unwrap();
+    app.enroll_worker(
+        &meta,
+        WorkerGrantRequest {
+            principal: "worker@example".into(),
+            worker_public_key: worker.public_pem.clone(),
+            actions: vec!["command".into()],
+            run_id: None,
+            node: None,
+            ttl_seconds: 3600,
+        },
+    )
+    .unwrap();
+    let path = app.authority_private_key_path();
+    let report = app.doctor().unwrap();
+    assert!(
+        !report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("group/world accessible"))
+    );
+
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let report = app.doctor().unwrap();
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("group/world accessible"))
+    );
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+}

@@ -712,6 +712,33 @@ impl App {
         for trash in list_artifact_trash(&self.root) {
             warnings.push(format!("crash-left artifact trash: {trash}"));
         }
+        for (label, path) in [
+            ("authority private key", self.authority_private_key_path()),
+            ("authority public key", self.authority_public_key_path()),
+        ] {
+            match std::fs::symlink_metadata(&path) {
+                Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+                    problems.push(format!("{label} is not a regular file: {}", path.display()));
+                }
+                Ok(metadata) => {
+                    #[cfg(unix)]
+                    if label == "authority private key" {
+                        use std::os::unix::fs::PermissionsExt;
+                        if metadata.permissions().mode() & 0o077 != 0 {
+                            warnings.push(format!(
+                                "authority private key is group/world accessible: {}",
+                                path.display()
+                            ));
+                        }
+                    }
+                    let _ = metadata;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    problems.push(format!("{label}: {error}"));
+                }
+            }
+        }
         let worker = self.test_runner.health();
         if let Some(health) = &worker {
             if health.control_required && !health.control_connected {
