@@ -319,6 +319,7 @@ pub fn project(
             | EventBody::WorktreeReconciled { .. }
             | EventBody::WorktreeConflictDetected { .. }
             | EventBody::WorktreeConflictResolved { .. }
+            | EventBody::WorkLeaseRevoked { .. }
             | EventBody::PolicyChanged { .. } => {}
         }
     }

@@ -244,3 +244,36 @@ fn leased_start_survives_standalone_verification_with_a_pinned_authority() {
             .any(|problem| problem.contains("issuer is not trusted"))
     );
 }
+
+#[test]
+fn revocation_after_production_does_not_invalidate_the_bundle() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let app = delivered_with(root, false, true);
+    let snapshot = app.snapshot().unwrap();
+    let lease = snapshot
+        .events
+        .events
+        .iter()
+        .find_map(|event| match &event.body {
+            gts_model::EventBody::Started {
+                lease: Some(execution),
+                ..
+            } => Some(execution.lease.clone()),
+            _ => None,
+        })
+        .expect("leased start");
+    let meta = actor(ActorRole::Meta, "meta-1");
+    let operator = actor(ActorRole::Operator, "operator-1");
+    app.reopen(&operator, "post-production revocation").unwrap();
+    app.revoke_work_lease(&meta, &lease, "lease no longer needed")
+        .unwrap();
+    app.deliver(&operator).unwrap();
+    let output = dir.path().join("proof");
+    app.export_bundle(&output).unwrap();
+    let authority = root.join(".goodtime/authority.spki.pem");
+    let report = gts_verify::Verifier::new(root)
+        .verify_trusted(&output, None, &authority)
+        .unwrap();
+    assert!(report.ok, "{report:?}");
+}

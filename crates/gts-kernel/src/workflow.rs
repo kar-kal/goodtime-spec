@@ -59,6 +59,7 @@ impl App {
                         session: &actor.session,
                         action: "start",
                         tree_sha256: Some(&tree.tree_sha256),
+                        revoked: lease_revoked(&snapshot.events, &execution.lease.claim.lease_id),
                     },
                 )?;
                 Some(tree)
@@ -157,6 +158,7 @@ impl App {
                     session: &actor.session,
                     action: "produce",
                     tree_sha256: None,
+                    revoked: lease_revoked(&snapshot.events, &execution.lease.claim.lease_id),
                 },
             )?,
             None if snapshot.graph.run.profile == gts_model::Profile::Strict => {
@@ -703,4 +705,13 @@ fn verify_review_attestation(
         .validate_for(node, round, expected_verdict, report_sha256, tree_sha256)
         .map_err(|error| reject(error.to_string()))?;
     Ok(())
+}
+
+fn lease_revoked(events: &EventLog, lease_id: &str) -> bool {
+    events.events.iter().any(|event| {
+        matches!(
+            &event.body,
+            EventBody::WorkLeaseRevoked { lease_id: seen, .. } if seen == lease_id
+        )
+    })
 }

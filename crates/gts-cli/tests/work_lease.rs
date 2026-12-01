@@ -170,6 +170,35 @@ fn cli_issues_a_lease_and_starts_strict_work_with_it() {
     );
     assert_eq!(event["body"]["tree_sha256"], lease.claim.tree_sha256);
 
+    ok(
+        &root,
+        &[
+            "lease",
+            "revoke",
+            "--lease",
+            lease_path.to_str().unwrap(),
+            "--reason",
+            "operator withdrew authorization",
+            "--actor",
+            "meta",
+            "--actor-session",
+            "meta-1",
+        ],
+    );
+    let blocked = run(
+        &root,
+        &[
+            "produce",
+            "N-001",
+            "--actor",
+            "object",
+            "--actor-session",
+            "worker-1",
+        ],
+    );
+    assert_eq!(blocked.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("revoked"));
+
     let missing = run(
         &root,
         &[

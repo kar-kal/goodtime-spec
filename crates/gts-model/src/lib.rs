@@ -284,6 +284,12 @@ pub enum EventBody {
         node: String,
         round: u32,
     },
+    WorkLeaseRevoked {
+        lease_id: String,
+        node: String,
+        round: u32,
+        reason: String,
+    },
     Review {
         node: String,
         round: u32,

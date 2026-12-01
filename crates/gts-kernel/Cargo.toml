@@ -22,6 +22,7 @@ gts-store = { path = "../gts-store" }
 gts-verify = { path = "../gts-verify" }
 gts-workflow = { path = "../gts-workflow" }
 chrono.workspace = true
+getrandom.workspace = true
 flate2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -36,6 +37,7 @@ libc.workspace = true
 
 [dev-dependencies]
 chrono.workspace = true
+getrandom.workspace = true
 ed25519-dalek.workspace = true
 flate2.workspace = true
 gts-artifact = { path = "../gts-artifact" }

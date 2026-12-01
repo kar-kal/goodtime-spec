@@ -624,6 +624,11 @@ impl Broker {
                 )?;
                 json!({"delivery": "updated"})
             }
+            "lease.revoke" => serde_json::to_value(self.app.revoke_work_lease(
+                actor,
+                &arg_json::<gts_app::WorkLease>(&args, "lease")?,
+                &arg_str(&args, "reason")?,
+            )?)?,
             "lease.issue" => serde_json::to_value(self.app.issue_work_lease(
                 actor,
                 gts_app::WorkLeaseRequest {
@@ -818,6 +823,17 @@ fn arg_list_or_empty(args: &Value, key: &str) -> Result<Vec<String>, gts_app::Ap
     } else {
         arg_list(args, key)
     }
+}
+
+fn arg_json<T: serde::de::DeserializeOwned>(
+    args: &Value,
+    key: &str,
+) -> Result<T, gts_app::AppError> {
+    let value = args
+        .get(key)
+        .ok_or_else(|| gts_app::AppError::Rejected(format!("{key} must be an object")))?;
+    serde_json::from_value(value.clone())
+        .map_err(|error| gts_app::AppError::Rejected(format!("{key}: {error}")))
 }
 
 fn arg_opt_json<T: serde::de::DeserializeOwned>(
@@ -1531,5 +1547,16 @@ mod tests {
             }),
         ));
         assert!(produced.error.is_none(), "{produced:?}");
+
+        let revoked = broker.handle(request(
+            7,
+            "app.invoke",
+            json!({
+                "actor": {"role": "meta", "session": "meta-1"},
+                "command": "lease.revoke",
+                "args": {"lease": lease, "reason": "work complete"}
+            }),
+        ));
+        assert!(revoked.error.is_none(), "{revoked:?}");
     }
 }

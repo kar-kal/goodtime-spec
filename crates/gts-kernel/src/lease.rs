@@ -33,6 +33,7 @@ pub(super) struct WorkLeaseBinding<'a> {
     pub session: &'a str,
     pub action: &'a str,
     pub tree_sha256: Option<&'a str>,
+    pub revoked: bool,
 }
 
 impl App {
@@ -78,11 +79,10 @@ impl App {
         let expires = issued + chrono::Duration::seconds(request.ttl_seconds);
         let issued_at = issued.to_rfc3339_opts(SecondsFormat::Secs, true);
         let expires_at = expires.to_rfc3339_opts(SecondsFormat::Secs, true);
-        let seed = format!(
-            "{}:{}:{}:{}:{}",
-            snapshot.graph.run.id, request.node, round, request.worker_session, issued_at
-        );
-        let lease_id = format!("lease-{}", &gts_model::sha256_hex(seed.as_bytes())[..16]);
+        let mut nonce = [0_u8; 16];
+        getrandom::getrandom(&mut nonce)
+            .map_err(|error| AppError::Rejected(format!("lease entropy: {error}")))?;
+        let lease_id = format!("lease-{}", &gts_model::sha256_hex(&nonce)[..16]);
         let claim = WorkLeaseClaim {
             lease_id,
             run_id: snapshot.graph.run.id.clone(),
@@ -101,11 +101,69 @@ impl App {
         sign_work_lease(&self.load_or_create_authority_key()?, claim).map_err(AppError::Identity)
     }
 
+    pub fn revoke_work_lease(
+        &self,
+        actor: &ActorIdentity,
+        lease: &WorkLease,
+        reason: &str,
+    ) -> Result<Event, AppError> {
+        authorize(actor, Action::RevokeLease)?;
+        if reason.trim().is_empty() {
+            return Err(reject("lease revocation requires a reason"));
+        }
+        let snapshot = self.snapshot()?;
+        let workflow = project(&snapshot.graph, &snapshot.events)?;
+        ensure_active(&workflow)?;
+        verify_work_lease(lease)?;
+        let authority = self.authority_verifying_key()?;
+        let issuer = verifying_key_from_pem(&lease.issuer_public_key)?;
+        if issuer != authority {
+            return Err(reject("work lease was not issued by the local authority"));
+        }
+        if lease.claim.run_id != snapshot.graph.run.id {
+            return Err(reject("work lease belongs to another run"));
+        }
+        if snapshot.graph.node(&lease.claim.node).is_none() {
+            return Err(reject(format!("unknown node {}", lease.claim.node)));
+        }
+        if let Some(event) = snapshot.events.events.iter().find(|event| {
+            matches!(
+                &event.body,
+                EventBody::WorkLeaseRevoked { lease_id, .. }
+                    if lease_id == &lease.claim.lease_id
+            )
+        }) {
+            return match &event.body {
+                EventBody::WorkLeaseRevoked {
+                    reason: seen_reason,
+                    ..
+                } if seen_reason == reason => Ok(event.clone()),
+                EventBody::WorkLeaseRevoked { .. } => Err(reject(
+                    "work lease was already revoked with a different reason",
+                )),
+                _ => unreachable!("matched work lease revocation"),
+            };
+        }
+        self.append(
+            actor,
+            EventBody::WorkLeaseRevoked {
+                lease_id: lease.claim.lease_id.clone(),
+                node: lease.claim.node.clone(),
+                round: lease.claim.round,
+                reason: reason.into(),
+            },
+            false,
+        )
+    }
+
     pub(super) fn verify_work_lease_execution(
         &self,
         execution: &WorkLeaseExecution,
         binding: WorkLeaseBinding<'_>,
     ) -> Result<(), AppError> {
+        if binding.revoked {
+            return Err(reject("work lease has been revoked"));
+        }
         let authority = self.authority_verifying_key()?;
         let issuer = verifying_key_from_pem(&execution.lease.issuer_public_key)?;
         if issuer != authority {

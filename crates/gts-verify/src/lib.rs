@@ -250,6 +250,29 @@ impl Verifier {
                 if let Err(error) = verified {
                     problems.push(format!("{node} work lease invalid: {error}"));
                 }
+                if let Some(revoked) = events.events.iter().find(|candidate| {
+                    matches!(
+                        &candidate.body,
+                        gts_model::EventBody::WorkLeaseRevoked { lease_id, .. }
+                            if lease_id == &execution.lease.claim.lease_id
+                    )
+                }) {
+                    if revoked.seq < event.seq {
+                        problems.push(format!("{node} work lease was revoked before start"));
+                    } else if let Some(produced) = events.events.iter().find(|candidate| {
+                        matches!(
+                            &candidate.body,
+                            gts_model::EventBody::Produced { node: produced_node, round: produced_round }
+                                if produced_node == node && produced_round == round
+                        )
+                    }) {
+                        if produced.seq > revoked.seq {
+                            problems.push(format!(
+                                "{node} work was produced after its lease was revoked"
+                            ));
+                        }
+                    }
+                }
                 if let Some(expected) = &expected_authority {
                     let trusted =
                         gts_identity::verifying_key_from_pem(&execution.lease.issuer_public_key)

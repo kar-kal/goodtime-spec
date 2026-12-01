@@ -258,3 +258,67 @@ fn work_lease_that_is_already_expired_cannot_start_work() {
         .unwrap_err();
     assert!(error.to_string().contains("not active"), "{error}");
 }
+
+#[test]
+fn revoked_work_leases_cannot_start_or_produce() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, meta, object) = strict_app(dir.path());
+    let worker = gts_identity::generate_keys().unwrap();
+
+    let unused = lease_for(
+        &app,
+        &meta,
+        "N-001",
+        &object.session,
+        worker.public_pem.clone(),
+    );
+    app.revoke_work_lease(&meta, &unused, "withdraw authorization")
+        .unwrap();
+    let unused_proof = proof(&unused, &worker.private_pem);
+    let error = app
+        .start_with_lease(
+            &object,
+            "N-001",
+            gts_kernel::WorkLeaseExecution {
+                lease: unused.clone(),
+                proof: unused_proof,
+            },
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("revoked"), "{error}");
+
+    let active = lease_for(&app, &meta, "N-001", &object.session, worker.public_pem);
+    let active_proof = proof(&active, &worker.private_pem);
+    app.start_with_lease(
+        &object,
+        "N-001",
+        gts_kernel::WorkLeaseExecution {
+            lease: active.clone(),
+            proof: active_proof,
+        },
+    )
+    .unwrap();
+    app.revoke_work_lease(&meta, &active, "stop the worker")
+        .unwrap();
+    let error = app.produce(&object, "N-001").unwrap_err();
+    assert!(error.to_string().contains("revoked"), "{error}");
+}
+
+#[test]
+fn only_the_authority_can_revoke_and_duplicate_reasons_are_stable() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, meta, object) = strict_app(dir.path());
+    let worker = gts_identity::generate_keys().unwrap();
+    let lease = lease_for(&app, &meta, "N-001", &object.session, worker.public_pem);
+    let error = app
+        .revoke_work_lease(&object, &lease, "not the operator")
+        .unwrap_err();
+    assert!(error.to_string().contains("revokelease"), "{error}");
+    let first = app.revoke_work_lease(&meta, &lease, "reason").unwrap();
+    let replay = app.revoke_work_lease(&meta, &lease, "reason").unwrap();
+    assert_eq!(first, replay);
+    let error = app
+        .revoke_work_lease(&meta, &lease, "different reason")
+        .unwrap_err();
+    assert!(error.to_string().contains("different reason"), "{error}");
+}

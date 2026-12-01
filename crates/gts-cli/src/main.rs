@@ -579,6 +579,14 @@ enum SemanticCommand {
 
 #[derive(Debug, Subcommand)]
 enum LeaseCommand {
+    Revoke {
+        #[arg(long)]
+        lease: std::path::PathBuf,
+        #[arg(long)]
+        reason: String,
+        #[command(flatten)]
+        actor: ActorArgs,
+    },
     Issue {
         #[arg(long)]
         node: String,
@@ -1286,6 +1294,17 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
             emit_event(cli, event)?
         }
         Command::Lease { command } => match command {
+            LeaseCommand::Revoke {
+                lease,
+                reason,
+                actor,
+            } => {
+                let lease: gts_app::WorkLease = read_json(lease)?;
+                let event = app
+                    .revoke_work_lease(&actor.identity(), &lease, reason)
+                    .map_err(map_app)?;
+                emit_event(cli, event)?;
+            }
             LeaseCommand::Issue {
                 node,
                 worker,
