@@ -3,6 +3,7 @@
 mod bundle;
 mod declarations;
 mod diagnostics;
+pub use bundle::archive_binding_from_texts;
 pub use diagnostics::{
     AuditEventEntry, AuditReport, ProofEffectEntry, ProofExemptionEntry, ProofNodeEntry,
     ProofReport, ProofRequirementEntry,

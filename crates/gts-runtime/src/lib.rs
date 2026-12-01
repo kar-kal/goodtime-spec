@@ -3,6 +3,7 @@
 pub mod authority;
 mod cli;
 pub mod journal;
+pub mod remote_store;
 pub mod worker;
 pub use cli::run;
 

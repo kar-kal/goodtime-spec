@@ -847,6 +847,27 @@ fn references_from_archives(
     references
 }
 
+pub fn archive_binding_from_texts(
+    run_text: &str,
+    events_text: &str,
+) -> Result<ArchiveBinding, AppError> {
+    let graph = gts_nexus::parse(run_text)?;
+    let events = gts_store::parse_events(events_text, &graph.run.id)?;
+    events.validate(&graph.run.id)?;
+    if project(&graph, &events)?.run_status != RunStatus::Delivered {
+        return Err(reject(format!(
+            "archive {} is not a complete delivered snapshot",
+            graph.run.id
+        )));
+    }
+    Ok(ArchiveBinding {
+        run_id: graph.run.id.clone(),
+        run_sha256: gts_proof::sha256_text(run_text),
+        events_sha256: gts_proof::sha256_text(events_text),
+        artifacts: event_artifact_hashes(&events).into_iter().collect(),
+    })
+}
+
 pub(crate) fn archive_bindings(root: &Path) -> Result<Vec<ArchiveBinding>, AppError> {
     let state = ensure_plain_directory_chain(root, &[".goodtime"])?;
     let archive_root = state.join("archive");
@@ -880,21 +901,7 @@ pub(crate) fn archive_bindings(root: &Path) -> Result<Vec<ArchiveBinding>, AppEr
             .map_err(|error| AppError::Io(format!("archived run.nexus: {error}")))?;
         let events_text = std::str::from_utf8(&event_bytes)
             .map_err(|error| AppError::Io(format!("archived events.ndjson: {error}")))?;
-        let graph = gts_nexus::parse(run_text)?;
-        let events = gts_store::parse_events(events_text, &graph.run.id)?;
-        events.validate(&graph.run.id)?;
-        if project(&graph, &events)?.run_status != RunStatus::Delivered {
-            return Err(reject(format!(
-                "archive {} is not a complete delivered snapshot",
-                graph.run.id
-            )));
-        }
-        bindings.push(ArchiveBinding {
-            run_id: graph.run.id.clone(),
-            run_sha256: gts_proof::sha256_bytes(&run_bytes),
-            events_sha256: gts_proof::sha256_bytes(&event_bytes),
-            artifacts: event_artifact_hashes(&events).into_iter().collect(),
-        });
+        bindings.push(archive_binding_from_texts(run_text, events_text)?);
     }
     bindings.sort_by(|left, right| {
         left.run_id
