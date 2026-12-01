@@ -14,10 +14,10 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const WORKER_PROTOCOL: &str = "goodtime-spec.worker/v1";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
@@ -29,6 +29,76 @@ pub type WorkerGrantSource = Arc<dyn Fn() -> Result<Vec<WorkerGrant>, String> + 
 enum WorkspaceMode {
     Local,
     Remote(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct ControlUpdate {
+    pub version: u64,
+    pub grants: Vec<WorkerGrant>,
+    pub ack: Sender<ControlAck>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ControlAck {
+    pub version: u64,
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+pub struct ControlAuthority {
+    updates: Sender<ControlUpdate>,
+    acks: Receiver<ControlAck>,
+    ack_sender: Sender<ControlAck>,
+    next_version: u64,
+}
+
+impl ControlAuthority {
+    pub fn pair() -> (Self, Receiver<ControlUpdate>) {
+        let (updates, receiver) = mpsc::channel();
+        let (ack_sender, acks) = mpsc::channel();
+        (
+            Self {
+                updates,
+                acks,
+                ack_sender,
+                next_version: 0,
+            },
+            receiver,
+        )
+    }
+
+    pub fn push(&mut self, grants: Vec<WorkerGrant>) -> Result<u64, String> {
+        let version = self.next_version + 1;
+        self.updates
+            .send(ControlUpdate {
+                version,
+                grants,
+                ack: self.ack_sender.clone(),
+            })
+            .map_err(|_| "control channel is disconnected".to_string())?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match self.acks.recv_timeout(remaining) {
+                Ok(ack) if ack.version == version && ack.ok => {
+                    self.next_version = version;
+                    return Ok(version);
+                }
+                Ok(ack) if ack.version == version => {
+                    return Err(format!(
+                        "control update {version} was not acknowledged: {}",
+                        ack.error.as_deref().unwrap_or("unknown error")
+                    ));
+                }
+                Ok(_) => continue,
+                Err(error) => return Err(format!("control update {version} failed: {error}")),
+            }
+        }
+    }
+
+    pub fn disconnect(self) {
+        drop(self.updates);
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -513,6 +583,9 @@ pub struct RemoteTestRunner {
     worker_grants: Mutex<Vec<WorkerGrant>>,
     grant_source: Option<WorkerGrantSource>,
     workspace_mode: WorkspaceMode,
+    control_required: AtomicBool,
+    control_connected: AtomicBool,
+    control_version: AtomicU64,
     trust_required: AtomicBool,
     pool: WorkerPool,
     next_id: AtomicU64,
@@ -532,6 +605,9 @@ impl RemoteTestRunner {
             worker_grants: Mutex::new(Vec::new()),
             grant_source: None,
             workspace_mode: WorkspaceMode::Local,
+            control_required: AtomicBool::new(false),
+            control_connected: AtomicBool::new(false),
+            control_version: AtomicU64::new(0),
             trust_required: AtomicBool::new(false),
             pool: WorkerPool::new(DEFAULT_POOL_SIZE),
             next_id: AtomicU64::new(1),
@@ -602,6 +678,18 @@ impl RemoteTestRunner {
         for grant in &grants {
             verify_worker_grant(grant)?;
         }
+        if let Some(authority) = &self.authority_key {
+            let expected = public_key_pem(&authority.verifying_key())?;
+            if let Some(grant) = grants
+                .iter()
+                .find(|grant| grant.issuer_public_key != expected)
+            {
+                return Err(IdentityError::Invalid(format!(
+                    "worker grant {} was not issued by the configured authority",
+                    grant.claim.grant_id
+                )));
+            }
+        }
         {
             let mut current = self
                 .worker_grants
@@ -654,6 +742,62 @@ impl RemoteTestRunner {
             .cloned()
             .collect();
         self.apply_grants(grants)
+    }
+
+    pub fn with_control_channel(self, updates: Receiver<ControlUpdate>) -> Arc<Self> {
+        let runner = Arc::new(self);
+        runner.control_required.store(true, Ordering::Relaxed);
+        runner.control_connected.store(false, Ordering::Relaxed);
+        let weak = Arc::downgrade(&runner);
+        std::thread::spawn(move || {
+            for update in updates {
+                let Some(runner) = weak.upgrade() else {
+                    break;
+                };
+                let current = runner.control_version.load(Ordering::Relaxed);
+                if update.version <= current {
+                    let _ = update.ack.send(ControlAck {
+                        version: update.version,
+                        ok: false,
+                        error: Some("control version is not newer than the applied version".into()),
+                    });
+                    continue;
+                }
+                let result = runner.apply_grants(update.grants);
+                let ok = result.is_ok();
+                let error = result.err().map(|error| error.to_string());
+                if ok {
+                    runner
+                        .control_version
+                        .store(update.version, Ordering::Relaxed);
+                    runner.control_connected.store(true, Ordering::Relaxed);
+                } else {
+                    runner.control_disconnect();
+                }
+                let _ = update.ack.send(ControlAck {
+                    version: update.version,
+                    ok,
+                    error,
+                });
+            }
+            if let Some(runner) = weak.upgrade() {
+                runner.control_disconnect();
+            }
+        });
+        runner
+    }
+
+    pub fn control_connected(&self) -> bool {
+        self.control_connected.load(Ordering::Relaxed)
+    }
+
+    pub fn control_version(&self) -> u64 {
+        self.control_version.load(Ordering::Relaxed)
+    }
+
+    fn control_disconnect(&self) {
+        self.control_connected.store(false, Ordering::Relaxed);
+        let _ = self.cancel_active();
     }
 
     pub fn with_remote_workspace(mut self, handle: impl Into<String>) -> Self {
@@ -783,7 +927,76 @@ impl RemoteTestRunner {
                 "worker receipt key does not match the response key".into(),
             ));
         }
+        if let Some(grant_id) = &receipt.claim.grant_id {
+            let grants = self.current_grants()?;
+            let grant = grants
+                .iter()
+                .find(|grant| &grant.claim.grant_id == grant_id)
+                .ok_or_else(|| {
+                    EvidenceError::Runner(format!(
+                        "worker receipt references an unknown grant: {grant_id}"
+                    ))
+                })?;
+            grant
+                .claim
+                .assert_active_at(&gts_model::now())
+                .map_err(|error| EvidenceError::Runner(error.to_string()))?;
+            grant
+                .claim
+                .assert_action(action)
+                .map_err(|error| EvidenceError::Runner(error.to_string()))?;
+            grant
+                .claim
+                .assert_scope(run_id, node)
+                .map_err(|error| EvidenceError::Runner(error.to_string()))?;
+            if grant.claim.worker_public_key != receipt.claim.worker_public_key {
+                return Err(EvidenceError::Runner(
+                    "worker receipt grant does not match the worker key".into(),
+                ));
+            }
+        }
         Ok(Some(receipt.clone()))
+    }
+
+    fn current_grants(&self) -> Result<Vec<WorkerGrant>, EvidenceError> {
+        match &self.grant_source {
+            Some(source) => source().map_err(EvidenceError::Runner),
+            None => self
+                .worker_grants
+                .lock()
+                .map(|grants| grants.clone())
+                .map_err(|_| EvidenceError::Runner("worker grants are poisoned".into())),
+        }
+    }
+
+    fn selected_grant(
+        &self,
+        grants: &[WorkerGrant],
+        action: &str,
+        run_id: Option<&str>,
+        node: Option<&str>,
+    ) -> Option<String> {
+        let matching = grants
+            .iter()
+            .filter(|grant| {
+                grant.claim.assert_active_at(&gts_model::now()).is_ok()
+                    && grant.claim.assert_action(action).is_ok()
+                    && grant.claim.assert_scope(run_id, node).is_ok()
+            })
+            .collect::<Vec<_>>();
+        let keys = matching
+            .iter()
+            .map(|grant| grant.claim.worker_public_key.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        if keys.len() != 1 {
+            return None;
+        }
+        let grant = matching.first()?;
+        let static_key_matches = self.worker_keys.is_empty()
+            || self.worker_keys.iter().any(|key| {
+                public_key_pem(key).ok().as_deref() == Some(grant.claim.worker_public_key.as_str())
+            });
+        static_key_matches.then(|| grant.claim.grant_id.clone())
     }
 
     fn call(
@@ -794,11 +1007,22 @@ impl RemoteTestRunner {
         node: Option<&str>,
         request: WorkerRequestKind,
     ) -> Result<WorkerResponse, EvidenceError> {
+        if self.control_required.load(Ordering::Relaxed)
+            && !self.control_connected.load(Ordering::Relaxed)
+        {
+            return Err(EvidenceError::Runner(
+                "worker control channel is disconnected".into(),
+            ));
+        }
+        let grants = self.current_grants()?;
+        for grant in &grants {
+            verify_worker_grant(grant).map_err(|error| EvidenceError::Runner(error.to_string()))?;
+        }
         let mut request = WorkerRequest {
             protocol: WORKER_PROTOCOL.into(),
             id,
             auth: self.auth_token.clone(),
-            grant_id: None,
+            grant_id: self.selected_grant(&grants, action, run_id, node),
             authority_public_key: None,
             signature: None,
             request,
@@ -812,17 +1036,6 @@ impl RemoteTestRunner {
                     .map_err(|error| EvidenceError::Runner(error.to_string()))?,
             );
             request.signature = Some(hex_encode(&signature.to_bytes()));
-        }
-        let grants = match &self.grant_source {
-            Some(source) => source().map_err(EvidenceError::Runner)?,
-            None => self
-                .worker_grants
-                .lock()
-                .map_err(|_| EvidenceError::Runner("worker grants are poisoned".into()))?
-                .clone(),
-        };
-        for grant in &grants {
-            verify_worker_grant(grant).map_err(|error| EvidenceError::Runner(error.to_string()))?;
         }
         let require_signature = self.trust_required.load(Ordering::Relaxed)
             || self.grant_source.is_some()

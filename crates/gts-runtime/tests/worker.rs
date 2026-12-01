@@ -1,6 +1,6 @@
 use gts_kernel::TestRunner;
 use gts_model::{Profile, Run, RunGraph, RunKind, RunnerKind, TestDecl};
-use gts_runtime::worker::RemoteTestRunner;
+use gts_runtime::worker::{ControlAuthority, ControlUpdate, RemoteTestRunner};
 
 fn graph() -> RunGraph {
     let mut graph = RunGraph::new(Run {
@@ -835,4 +835,194 @@ fn remote_workspace_upload_executes_and_downloads_artifacts() {
         .unwrap();
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].bytes().unwrap(), b"hello");
+}
+
+#[cfg(unix)]
+fn wait_until(mut check: impl FnMut() -> bool, label: &str) {
+    for _ in 0..200 {
+        if check() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("timed out waiting for {label}");
+}
+
+#[cfg(unix)]
+#[test]
+fn control_channel_pushes_signed_grants_and_receipts_bind_the_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let authority = gts_identity::generate_keys().unwrap();
+    let worker = gts_identity::generate_keys().unwrap();
+    let script = signed_worker(dir.path(), &authority.public_pem, &worker.private_pem);
+    let grant = runtime_grant(&authority, &worker, &["test", "command"]);
+    let (mut control, updates) = ControlAuthority::pair();
+    let runner = RemoteTestRunner::new(vec![script.display().to_string()])
+        .with_authority_key_pem(&authority.private_pem)
+        .unwrap()
+        .with_control_channel(updates);
+    assert!(!runner.control_connected());
+    assert_eq!(control.push(vec![grant]).unwrap(), 1);
+    assert!(runner.control_connected());
+    assert_eq!(runner.control_version(), 1);
+
+    let output = runner
+        .run_command_scoped(
+            Some("001-worker"),
+            None,
+            &["sh".into(), "-c".into(), "printf controlled".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+    assert_eq!(output.stdout, b"controlled");
+    let receipt = output.worker_receipt.expect("granted receipt");
+    assert_eq!(
+        receipt.claim.grant_id.as_deref(),
+        Some("grant-test-command")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn control_channel_revocation_blocks_later_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let authority = gts_identity::generate_keys().unwrap();
+    let worker = gts_identity::generate_keys().unwrap();
+    let script = signed_worker(dir.path(), &authority.public_pem, &worker.private_pem);
+    let grant = runtime_grant(&authority, &worker, &["command"]);
+    let (mut control, updates) = ControlAuthority::pair();
+    let runner = RemoteTestRunner::new(vec![script.display().to_string()])
+        .with_authority_key_pem(&authority.private_pem)
+        .unwrap()
+        .with_control_channel(updates);
+    assert_eq!(control.push(vec![grant]).unwrap(), 1);
+    runner
+        .run_command(
+            &["sh".into(), "-c".into(), "printf before".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+    assert_eq!(control.push(Vec::new()).unwrap(), 2);
+    let error = runner
+        .run_command(
+            &["true".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("not authorized"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn control_channel_disconnect_fails_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let authority = gts_identity::generate_keys().unwrap();
+    let worker = gts_identity::generate_keys().unwrap();
+    let script = signed_worker(dir.path(), &authority.public_pem, &worker.private_pem);
+    let grant = runtime_grant(&authority, &worker, &["command"]);
+    let (mut control, updates) = ControlAuthority::pair();
+    let runner = RemoteTestRunner::new(vec![script.display().to_string()])
+        .with_authority_key_pem(&authority.private_pem)
+        .unwrap()
+        .with_control_channel(updates);
+    assert_eq!(control.push(vec![grant]).unwrap(), 1);
+    control.disconnect();
+    wait_until(|| !runner.control_connected(), "control disconnect");
+    let error = runner
+        .run_command(
+            &["true".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("control channel is disconnected"),
+        "{error}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn control_channel_rejects_a_tampered_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let authority = gts_identity::generate_keys().unwrap();
+    let worker = gts_identity::generate_keys().unwrap();
+    let script = signed_worker(dir.path(), &authority.public_pem, &worker.private_pem);
+    let mut grant = runtime_grant(&authority, &worker, &["command"]);
+    grant.claim.actions.push("test".into());
+    let (mut control, updates) = ControlAuthority::pair();
+    let runner = RemoteTestRunner::new(vec![script.display().to_string()])
+        .with_authority_key_pem(&authority.private_pem)
+        .unwrap()
+        .with_control_channel(updates);
+    let error = control.push(vec![grant]).unwrap_err();
+    assert!(error.contains("signature"), "{error}");
+    assert!(!runner.control_connected());
+    let error = runner
+        .run_command(
+            &["true".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("control channel is disconnected"),
+        "{error}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn control_channel_rejects_a_replayed_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let authority = gts_identity::generate_keys().unwrap();
+    let worker = gts_identity::generate_keys().unwrap();
+    let script = signed_worker(dir.path(), &authority.public_pem, &worker.private_pem);
+    let grant = runtime_grant(&authority, &worker, &["command"]);
+    let (sender, updates) = std::sync::mpsc::channel();
+    let runner = RemoteTestRunner::new(vec![script.display().to_string()])
+        .with_authority_key_pem(&authority.private_pem)
+        .unwrap()
+        .with_control_channel(updates);
+    let (ack, acks) = std::sync::mpsc::channel();
+    sender
+        .send(ControlUpdate {
+            version: 2,
+            grants: vec![grant],
+            ack: ack.clone(),
+        })
+        .unwrap();
+    assert!(
+        acks.recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .ok
+    );
+    sender
+        .send(ControlUpdate {
+            version: 2,
+            grants: Vec::new(),
+            ack,
+        })
+        .unwrap();
+    let ack = acks
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    assert!(!ack.ok);
+    assert!(ack.error.unwrap().contains("not newer"));
+    assert!(runner.control_connected());
+    assert_eq!(runner.control_version(), 2);
+    runner
+        .run_command(
+            &["sh".into(), "-c".into(), "printf replay-safe".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
 }
