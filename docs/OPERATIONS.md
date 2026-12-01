@@ -1,0 +1,158 @@
+# Operations guide
+
+- Status: current
+- Date: 2026-12-02
+- Related: `docs/architecture.md`, `docs/threat-model.md`, `docs/ROADMAP.md`
+
+## Prerequisites
+
+- Rust 1.85 or newer, `cargo`, `rustfmt`, `clippy`.
+- Python 3.11+ and Node 22+ for repository verification and adapters.
+- A writable run root with a `.goodtime` state directory.
+
+## Build and verify
+
+```bash
+./tools/verify.sh
+cargo build --release -p goodtime-spec
+```
+
+`verify.sh` runs decision checks, release packaging tests, skill/adapter tests,
+formatting, Clippy, and the full Rust suite.
+
+## Start a run
+
+```bash
+gts init --name "my run" --kind code --profile standard
+gts req add --text "The system SHALL ..." --priority P1
+gts req clarify FR-001 --question "How?" --answer "..."
+gts scenario add --requirement FR-001 --given ... --when ... --then ...
+gts node add --text "Implement ..." --implements FR-001 --artifact src/lib.rs
+```
+
+Use `gts next` for the next action and `gts status` for the workflow state.
+
+## Daily workflow
+
+```bash
+gts check
+gts report --proof
+gts next
+gts doctor
+gts audit --output evidence/audit.json
+```
+
+- `check` is the gate; do not deliver with failures.
+- `report --proof` summarizes requirements, tests, semantics, and effects.
+- `doctor` reports key hygiene, artifact trash, and worker health.
+- `audit` exports a compact, reproducible event/actor/artifact view.
+
+## Workers
+
+```bash
+gts worker enroll --principal worker@example --worker-key worker.spki.pem --out grant.json --actor meta --actor-session meta-1
+gts workers
+gts worker revoke --grant grant.json --reason compromised --actor meta --actor-session meta-1
+```
+
+Remote execution:
+
+```bash
+gts --worker-command gts-worker \
+    --worker-journal evidence/journal \
+    --worker-pool-size 4 \
+    --worker-authority-key authority.pk8.pem \
+    --worker-public-key worker.spki.pem \
+    observe TEST-001 --actor review --actor-session review-1
+```
+
+`gts journal --dir evidence/journal` reports responses, started markers,
+expired tombstones, limits, and temporary files.
+
+## Multi-run authority
+
+```bash
+gts authority create --authority-root /srv/authority --name "Tenant A" --kind code
+gts authority list --authority-root /srv/authority
+```
+
+Each run root is isolated; the authority key is shared. Keep the base directory
+owner-only and back it up as a unit.
+
+## Evidence and delivery
+
+```bash
+gts observe TEST-001 --actor review --actor-session review-1
+gts review N-001 --verdict pass --report reviews/N-001.md --actor review --actor-session review-1
+gts deliver --actor operator --actor-session operator-1
+gts export --output dist/proof
+gts export --output dist/proof.tar.gz --compress
+gts-verify dist/proof.tar.gz --root .
+```
+
+The verifier should be run from outside the run root and, for trusted checks,
+with `--authority-key`. A signed bundle needs its public key outside the bundle.
+
+## Key rotation and revocation
+
+```bash
+gts lease rotate --actor meta --actor-session meta-1
+gts worker revoke --grant grant.json --reason rotation --actor meta --actor-session meta-1
+```
+
+Rotation records a new authority public key; old leases/grants remain valid only
+for their recorded issue window. Re-enroll workers after a rotation if their
+runner pins the current authority key. The registry (`gts workers`) shows active
+and revoked grants.
+
+## Backup and restore
+
+- Back up the entire run root, including `.goodtime`, workspace, and the
+  authority key pair. For multi-run authorities, back up the base directory.
+- Keep private keys out of bundles and source control.
+- Restore to a new path, run `gts check` and `gts doctor`, then verify an exported
+  bundle with `gts-verify` before trusting it.
+- Do not copy a stale `.goodtime/journal` over a live run.
+
+## Incident response
+
+1. Stop delivery and remote workers.
+2. Preserve the run root, journal, bundles, and logs.
+3. Revoke affected worker grants and rotate the authority key.
+4. Re-export and verify evidence; do not edit the event log.
+5. Record which threat-model assumption failed and add a regression test.
+
+## Release process
+
+1. Run `./tools/verify.sh` on the supported matrix.
+2. Run `./tools/reproducible.sh` and record both hashes.
+3. Build the candidate with `python3 tools/release.py --output dist/release`.
+4. Upload the resulting artifact manually after review.
+
+The release workflow is `workflow_dispatch` only, has `contents: read`, and
+uploads artifacts only. It does not publish releases, push tags, or deploy.
+
+## Known limitations
+
+- True device power loss is not tested; process-crash and fsync-boundary faults
+  are covered.
+- Hardware-backed keys and SSO are evaluated but not implemented; software
+  Ed25519 keys remain the default.
+- Remote store adapter ships with an in-memory backend; network backends and
+  remote artifact deletion are future work.
+- Non-local SDK transport authentication is not implemented.
+- Windows runtime tests run in CI; local macOS testing compiles the Windows
+  target but does not execute it.
+
+## Useful diagnostics
+
+| Symptom | Command |
+|---|---|
+| Gate failure | `gts check` / `gts next` |
+| Key or artifact warning | `gts doctor` |
+| Worker pool/control state | `gts doctor` with remote worker flags |
+| Journal growth or replay refusal | `gts journal --dir <path>` |
+| Audit snapshot | `gts audit --output <path>` |
+| Registry/revocation | `gts workers` |
+| Bundle integrity | `gts-verify <bundle> --root <root>` |
+| Dependency policy | `cargo deny check` |

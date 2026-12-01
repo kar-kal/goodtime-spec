@@ -1,0 +1,48 @@
+# Architecture decision records
+
+This directory is the historical decision log. `docs/DECISION_REGISTER.md` is
+the canonical status index; `docs/architecture.md` is the current synthesis.
+
+## How to use
+
+1. Read the register row and validation state.
+2. Read the owning ADR for alternatives, assumptions, and rollback.
+3. Read the current architecture view for the combined design.
+4. Treat accepted ADRs as history: add a new ADR to supersede, do not rewrite.
+
+## Topic map
+
+| Area | ADRs | Current synthesis |
+|---|---|---|
+| Foundation and truth model | 0001–0015 | `architecture.md` truth model |
+| Evidence, bundles, and verification | 0016–0035, 0047, 0062–0065, 0084, 0086 | `architecture.md` evidence plane; `evidence.md`; `proof.md` |
+| Lifecycle, capability, and approvals | 0036–0056 | `architecture.md` workflow plane; `lifecycle.md` |
+| Runtime I/O ports | 0057–0066 | `architecture.md` runtime plane |
+| Remote execution, workers, journal | 0067–0088 | `architecture.md` execution plane; `host-protocol.md` |
+| Trust, registry, multi-run, remote store | 0089–0091 | `architecture.md` trust and scale sections |
+| Hardware-key/SSO evaluation | 0092 | `TRUST_ANCHOR_EVALUATION.md` |
+| Productization: SDK, CLI, CI, docs | 0093–0096 | `architecture.md`; `OPERATIONS.md`; `THREAT_MODEL.md` |
+
+## Superseded decisions
+
+| ADR | Superseded by | Reason |
+|---|---|---|
+| 0016 explicit schema migration | 0047 | Legacy schemas and standalone verification were retired. |
+
+## Consolidation policy
+
+- ADRs remain immutable historical records; corrections use a new ADR or an
+  explicit status update.
+- `architecture.md`, `evidence.md`, `proof.md`, `lifecycle.md`, and
+  `host-protocol.md` are the current explanatory documents.
+- The register holds status and evidence pointers; it does not duplicate the
+  reasoning.
+- Threat and operations documents are reviewed whenever a transport, trust
+  anchor, release, or storage boundary changes.
+
+## Adding a decision
+
+1. Copy the contract in `DECISION_POLICY.md`.
+2. Add a register row with a validation state and evidence.
+3. Add the ADR to the topic map above.
+4. If it replaces a decision, update the superseded table and the old status.

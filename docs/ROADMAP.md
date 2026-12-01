@@ -218,7 +218,7 @@ one authority, and no cross-tenant evidence access.
 Status: passed. The trust-anchor evaluation is complete; hardware and SSO
 integration are optional follow-ups rather than required gate items.
 
-## Gate 13 — Productization (in progress)
+## Gate 13 — Productization (passed)
 
 - Add a typed runtime command API/SDK and broker worker-management methods.
   (Implemented: `gts_runtime::sdk` with in-process and framed transports,
@@ -230,10 +230,18 @@ integration are optional follow-ups rather than required gate items.
   matrix, `tools/reproducible.sh` with a repeatable release hash, and
   `deny.toml` plus `tools/dependency_audit.sh`.)
 - Write the threat model, operations guide, and ADR consolidation.
+  (Implemented: `docs/THREAT_MODEL.md`, `docs/OPERATIONS.md`, and
+  `docs/adr/README.md`.)
 - Keep release packaging manual-upload-only and evidence-backed.
+  (Implemented: workflow test forbids publish/push/deploy; a real-binary
+  acceptance test verifies manifest hashes, archive hash, SHA256SUMS, and SBOM.)
 
 Exit evidence: external frontend can use the runtime without clap; release
 candidate rebuilds are measured; docs match the implemented boundaries.
+
+Status: passed. SDK/CLI surfaces, Windows CI, reproducibility, dependency
+policy, threat/operations documentation, and manual-upload release acceptance
+are complete.
 
 ## Execution protocol for the long run
 

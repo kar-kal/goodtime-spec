@@ -52,6 +52,9 @@
   cleanup.
 - `gts-cli`: thin binary entry point into the runtime.
 
+See `THREAT_MODEL.md` for assets, threats, and residual risks, and
+`OPERATIONS.md` for runbooks and release acceptance.
+
 ## Truth model
 
 | Fact | Owner |
