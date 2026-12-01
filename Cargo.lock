@@ -445,21 +445,15 @@ dependencies = [
  "gts-capability",
  "gts-evidence",
  "gts-identity",
+ "gts-kernel",
  "gts-model",
- "gts-nexus",
  "gts-proof",
  "gts-store",
- "gts-verify",
  "gts-workflow",
- "libc",
  "pkcs8",
- "serde",
  "serde_json",
- "sha2",
  "tar",
  "tempfile",
- "thiserror",
- "zeroize",
 ]
 
 [[package]]
@@ -542,6 +536,34 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
+name = "gts-kernel"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "ed25519-dalek",
+ "flate2",
+ "gts-artifact",
+ "gts-capability",
+ "gts-evidence",
+ "gts-identity",
+ "gts-model",
+ "gts-nexus",
+ "gts-proof",
+ "gts-store",
+ "gts-verify",
+ "gts-workflow",
+ "libc",
+ "pkcs8",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
  "tempfile",
  "thiserror",
  "zeroize",

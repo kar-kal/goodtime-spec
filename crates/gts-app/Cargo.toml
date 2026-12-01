@@ -5,31 +5,26 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[lib]
+name = "gts_app"
+path = "src/lib.rs"
+
 [dependencies]
+gts-kernel = { path = "../gts-kernel" }
+
+[dev-dependencies]
+chrono.workspace = true
 ed25519-dalek.workspace = true
+flate2.workspace = true
 gts-artifact = { path = "../gts-artifact" }
 gts-capability = { path = "../gts-capability" }
 gts-evidence = { path = "../gts-evidence" }
-gts-model = { path = "../gts-model" }
 gts-identity = { path = "../gts-identity" }
+gts-model = { path = "../gts-model" }
 gts-proof = { path = "../gts-proof" }
-gts-nexus = { path = "../gts-nexus" }
 gts-store = { path = "../gts-store" }
-gts-verify = { path = "../gts-verify" }
 gts-workflow = { path = "../gts-workflow" }
-chrono.workspace = true
-flate2.workspace = true
-serde.workspace = true
+pkcs8.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 tar.workspace = true
 tempfile.workspace = true
-thiserror.workspace = true
-zeroize.workspace = true
-
-[target.'cfg(unix)'.dependencies]
-libc.workspace = true
-
-[dev-dependencies]
-ed25519-dalek.workspace = true
-pkcs8.workspace = true
