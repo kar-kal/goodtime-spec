@@ -744,3 +744,53 @@ fn worker_grant_enforces_run_and_node_scope() {
         .unwrap_err();
     assert!(error.to_string().contains("not authorized"), "{error}");
 }
+
+#[cfg(unix)]
+#[test]
+fn push_grant_revocation_cancels_inflight_requests() {
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let authority = gts_identity::generate_keys().unwrap();
+    let worker = gts_identity::generate_keys().unwrap();
+    let script = signed_worker(dir.path(), &authority.public_pem, &worker.private_pem);
+    let grant = runtime_grant(&authority, &worker, &["command"]);
+    let runner = Arc::new(
+        RemoteTestRunner::new(vec![script.display().to_string()])
+            .with_authority_key_pem(&authority.private_pem)
+            .unwrap()
+            .with_worker_grant(grant)
+            .unwrap(),
+    );
+    let marker = dir.path().join("started");
+    let worker_marker = marker.clone();
+    let worker_runner = runner.clone();
+    let root = dir.path().to_path_buf();
+    let handle = std::thread::spawn(move || {
+        worker_runner.run_command(
+            &[
+                "sh".into(),
+                "-c".into(),
+                format!("touch {}; sleep 1", worker_marker.display()),
+            ],
+            &root,
+            std::time::Duration::from_secs(5),
+        )
+    });
+    for _ in 0..100 {
+        if marker.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(marker.exists(), "command did not start");
+    assert!(runner.apply_grants(Vec::new()).unwrap() >= 1);
+    assert!(handle.join().unwrap().is_err());
+    let error = runner
+        .run_command(
+            &["true".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("not authorized"), "{error}");
+}

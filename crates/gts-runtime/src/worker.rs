@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -405,6 +405,13 @@ impl Drop for WorkerLease<'_> {
     }
 }
 
+struct ActiveRequest {
+    child: Arc<Mutex<Option<Child>>>,
+    action: String,
+    run_id: Option<String>,
+    node: Option<String>,
+}
+
 pub struct RemoteTestRunner {
     command: Vec<String>,
     timeout: Duration,
@@ -413,11 +420,12 @@ pub struct RemoteTestRunner {
     auth_token: Option<String>,
     authority_key: Option<SigningKey>,
     worker_keys: Vec<VerifyingKey>,
-    worker_grants: Vec<WorkerGrant>,
+    worker_grants: Mutex<Vec<WorkerGrant>>,
     grant_source: Option<WorkerGrantSource>,
+    trust_required: AtomicBool,
     pool: WorkerPool,
     next_id: AtomicU64,
-    active: Mutex<HashMap<u64, Arc<Mutex<Option<Child>>>>>,
+    active: Mutex<HashMap<u64, ActiveRequest>>,
 }
 
 impl RemoteTestRunner {
@@ -430,8 +438,9 @@ impl RemoteTestRunner {
             auth_token: None,
             authority_key: None,
             worker_keys: Vec::new(),
-            worker_grants: Vec::new(),
+            worker_grants: Mutex::new(Vec::new()),
             grant_source: None,
+            trust_required: AtomicBool::new(false),
             pool: WorkerPool::new(DEFAULT_POOL_SIZE),
             next_id: AtomicU64::new(1),
             active: Mutex::new(HashMap::new()),
@@ -475,23 +484,89 @@ impl RemoteTestRunner {
 
     pub fn with_worker_key(mut self, key: VerifyingKey) -> Self {
         self.worker_keys.push(key);
+        self.trust_required.store(true, Ordering::Relaxed);
         self
     }
 
     pub fn with_worker_key_pem(mut self, pem: &str) -> Result<Self, IdentityError> {
         self.worker_keys.push(verifying_key_from_pem(pem)?);
+        self.trust_required.store(true, Ordering::Relaxed);
         Ok(self)
     }
 
-    pub fn with_worker_grant(mut self, grant: WorkerGrant) -> Result<Self, IdentityError> {
+    pub fn with_worker_grant(self, grant: WorkerGrant) -> Result<Self, IdentityError> {
         verify_worker_grant(&grant)?;
         grant.claim.assert_active_at(&gts_model::now())?;
-        self.worker_grants.push(grant);
+        self.trust_required.store(true, Ordering::Relaxed);
+        self.worker_grants
+            .lock()
+            .map_err(|_| IdentityError::Invalid("worker grants are poisoned".into()))?
+            .push(grant);
         Ok(self)
+    }
+
+    pub fn apply_grants(&self, grants: Vec<WorkerGrant>) -> Result<usize, IdentityError> {
+        self.trust_required.store(true, Ordering::Relaxed);
+        for grant in &grants {
+            verify_worker_grant(grant)?;
+        }
+        {
+            let mut current = self
+                .worker_grants
+                .lock()
+                .map_err(|_| IdentityError::Invalid("worker grants are poisoned".into()))?;
+            *current = grants.clone();
+        }
+        if !self.worker_keys.is_empty() {
+            return Ok(0);
+        }
+        let mut active = self
+            .active
+            .lock()
+            .map_err(|_| IdentityError::Invalid("worker activity is poisoned".into()))?;
+        let cancel_ids = active
+            .iter()
+            .filter(|(_, request)| {
+                !grants.iter().any(|grant| {
+                    grant.claim.assert_active_at(&gts_model::now()).is_ok()
+                        && grant.claim.assert_action(&request.action).is_ok()
+                        && grant
+                            .claim
+                            .assert_scope(request.run_id.as_deref(), request.node.as_deref())
+                            .is_ok()
+                })
+            })
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>();
+        let mut cancelled = 0;
+        for id in cancel_ids {
+            if let Some(request) = active.remove(&id) {
+                if let Ok(mut guard) = request.child.lock() {
+                    if let Some(mut child) = guard.take() {
+                        let _ = child.kill();
+                        cancelled += 1;
+                    }
+                }
+            }
+        }
+        Ok(cancelled)
+    }
+
+    pub fn revoke_grant(&self, grant_id: &str) -> Result<usize, IdentityError> {
+        let grants = self
+            .worker_grants
+            .lock()
+            .map_err(|_| IdentityError::Invalid("worker grants are poisoned".into()))?
+            .iter()
+            .filter(|grant| grant.claim.grant_id != grant_id)
+            .cloned()
+            .collect();
+        self.apply_grants(grants)
     }
 
     pub fn with_grant_source(mut self, source: WorkerGrantSource) -> Self {
         self.grant_source = Some(source);
+        self.trust_required.store(true, Ordering::Relaxed);
         self
     }
 
@@ -500,15 +575,15 @@ impl RemoteTestRunner {
     }
 
     pub fn cancel(&self, id: u64) -> bool {
-        let child = self
+        let request = self
             .active
             .lock()
             .ok()
             .and_then(|mut active| active.remove(&id));
-        let Some(child) = child else {
+        let Some(request) = request else {
             return false;
         };
-        if let Ok(mut guard) = child.lock() {
+        if let Ok(mut guard) = request.child.lock() {
             if let Some(mut child) = guard.take() {
                 let _ = child.kill();
                 return true;
@@ -554,13 +629,19 @@ impl RemoteTestRunner {
         }
         let grants = match &self.grant_source {
             Some(source) => source().map_err(EvidenceError::Runner)?,
-            None => self.worker_grants.clone(),
+            None => self
+                .worker_grants
+                .lock()
+                .map_err(|_| EvidenceError::Runner("worker grants are poisoned".into()))?
+                .clone(),
         };
         for grant in &grants {
             verify_worker_grant(grant).map_err(|error| EvidenceError::Runner(error.to_string()))?;
         }
-        let require_signature =
-            self.grant_source.is_some() || !self.worker_keys.is_empty() || !grants.is_empty();
+        let require_signature = self.trust_required.load(Ordering::Relaxed)
+            || self.grant_source.is_some()
+            || !self.worker_keys.is_empty()
+            || !grants.is_empty();
         let mut attempt = 0;
         loop {
             let mut lease = self.pool.acquire(
@@ -570,7 +651,15 @@ impl RemoteTestRunner {
             )?;
             let child = lease.connection().child_handle();
             if let Ok(mut active) = self.active.lock() {
-                active.insert(id, child);
+                active.insert(
+                    id,
+                    ActiveRequest {
+                        child,
+                        action: action.into(),
+                        run_id: run_id.map(str::to_string),
+                        node: node.map(str::to_string),
+                    },
+                );
             }
             let transport = lease.connection().request(&request, self.timeout);
             if let Ok(mut active) = self.active.lock() {

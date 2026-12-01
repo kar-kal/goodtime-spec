@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-12-02
 - Validation: PASS
+- Follow-up: ADR-0078 adds push grant updates and in-flight cancellation.
 
 ## Context
 
