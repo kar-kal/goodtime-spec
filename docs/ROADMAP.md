@@ -179,7 +179,9 @@ networked control transport move to later gates.
   durable started markers, started-aware compaction, bounded expired tombstones,
   orphan temp cleanup, and a crash/restart test.)
 - Port artifact GC and bundle output to remote-capable ports; remove remaining
-  local archive assumptions.
+  local archive assumptions. (Implemented: entry streaming for destination ports,
+  archive bindings through `StorePort`, and directory/archive remote-sink tests;
+  an object-store client remains a later adapter.)
 - Add worker/journal/doctor observability and audit export.
 - Add power-loss and process-group fault evidence where feasible.
 

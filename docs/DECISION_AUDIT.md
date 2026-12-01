@@ -108,6 +108,7 @@ tests are the current evidence for the affected claims.
 | Kernel test and effect execution work over a remote workspace and verify offline | `kernel_test_and_effect_execute_on_a_remote_workspace_and_verify` | PASS |
 | Empty-workspace bundles verify as directories and archives | `empty_workspace_bundles_verify_in_directory_and_archive_form` | PASS |
 | Worker journal survives crashes and bounds replay tombstones | `journal_started_marker_survives_a_worker_crash_and_blocks_replay`; `journal_compaction_removes_orphan_temp_files`; `journal_expired_markers_are_bounded` | PASS |
+| Remote bundle sinks consume all entry variants and retention reads archives through the store port | `remote_bundle_destination_materializes_verifiable_directory_and_archive`; `artifact_retention_reads_archives_through_the_store_port` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.
