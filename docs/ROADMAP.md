@@ -159,11 +159,16 @@ without a receipt that the verifier can check.
   in-process channel with ACKs, replay rejection, and fail-closed disconnect; a
   transport adapter is a follow-up.)
 - Add remote pool health, bounded concurrency, cancellation, and process-group
-  cleanup.
+  cleanup. (Implemented: `PoolHealth`/`RunnerHealth`, queued-request cancellation,
+  and process-group termination; cross-host transport is a follow-up.)
 - Keep the local stdio worker as the reference transport.
 
 Exit evidence: a worker on a separate workspace handle executes a test and
 effect; revocation reaches it; disconnect fails closed; descendants are cleaned.
+
+Status: protocol and runner mechanics are complete for workspace handles,
+versioned control, health, cancellation, and cleanup. Cross-host transport and
+kernel effect composition remain before Gate 10 can be marked passed.
 
 ## Gate 11 — Durable operations
 
