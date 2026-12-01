@@ -259,6 +259,56 @@ class ReleasePackagingTests(unittest.TestCase):
             )
             self.assertNotEqual(result.returncode, 0)
 
+    @unittest.skipUnless(os.environ.get("GTS_BINARY"), "requires built gts binary")
+    def test_built_binary_release_package_is_evidence_backed(self):
+        binary = Path(os.environ["GTS_BINARY"])
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--output",
+                    str(root / "release"),
+                    "--binary",
+                    str(binary),
+                    "--version",
+                    "0.0.0-acceptance",
+                    "--commit",
+                    "a" * 40,
+                    "--tree",
+                    "b" * 40,
+                    "--target",
+                    "acceptance",
+                    "--format",
+                    "tar.gz",
+                    "--source-date-epoch",
+                    "0",
+                    "--allow-dirty",
+                    "--allow-source-override",
+                ],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            package = root / "release" / "0.0.0-acceptance" / "acceptance"
+            archive = next(package.glob("*.tar.gz"))
+            manifest = json.loads((package / "release-manifest.json").read_text())
+            self.assertEqual(
+                manifest["archive"]["sha256"],
+                hashlib.sha256(archive.read_bytes()).hexdigest(),
+            )
+            for item in manifest["files"]:
+                data = (package / item["path"]).read_bytes()
+                self.assertEqual(hashlib.sha256(data).hexdigest(), item["sha256"])
+            sums = (package / "SHA256SUMS").read_text()
+            self.assertIn(archive.name, sums)
+            with tarfile.open(archive, "r:gz") as tar:
+                names = tar.getnames()
+                self.assertTrue("gts" in names or "gts.exe" in names, names)
+                self.assertIn("sbom.json", names)
+
 
 if __name__ == "__main__":
     unittest.main()

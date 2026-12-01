@@ -101,6 +101,8 @@ def main() -> int:
     errors: list[str] = []
     adrs: dict[str, str] = {}
     for path in sorted(ADR_DIR.glob("*.md")):
+        if path.name == "README.md":
+            continue
         adr_id, problems = adr_errors(path)
         for problem in problems:
             errors.append(f"{path.relative_to(ROOT)}: {problem}")
@@ -118,6 +120,8 @@ def main() -> int:
         errors.append(f"register references missing {adr_id}")
 
     for path in sorted(ADR_DIR.glob("*.md")):
+        if path.name == "README.md":
+            continue
         text = path.read_text(encoding="utf-8")
         match = re.search(r"^- Validation: (PASS|FAIL|OPEN)$", text, re.MULTILINE)
         title = re.search(r"^# (ADR-\d{4}):", text, re.MULTILINE)

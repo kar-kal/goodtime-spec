@@ -7,7 +7,6 @@ else
   PYTHON=python
 fi
 "$PYTHON" tools/check_decisions.py
-"$PYTHON" -m unittest discover -s tools/tests -p 'test_release*.py'
 
 if ! command -v npm >/dev/null 2>&1; then
   echo "npm is required to verify the OpenCode adapter" >&2
@@ -19,6 +18,7 @@ GTS_BINARY="$(
 )"
 test -n "$GTS_BINARY"
 export GTS_BINARY
+"$PYTHON" -m unittest discover -s tools/tests -p 'test_release*.py'
 "$PYTHON" tools/check_skill.py
 "$PYTHON" -m unittest discover -s tools/tests -p 'test_skill*.py'
 npm --prefix adapters/opencode ci
