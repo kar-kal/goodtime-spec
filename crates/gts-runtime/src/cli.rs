@@ -794,6 +794,9 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
         if let Some(retries) = cli.worker_retries {
             runner = runner.with_retries(retries);
         }
+        if let Ok(token) = std::env::var("GTS_WORKER_TOKEN") {
+            runner = runner.with_auth_token(token);
+        }
         app = app.with_test_runner(std::sync::Arc::new(runner));
     }
     app.set_operation_id(cli.operation_id.clone());

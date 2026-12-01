@@ -349,3 +349,120 @@ fn remote_worker_retries_transport_failures_with_the_same_id() {
     assert_eq!(output.stdout, b"ok");
     assert_eq!(std::fs::read_to_string(count).unwrap(), "x");
 }
+
+#[test]
+fn journal_compaction_expires_old_ids_instead_of_reexecuting() {
+    let workspace = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let journal = state.path().join("journal");
+    let count = workspace.path().join("count");
+    let command = vec![
+        env!("CARGO_BIN_EXE_gts-worker").into(),
+        "--journal-dir".into(),
+        journal.display().to_string(),
+        "--journal-max-entries".into(),
+        "1".into(),
+    ];
+    let first = RemoteTestRunner::new(command.clone());
+    first
+        .run_command_with_id(
+            1,
+            &[
+                "sh".into(),
+                "-c".into(),
+                format!("printf a >> {}", count.display()),
+            ],
+            workspace.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+    first
+        .run_command_with_id(
+            2,
+            &[
+                "sh".into(),
+                "-c".into(),
+                format!("printf b >> {}", count.display()),
+            ],
+            workspace.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+    drop(first);
+    let second = RemoteTestRunner::new(command);
+    let error = second
+        .run_command_with_id(
+            1,
+            &[
+                "sh".into(),
+                "-c".into(),
+                format!("printf a >> {}", count.display()),
+            ],
+            workspace.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("expired"), "{error}");
+    assert_eq!(std::fs::read_to_string(count).unwrap(), "ab");
+}
+
+#[test]
+fn remote_worker_accepts_a_matching_auth_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let runner = RemoteTestRunner::new(vec![env!("CARGO_BIN_EXE_gts-worker").into()])
+        .with_auth_token("shared-secret");
+    let output = runner
+        .run_command(
+            &["sh".into(), "-c".into(), "printf authorized".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+    assert_eq!(output.stdout, b"authorized");
+}
+
+#[cfg(unix)]
+#[test]
+fn remote_worker_rejects_missing_auth_token() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("secured-worker.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nGTS_WORKER_TOKEN=shared-secret exec '{}'\n",
+            env!("CARGO_BIN_EXE_gts-worker")
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let runner = RemoteTestRunner::new(vec![script.display().to_string()]);
+    let error = runner
+        .run_command(
+            &["true".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("unauthorized"), "{error}");
+}
+
+#[test]
+fn worker_token_is_not_inherited_by_command_children() {
+    let dir = tempfile::tempdir().unwrap();
+    let runner = RemoteTestRunner::new(vec![env!("CARGO_BIN_EXE_gts-worker").into()])
+        .with_auth_token("shared-secret");
+    let output = runner
+        .run_command(
+            &[
+                "sh".into(),
+                "-c".into(),
+                "if [ -n \"$GTS_WORKER_TOKEN\" ]; then exit 9; fi; printf clean".into(),
+            ],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+    assert_eq!(output.exit_code, 0);
+    assert_eq!(output.stdout, b"clean");
+}

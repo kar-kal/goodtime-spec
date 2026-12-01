@@ -21,12 +21,66 @@ struct JournalEntry {
 
 struct Journal {
     dir: PathBuf,
+    max_entries: usize,
+    max_bytes: u64,
 }
 
 impl Journal {
-    fn open(dir: PathBuf) -> Result<Self, String> {
+    fn open(dir: PathBuf, max_entries: usize, max_bytes: u64) -> Result<Self, String> {
         std::fs::create_dir_all(&dir).map_err(|error| format!("journal dir: {error}"))?;
-        Ok(Self { dir })
+        let journal = Self {
+            dir,
+            max_entries: max_entries.max(1),
+            max_bytes: max_bytes.max(1),
+        };
+        journal.compact()?;
+        Ok(journal)
+    }
+
+    fn expired_path(&self, id: u64) -> PathBuf {
+        self.dir.join(format!("{id}.expired"))
+    }
+
+    fn compact(&self) -> Result<(), String> {
+        let mut responses = Vec::new();
+        let mut total_bytes = 0_u64;
+        for entry in
+            std::fs::read_dir(&self.dir).map_err(|error| format!("journal scan: {error}"))?
+        {
+            let entry = entry.map_err(|error| format!("journal scan: {error}"))?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let Some(id) = name.strip_suffix(".response.json") else {
+                continue;
+            };
+            let Ok(id) = id.parse::<u64>() else {
+                continue;
+            };
+            let metadata = entry
+                .metadata()
+                .map_err(|error| format!("journal metadata: {error}"))?;
+            total_bytes += metadata.len();
+            responses.push((id, entry.path(), metadata.len()));
+        }
+        let mut count = responses.len();
+        if count <= self.max_entries && total_bytes <= self.max_bytes {
+            return Ok(());
+        }
+        responses.sort_by_key(|(id, _, _)| *id);
+        for (id, path, bytes) in responses {
+            if count <= self.max_entries && total_bytes <= self.max_bytes {
+                break;
+            }
+            if let Ok(data) = std::fs::read(&path) {
+                if let Ok(entry) = serde_json::from_slice::<JournalEntry>(&data) {
+                    let _ = std::fs::write(self.expired_path(id), entry.payload_sha256);
+                }
+            }
+            let _ = std::fs::remove_file(path);
+            count = count.saturating_sub(1);
+            total_bytes = total_bytes.saturating_sub(bytes);
+        }
+        Ok(())
     }
 
     fn response_path(&self, id: u64) -> PathBuf {
@@ -56,6 +110,13 @@ impl Journal {
             return Err(
                 "request id was started but no response was journaled; refusing replay".into(),
             );
+        }
+        if let Ok(bytes) = std::fs::read(self.expired_path(id)) {
+            let expired = String::from_utf8_lossy(&bytes);
+            if expired.trim() != payload_sha256 {
+                return Err("request id reused with a different payload".into());
+            }
+            return Err("journal entry expired; refusing replay".into());
         }
         Ok(None)
     }
@@ -101,21 +162,45 @@ impl Journal {
         std::fs::write(&temp, bytes).map_err(|error| format!("journal write: {error}"))?;
         std::fs::rename(&temp, &path).map_err(|error| format!("journal rename: {error}"))?;
         let _ = std::fs::remove_file(self.started_path(id));
+        let _ = self.compact();
         Ok(())
     }
 }
 
 fn journal_from_args() -> Result<Option<Journal>, String> {
     let mut args = std::env::args().skip(1);
+    let mut dir = None;
+    let mut max_entries = 4096_usize;
+    let mut max_bytes = 256_u64 * 1024 * 1024;
     while let Some(arg) = args.next() {
-        if arg == "--journal-dir" {
-            let path = args
-                .next()
-                .ok_or_else(|| "--journal-dir requires a path".to_string())?;
-            return Journal::open(Path::new(&path).to_path_buf()).map(Some);
+        match arg.as_str() {
+            "--journal-dir" => {
+                dir = Some(
+                    args.next()
+                        .ok_or_else(|| "--journal-dir requires a path".to_string())?,
+                );
+            }
+            "--journal-max-entries" => {
+                max_entries = args
+                    .next()
+                    .ok_or_else(|| "--journal-max-entries requires a number".to_string())?
+                    .parse()
+                    .map_err(|_| "--journal-max-entries must be an integer".to_string())?;
+            }
+            "--journal-max-bytes" => {
+                max_bytes = args
+                    .next()
+                    .ok_or_else(|| "--journal-max-bytes requires a number".to_string())?
+                    .parse()
+                    .map_err(|_| "--journal-max-bytes must be an integer".to_string())?;
+            }
+            _ => {}
         }
     }
-    Ok(None)
+    match dir {
+        Some(dir) => Journal::open(Path::new(&dir).to_path_buf(), max_entries, max_bytes).map(Some),
+        None => Ok(None),
+    }
 }
 
 fn main() -> ExitCode {
@@ -126,6 +211,12 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    let expected_token = std::env::var("GTS_WORKER_TOKEN").ok();
+    if expected_token.is_some() {
+        // The worker is single-threaded here; remove the secret before any test
+        // or command subprocess can inherit it.
+        unsafe { std::env::remove_var("GTS_WORKER_TOKEN") };
+    }
     let stdin = std::io::stdin();
     let mut reader = stdin.lock();
     let mut line = String::new();
@@ -160,6 +251,15 @@ fn main() -> ExitCode {
                 return ExitCode::from(1);
             }
             continue;
+        }
+        if let Some(expected) = &expected_token {
+            if request.auth.as_deref() != Some(expected) {
+                let response = WorkerResponse::failure(request.id, "unauthorized worker request");
+                if write_response(&response).is_err() {
+                    return ExitCode::from(1);
+                }
+                continue;
+            }
         }
         let id = request.id;
         let payload_hash = gts_model::sha256_hex(line.trim().as_bytes());

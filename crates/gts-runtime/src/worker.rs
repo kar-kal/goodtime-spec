@@ -23,6 +23,8 @@ const DEFAULT_MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 pub struct WorkerRequest {
     pub protocol: String,
     pub id: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<String>,
     #[serde(flatten)]
     pub request: WorkerRequestKind,
 }
@@ -107,15 +109,24 @@ struct WorkerConnection {
 }
 
 impl WorkerConnection {
-    fn spawn(command: &[String], max_response_bytes: usize) -> Result<Self, EvidenceError> {
+    fn spawn(
+        command: &[String],
+        max_response_bytes: usize,
+        auth_token: Option<&str>,
+    ) -> Result<Self, EvidenceError> {
         let Some(program) = command.first() else {
             return Err(EvidenceError::Runner("empty worker command".into()));
         };
-        let mut child = Command::new(program)
+        let mut process = Command::new(program);
+        process
             .args(&command[1..])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::null());
+        if let Some(token) = auth_token {
+            process.env("GTS_WORKER_TOKEN", token);
+        }
+        let mut child = process
             .spawn()
             .map_err(|error| EvidenceError::Runner(format!("worker spawn: {error}")))?;
         let stdin = child
@@ -262,6 +273,7 @@ impl WorkerPool {
         &'a self,
         command: &[String],
         max_response_bytes: usize,
+        auth_token: Option<&str>,
     ) -> Result<WorkerLease<'a>, EvidenceError> {
         let mut state = self
             .state
@@ -278,7 +290,7 @@ impl WorkerPool {
             if state.active < state.max {
                 state.active += 1;
                 drop(state);
-                return match WorkerConnection::spawn(command, max_response_bytes) {
+                return match WorkerConnection::spawn(command, max_response_bytes, auth_token) {
                     Ok(connection) => Ok(WorkerLease {
                         pool: self,
                         connection: Some(connection),
@@ -338,6 +350,7 @@ pub struct RemoteTestRunner {
     timeout: Duration,
     max_response_bytes: usize,
     retries: usize,
+    auth_token: Option<String>,
     pool: WorkerPool,
     next_id: AtomicU64,
     active: Mutex<HashMap<u64, Arc<Mutex<Option<Child>>>>>,
@@ -350,6 +363,7 @@ impl RemoteTestRunner {
             timeout: DEFAULT_TIMEOUT,
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
             retries: 0,
+            auth_token: None,
             pool: WorkerPool::new(DEFAULT_POOL_SIZE),
             next_id: AtomicU64::new(1),
             active: Mutex::new(HashMap::new()),
@@ -373,6 +387,11 @@ impl RemoteTestRunner {
 
     pub fn with_retries(mut self, retries: usize) -> Self {
         self.retries = retries;
+        self
+    }
+
+    pub fn with_auth_token(mut self, token: impl Into<String>) -> Self {
+        self.auth_token = Some(token.into());
         self
     }
 
@@ -411,11 +430,16 @@ impl RemoteTestRunner {
         let request = WorkerRequest {
             protocol: WORKER_PROTOCOL.into(),
             id,
+            auth: self.auth_token.clone(),
             request,
         };
         let mut attempt = 0;
         loop {
-            let mut lease = self.pool.acquire(&self.command, self.max_response_bytes)?;
+            let mut lease = self.pool.acquire(
+                &self.command,
+                self.max_response_bytes,
+                self.auth_token.as_deref(),
+            )?;
             let child = lease.connection().child_handle();
             if let Ok(mut active) = self.active.lock() {
                 active.insert(id, child);
