@@ -255,31 +255,67 @@ impl TreePort for FixedTree {
     }
 }
 
-#[derive(Default)]
 struct FixedWorkspace {
+    content: Vec<u8>,
     reads: Mutex<Vec<String>>,
+}
+
+impl Default for FixedWorkspace {
+    fn default() -> Self {
+        Self {
+            content: b"PASS\n".to_vec(),
+            reads: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl FixedWorkspace {
+    fn new(content: &[u8]) -> Self {
+        Self {
+            content: content.to_vec(),
+            reads: Mutex::new(Vec::new()),
+        }
+    }
 }
 
 impl WorkspacePort for FixedWorkspace {
     fn read(&self, _root: &Path, relative: &str) -> Result<Vec<u8>, gts_kernel::AppError> {
         self.reads.lock().unwrap().push(relative.into());
-        Ok(b"PASS\n".to_vec())
+        Ok(self.content.clone())
     }
 
     fn exists(&self, _root: &Path, _relative: &str) -> bool {
+        false
+    }
+
+    fn is_file(&self, _root: &Path, _relative: &str) -> bool {
         false
     }
 }
 
 #[derive(Default)]
 struct FixedArtifacts {
-    stored: Mutex<Vec<Vec<u8>>>,
+    stored: Mutex<Vec<(String, Vec<u8>)>>,
 }
 
 impl ArtifactPort for FixedArtifacts {
     fn put_bytes(&self, bytes: &[u8]) -> Result<String, ArtifactError> {
-        self.stored.lock().unwrap().push(bytes.to_vec());
-        Ok("a".repeat(64))
+        let hash = gts_model::sha256_hex(bytes);
+        self.stored
+            .lock()
+            .unwrap()
+            .push((hash.clone(), bytes.to_vec()));
+        Ok(hash)
+    }
+
+    fn read(&self, hash: &str) -> Result<Vec<u8>, ArtifactError> {
+        self.stored
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(stored, _)| stored == hash)
+            .map(|(_, bytes)| bytes.clone())
+            .ok_or_else(|| ArtifactError::Io(format!("missing artifact {hash}")))
     }
 
     fn inventory(&self) -> Result<ArtifactInventory, ArtifactError> {
@@ -337,13 +373,57 @@ fn tree_and_artifact_ports_drive_review_hashing() {
     else {
         panic!("expected review event");
     };
-    assert_eq!(report_sha256, "a".repeat(64));
+    assert_eq!(report_sha256, gts_model::sha256_hex(b"PASS\n"));
     assert_eq!(tree_sha256, "b".repeat(64));
-    assert_eq!(artifacts.stored.lock().unwrap()[0], b"PASS\n");
+    assert_eq!(artifacts.stored.lock().unwrap()[0].1, b"PASS\n");
     assert_eq!(
         workspace.reads.lock().unwrap().as_slice(),
         ["reviews/N-001.md"]
     );
+}
+
+#[test]
+fn bundle_export_reads_workspace_and_artifacts_through_ports() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("proof");
+    let artifacts = Arc::new(FixedArtifacts::default());
+    let workspace = Arc::new(FixedWorkspace::new(b"# Guide\n"));
+    let workspace_root = dir.path().join("workspace");
+    std::fs::create_dir_all(&workspace_root).unwrap();
+    std::fs::write(workspace_root.join("GUIDE.md"), "# Guide\n").unwrap();
+    let app = App::open(&workspace_root)
+        .with_artifacts(artifacts.clone())
+        .with_workspace(workspace.clone());
+    let meta = actor(ActorRole::Meta, "meta-1");
+    let object = actor(ActorRole::Object, "object-1");
+    let review = actor(ActorRole::Review, "review-1");
+    app.init("ports", RunKind::Docs, Profile::Standard).unwrap();
+    app.add_requirement(&meta, "The guide SHALL exist", "P1")
+        .unwrap();
+    app.add_node(
+        &meta,
+        "Write guide",
+        vec!["FR-001".into()],
+        Some("GUIDE.md".into()),
+        vec![],
+    )
+    .unwrap();
+    app.start(&object, "N-001").unwrap();
+    app.produce(&object, "N-001").unwrap();
+    app.review(
+        &review,
+        "N-001",
+        gts_model::Verdict::Pass,
+        "reviews/N-001.md",
+    )
+    .unwrap();
+    app.export_bundle(&output).unwrap();
+    let report = gts_verify::Verifier::new(&workspace_root)
+        .verify(&output, None)
+        .unwrap();
+    assert!(report.manifest_ok, "{report:?}");
+    assert!(!report.delivery_ok);
+    assert!(!artifacts.stored.lock().unwrap().is_empty());
 }
 
 #[derive(Default)]

@@ -104,6 +104,14 @@ impl App {
         })
     }
 
+    fn artifact_bytes(&self, hash: &str) -> Result<Vec<u8>, AppError> {
+        let bytes = self.artifacts.read(hash)?;
+        if gts_model::sha256_hex(&bytes) != hash {
+            return Err(reject(format!("artifact {hash} failed hash verification")));
+        }
+        Ok(bytes)
+    }
+
     pub(super) fn bundle_entries(
         &self,
         snapshot: &Snapshot,
@@ -124,41 +132,36 @@ impl App {
         for rel in tree.files.keys() {
             entries.push(bundle_archive::BundleEntry {
                 path: format!("workspace/{rel}"),
-                source: bundle_archive::BundleEntrySource::File(self.root.join(rel)),
+                source: bundle_archive::BundleEntrySource::Bytes(
+                    self.workspace.read(&self.root, rel)?,
+                ),
             });
         }
         let hashes = event_artifact_hashes(&snapshot.events);
         for hash in &hashes {
+            let bytes = self.artifact_bytes(hash)?;
             entries.push(bundle_archive::BundleEntry {
                 path: format!("artifacts/sha256/{hash}"),
-                source: bundle_archive::BundleEntrySource::VerifiedFile(
-                    self.artifacts.path(hash),
-                    hash.clone(),
-                ),
+                source: bundle_archive::BundleEntrySource::Bytes(bytes.clone()),
             });
             entries.push(bundle_archive::BundleEntry {
                 path: format!("workspace/.goodtime/artifacts/sha256/{hash}"),
-                source: bundle_archive::BundleEntrySource::VerifiedFile(
-                    self.artifacts.path(hash),
-                    hash.clone(),
-                ),
+                source: bundle_archive::BundleEntrySource::Bytes(bytes),
             });
         }
         for (rel, hash) in event_report_paths(&snapshot.events) {
             entries.push(bundle_archive::BundleEntry {
                 path: format!("workspace/{rel}"),
-                source: bundle_archive::BundleEntrySource::VerifiedFile(
-                    self.artifacts.path(&hash),
-                    hash,
-                ),
+                source: bundle_archive::BundleEntrySource::Bytes(self.artifact_bytes(&hash)?),
             });
         }
         for artifact in &snapshot.graph.delivery.final_artifacts {
-            let source = self.root.join(artifact);
-            if source.is_file() && !tree.files.contains_key(artifact) {
+            if self.workspace.is_file(&self.root, artifact) && !tree.files.contains_key(artifact) {
                 entries.push(bundle_archive::BundleEntry {
                     path: format!("workspace/{artifact}"),
-                    source: bundle_archive::BundleEntrySource::File(source),
+                    source: bundle_archive::BundleEntrySource::Bytes(
+                        self.workspace.read(&self.root, artifact)?,
+                    ),
                 });
             }
         }

@@ -116,6 +116,8 @@ impl TreePort for LocalTree {
 pub trait ArtifactPort: Send + Sync {
     fn put_bytes(&self, bytes: &[u8]) -> Result<String, ArtifactError>;
 
+    fn read(&self, hash: &str) -> Result<Vec<u8>, ArtifactError>;
+
     fn inventory(&self) -> Result<ArtifactInventory, ArtifactError>;
 
     fn path(&self, hash: &str) -> PathBuf;
@@ -138,6 +140,12 @@ impl LocalArtifacts {
 impl ArtifactPort for LocalArtifacts {
     fn put_bytes(&self, bytes: &[u8]) -> Result<String, ArtifactError> {
         self.store.put_bytes(bytes)
+    }
+
+    fn read(&self, hash: &str) -> Result<Vec<u8>, ArtifactError> {
+        self.store
+            .get(hash)?
+            .ok_or_else(|| ArtifactError::Io(format!("missing artifact {hash}")))
     }
 
     fn inventory(&self) -> Result<ArtifactInventory, ArtifactError> {
@@ -215,6 +223,8 @@ pub trait WorkspacePort: Send + Sync {
     fn read(&self, root: &Path, relative: &str) -> Result<Vec<u8>, crate::AppError>;
 
     fn exists(&self, root: &Path, relative: &str) -> bool;
+
+    fn is_file(&self, root: &Path, relative: &str) -> bool;
 }
 
 pub struct LocalWorkspace;
@@ -226,6 +236,12 @@ impl WorkspacePort for LocalWorkspace {
 
     fn exists(&self, root: &Path, relative: &str) -> bool {
         root.join(relative).exists()
+    }
+
+    fn is_file(&self, root: &Path, relative: &str) -> bool {
+        std::fs::symlink_metadata(root.join(relative))
+            .map(|metadata| metadata.file_type().is_file())
+            .unwrap_or(false)
     }
 }
 
