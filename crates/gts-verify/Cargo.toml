@@ -19,6 +19,7 @@ flate2.workspace = true
 gts-artifact = { path = "../gts-artifact" }
 gts-evidence = { path = "../gts-evidence" }
 gts-model = { path = "../gts-model" }
+gts-identity = { path = "../gts-identity" }
 gts-nexus = { path = "../gts-nexus" }
 gts-proof = { path = "../gts-proof" }
 gts-store = { path = "../gts-store" }
@@ -34,4 +35,5 @@ libc.workspace = true
 
 [dev-dependencies]
 gts-app = { path = "../gts-app" }
+gts-workflow = { path = "../gts-workflow" }
 tempfile.workspace = true

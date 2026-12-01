@@ -130,7 +130,39 @@ impl App {
         verdict: Verdict,
         report: &str,
     ) -> Result<Event, AppError> {
-        self.review_inner(actor, token, node, verdict, report, None)
+        self.review_inner(
+            actor,
+            token,
+            ReviewRequest {
+                node,
+                verdict,
+                report,
+                expected_report_sha256: None,
+                attestation: None,
+            },
+        )
+    }
+
+    pub fn review_with_attestation(
+        &self,
+        actor: &ActorIdentity,
+        token: Option<&str>,
+        node: &str,
+        verdict: Verdict,
+        report: &str,
+        attestation: &gts_identity::ReviewAttestation,
+    ) -> Result<Event, AppError> {
+        self.review_inner(
+            actor,
+            token,
+            ReviewRequest {
+                node,
+                verdict,
+                report,
+                expected_report_sha256: None,
+                attestation: Some(attestation),
+            },
+        )
     }
 
     pub fn review_attested(
@@ -144,22 +176,29 @@ impl App {
         self.review_inner(
             actor,
             None,
-            node,
-            verdict,
-            report,
-            Some(expected_report_sha256),
+            ReviewRequest {
+                node,
+                verdict,
+                report,
+                expected_report_sha256: Some(expected_report_sha256),
+                attestation: None,
+            },
         )
     }
 
-    pub(super) fn review_inner(
+    fn review_inner(
         &self,
         actor: &ActorIdentity,
         token: Option<&str>,
-        node: &str,
-        verdict: Verdict,
-        report: &str,
-        expected_report_sha256: Option<&str>,
+        request: ReviewRequest<'_>,
     ) -> Result<Event, AppError> {
+        let ReviewRequest {
+            node,
+            verdict,
+            report,
+            expected_report_sha256,
+            attestation,
+        } = request;
         authorize(actor, Action::Review)?;
         let snapshot = self.snapshot()?;
         if let Some(id) = self.current_operation_id() {
@@ -191,6 +230,16 @@ impl App {
         let (report_hash, _report_bytes) = read_report_hash(&self.root, report)?;
         if expected_report_sha256.is_some_and(|expected| expected != report_hash) {
             return Err(reject("review report hash does not match attestation"));
+        }
+        if let Some(attestation) = attestation {
+            verify_review_attestation(
+                attestation,
+                node,
+                round,
+                verdict,
+                &report_hash,
+                &tree.tree_sha256,
+            )?;
         }
         let reservation = self.reserve_capability(
             actor,
@@ -231,6 +280,7 @@ impl App {
             report: report.into(),
             report_sha256: report_hash,
             tree_sha256: tree.tree_sha256.clone(),
+            attestation: attestation.cloned(),
         });
         let mut added = self.append_many_with_tree(actor, bodies, true, Some(&tree.tree_sha256))?;
         reservation.commit();
@@ -553,4 +603,32 @@ impl App {
         reservation.commit();
         Ok(event)
     }
+}
+
+struct ReviewRequest<'a> {
+    node: &'a str,
+    verdict: Verdict,
+    report: &'a str,
+    expected_report_sha256: Option<&'a str>,
+    attestation: Option<&'a gts_identity::ReviewAttestation>,
+}
+
+fn verify_review_attestation(
+    attestation: &gts_identity::ReviewAttestation,
+    node: &str,
+    round: u32,
+    verdict: Verdict,
+    report_sha256: &str,
+    tree_sha256: &str,
+) -> Result<(), AppError> {
+    gts_identity::verify_review(attestation)?;
+    let claim = &attestation.claim;
+    let expected_verdict = match verdict {
+        Verdict::Pass => "pass",
+        Verdict::Fail => "fail",
+    };
+    claim
+        .validate_for(node, round, expected_verdict, report_sha256, tree_sha256)
+        .map_err(|error| reject(error.to_string()))?;
+    Ok(())
 }

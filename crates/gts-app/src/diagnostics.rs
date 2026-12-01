@@ -85,15 +85,20 @@ impl App {
                     round,
                     verdict,
                     tree_sha256,
+                    attestation,
                     ..
                 } => {
                     if *verdict == Verdict::Fail {
                         fragile.insert(node.clone());
                     } else if *verdict == Verdict::Pass && *tree_sha256 == report.tree_sha256 {
+                        let reviewer = attestation
+                            .as_ref()
+                            .map(|attestation| attestation.claim.principal.clone())
+                            .unwrap_or_else(|| event.actor.session.clone());
                         current_reviewers
                             .entry((node.clone(), *round))
                             .or_default()
-                            .insert(event.actor.session.clone());
+                            .insert(reviewer);
                     }
                 }
                 EventBody::FederatedAttested {

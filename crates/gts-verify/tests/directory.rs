@@ -11,6 +11,10 @@ fn actor(role: ActorRole, session: &str) -> ActorIdentity {
 }
 
 fn delivered(root: &std::path::Path) -> App {
+    delivered_with(root, false)
+}
+
+fn delivered_with(root: &std::path::Path, signed_review: bool) -> App {
     let app = App::open(root);
     let meta = actor(ActorRole::Meta, "meta-1");
     let object = actor(ActorRole::Object, "object-1");
@@ -36,8 +40,35 @@ fn delivered(root: &std::path::Path) -> App {
     app.produce(&object, "N-001").unwrap();
     fs::create_dir_all(root.join("reviews")).unwrap();
     fs::write(root.join("reviews/N-001.md"), "PASS\n").unwrap();
-    app.review(&review, "N-001", Verdict::Pass, "reviews/N-001.md")
+    if signed_review {
+        let report_bytes = fs::read(root.join("reviews/N-001.md")).unwrap();
+        let snapshot = app.snapshot().unwrap();
+        let workflow = gts_workflow::project(&snapshot.graph, &snapshot.events).unwrap();
+        let keys = gts_identity::generate_keys().unwrap();
+        let signing = gts_identity::signing_key_from_pem(&keys.private_pem).unwrap();
+        let claim = gts_identity::ReviewClaim {
+            principal: "reviewer@example".into(),
+            node: "N-001".into(),
+            round: workflow.rounds["N-001"],
+            verdict: "pass".into(),
+            report_sha256: gts_model::sha256_hex(&report_bytes),
+            tree_sha256: app.check().unwrap().tree_sha256,
+            issued_at: "2026-12-01T00:00:00Z".into(),
+        };
+        let attestation = gts_identity::sign_review(&signing, claim).unwrap();
+        app.review_with_attestation(
+            &review,
+            None,
+            "N-001",
+            Verdict::Pass,
+            "reviews/N-001.md",
+            &attestation,
+        )
         .unwrap();
+    } else {
+        app.review(&review, "N-001", Verdict::Pass, "reviews/N-001.md")
+            .unwrap();
+    }
     app.semantic_exempt(&review, vec!["FR-001".into()], "docs-only", "docs-owner")
         .unwrap();
     app.set_delivery(
@@ -140,4 +171,19 @@ fn standalone_binary_verifies_and_reports_exit_code() {
     );
     let report: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
     assert_eq!(report["ok"], true);
+}
+
+#[test]
+fn signed_review_attestation_survives_standalone_verification() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let app = delivered_with(root, true);
+    let output = dir.path().join("proof");
+    app.export_bundle(&output).unwrap();
+
+    let report = gts_verify::Verifier::new(root)
+        .verify(&output, None)
+        .unwrap();
+    assert!(report.ok, "{report:?}");
+    assert!(report.delivery_ok);
 }

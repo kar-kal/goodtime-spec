@@ -31,6 +31,27 @@ pub struct ReviewClaim {
 }
 
 impl ReviewClaim {
+    pub fn validate_for(
+        &self,
+        node: &str,
+        round: u32,
+        verdict: &str,
+        report_sha256: &str,
+        tree_sha256: &str,
+    ) -> Result<(), IdentityError> {
+        if self.node != node
+            || self.round != round
+            || self.verdict != verdict
+            || self.report_sha256 != report_sha256
+            || self.tree_sha256 != tree_sha256
+        {
+            return Err(IdentityError::Invalid(
+                "review claim does not match the node, round, verdict, report, or tree".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), IdentityError> {
         if self.principal.trim().is_empty()
             || self.node.trim().is_empty()

@@ -169,6 +169,38 @@ impl Verifier {
         if gts_proof::event_head(&events) != manifest.event_head {
             problems.push("event head mismatch".into());
         }
+        for event in &events.events {
+            if let gts_model::EventBody::Review {
+                node,
+                round,
+                verdict,
+                report_sha256,
+                tree_sha256,
+                attestation,
+                ..
+            } = &event.body
+            {
+                let Some(attestation) = attestation else {
+                    continue;
+                };
+                let verdict_text = match verdict {
+                    gts_model::Verdict::Pass => "pass",
+                    gts_model::Verdict::Fail => "fail",
+                };
+                let verified = gts_identity::verify_review(attestation).and_then(|()| {
+                    attestation.claim.validate_for(
+                        node,
+                        *round,
+                        verdict_text,
+                        report_sha256,
+                        tree_sha256,
+                    )
+                });
+                if let Err(error) = verified {
+                    problems.push(format!("{node} review attestation invalid: {error}"));
+                }
+            }
+        }
 
         let workspace = bundle.join("workspace");
         let tree = gts_evidence::capture_bundle_tree(&workspace, &graph.scope)?;

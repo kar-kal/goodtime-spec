@@ -167,6 +167,8 @@ enum Command {
         verdict: VerdictArg,
         #[arg(long)]
         report: String,
+        #[arg(long)]
+        attestation: Option<std::path::PathBuf>,
         #[command(flatten)]
         actor: ActorArgs,
     },
@@ -1240,18 +1242,41 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
             node,
             verdict,
             report,
+            attestation,
             actor,
-        } => emit_event(
-            cli,
-            app.review_with_capability(
-                &actor.identity(),
-                actor.capability(),
-                node,
-                (*verdict).into(),
-                report,
-            )
-            .map_err(map_app)?,
-        )?,
+        } => {
+            let event = match attestation {
+                Some(path) => {
+                    let text =
+                        std::fs::read_to_string(path.as_path()).map_err(|error| CliError {
+                            code: 1,
+                            message: format!("{}: {error}", path.display()),
+                        })?;
+                    let attestation: gts_app::ReviewAttestation = serde_json::from_str(&text)
+                        .map_err(|error| CliError {
+                            code: 1,
+                            message: format!("{}: {error}", path.display()),
+                        })?;
+                    app.review_with_attestation(
+                        &actor.identity(),
+                        actor.capability(),
+                        node,
+                        (*verdict).into(),
+                        report,
+                        &attestation,
+                    )
+                }
+                None => app.review_with_capability(
+                    &actor.identity(),
+                    actor.capability(),
+                    node,
+                    (*verdict).into(),
+                    report,
+                ),
+            }
+            .map_err(map_app)?;
+            emit_event(cli, event)?
+        }
         Command::Block {
             node,
             reason,

@@ -6,6 +6,7 @@ mod diagnostics;
 pub use diagnostics::{
     ProofEffectEntry, ProofExemptionEntry, ProofNodeEntry, ProofReport, ProofRequirementEntry,
 };
+pub use gts_identity::ReviewAttestation;
 pub use gts_verify::BundleVerification;
 mod effect;
 mod evidence;
@@ -62,6 +63,8 @@ pub enum AppError {
     Artifact(#[from] gts_artifact::ArtifactError),
     #[error("{0}")]
     Verify(#[from] gts_verify::VerifyError),
+    #[error("{0}")]
+    Identity(#[from] gts_identity::IdentityError),
     #[error("workspace changed during operation; retry")]
     Conflict,
 }

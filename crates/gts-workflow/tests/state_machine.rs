@@ -62,6 +62,7 @@ fn production_and_review_share_one_round() {
                 report: "reviews/N-001.md".into(),
                 report_sha256: "0".repeat(64),
                 tree_sha256: "tree".into(),
+                attestation: None,
             },
         )
         .unwrap();
@@ -112,6 +113,7 @@ fn strict_profile_requires_two_distinct_reviewers() {
         ),
         report_sha256: "0".repeat(64),
         tree_sha256: "tree".into(),
+        attestation: None,
     };
     events
         .append(review("r1"), body(gts_model::Verdict::Pass))
@@ -179,6 +181,7 @@ fn failed_review_vetoes_strict_round() {
                     report: format!("reviews/{session}.md"),
                     report_sha256: "0".repeat(64),
                     tree_sha256: "tree".into(),
+                    attestation: None,
                 },
             )
             .unwrap();

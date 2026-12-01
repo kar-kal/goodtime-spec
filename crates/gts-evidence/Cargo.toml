@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 gts-artifact = { path = "../gts-artifact" }
 gts-model = { path = "../gts-model" }
+gts-identity = { path = "../gts-identity" }
 gts-workflow = { path = "../gts-workflow" }
 serde.workspace = true
 serde_json.workspace = true

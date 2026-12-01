@@ -443,6 +443,7 @@ dependencies = [
  "gts-artifact",
  "gts-capability",
  "gts-evidence",
+ "gts-identity",
  "gts-model",
  "gts-nexus",
  "gts-proof",
@@ -505,6 +506,7 @@ version = "0.1.0"
 dependencies = [
  "glob",
  "gts-artifact",
+ "gts-identity",
  "gts-model",
  "gts-workflow",
  "libc",
@@ -546,6 +548,7 @@ name = "gts-model"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "gts-identity",
  "serde",
  "serde_json",
  "sha2",
@@ -606,10 +609,12 @@ dependencies = [
  "gts-app",
  "gts-artifact",
  "gts-evidence",
+ "gts-identity",
  "gts-model",
  "gts-nexus",
  "gts-proof",
  "gts-store",
+ "gts-workflow",
  "libc",
  "serde",
  "serde_json",

@@ -961,23 +961,61 @@ pub fn assess_with_tree(
                 report,
                 report_sha256,
                 tree_sha256,
-                ..
+                attestation,
             } => {
-                if *verdict == Verdict::Fail {
-                    fragile_nodes.insert(node.clone());
+                let verdict_text = match verdict {
+                    Verdict::Pass => "pass",
+                    Verdict::Fail => "fail",
+                };
+                let mut valid_attestation = false;
+                let mut reviewer = event.actor.session.clone();
+                match attestation {
+                    Some(attestation) => {
+                        let verified = gts_identity::verify_review(attestation).and_then(|()| {
+                            attestation.claim.validate_for(
+                                node,
+                                *round,
+                                verdict_text,
+                                report_sha256,
+                                tree_sha256,
+                            )
+                        });
+                        match verified {
+                            Ok(()) => {
+                                valid_attestation = true;
+                                reviewer = attestation.claim.principal.clone();
+                            }
+                            Err(error) => failures.push(rule(
+                                "R8",
+                                format!("{node} review attestation invalid: {error}"),
+                            )),
+                        }
+                    }
+                    None if graph.run.profile == gts_model::Profile::Strict => {
+                        failures.push(rule(
+                            "R8",
+                            format!("{node} strict review must carry a principal attestation"),
+                        ));
+                    }
+                    None => {}
                 }
-                reviews.insert(node.clone(), (verdict, report, report_sha256, tree_sha256));
-                if *tree_sha256 == tree.tree_sha256 {
+                if attestation.is_some() && !valid_attestation {
+                    // An invalid attestation never counts toward quorum.
+                } else if *tree_sha256 == tree.tree_sha256 {
                     let key = (node.clone(), *round);
                     if *verdict == Verdict::Pass {
-                        current_review_passes.entry(key).or_default().insert(
-                            event.actor.session.clone(),
-                            (report.clone(), report_sha256.clone()),
-                        );
+                        current_review_passes
+                            .entry(key)
+                            .or_default()
+                            .insert(reviewer, (report.clone(), report_sha256.clone()));
                     } else {
                         current_review_fails.insert(key);
                     }
                 }
+                if *verdict == Verdict::Fail {
+                    fragile_nodes.insert(node.clone());
+                }
+                reviews.insert(node.clone(), (verdict, report, report_sha256, tree_sha256));
             }
             EventBody::SemanticReviewed {
                 provider,

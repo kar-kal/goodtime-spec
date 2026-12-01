@@ -287,6 +287,8 @@ pub enum EventBody {
         report: String,
         report_sha256: String,
         tree_sha256: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attestation: Option<gts_identity::ReviewAttestation>,
     },
     Observation(ObservationData),
     RedObservation(ObservationData),
