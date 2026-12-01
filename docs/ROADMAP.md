@@ -172,7 +172,7 @@ descendant cleanup.
 Status: passed at the execution-plane level. CLI remote-worker configuration and
 networked control transport move to later gates.
 
-## Gate 11 — Durable operations (in progress)
+## Gate 11 — Durable operations (passed)
 
 - Make the worker journal crash-consistent (fsync/rename, started/expired
   cleanup, retention policy). (Implemented: atomic file and directory syncs,
@@ -185,10 +185,15 @@ networked control transport move to later gates.
 - Add worker/journal/doctor observability and audit export. (Implemented:
   `RunnerHealthReport` in doctor, read-only journal status via `gts journal`,
   and structured `gts audit --output`.)
-- Add power-loss and process-group fault evidence where feasible.
+- Add power-loss and process-group fault evidence where feasible. (Implemented:
+  journal fsync fault matrix plus existing store crash/I/O-fault matrices;
+  process-group cleanup tests. True device power loss remains a revisit trigger.)
 
 Exit evidence: crash/restart matrices, bounded journal retention, remote bundle
 destination, and operator-visible worker state.
+
+Status: passed at the process-crash and fsync-boundary level. Hardware power-loss
+evidence is explicitly out of scope for this gate and remains a revisit trigger.
 
 ## Gate 12 — Trust and scale
 
