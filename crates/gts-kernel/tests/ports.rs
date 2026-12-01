@@ -1,7 +1,8 @@
 use gts_artifact::{ArtifactError, ArtifactInventory};
 use gts_evidence::{CheckReport, CommandOutput, EvidenceError, TreeSnapshot};
 use gts_kernel::{
-    App, ArtifactPort, Clock, EvidencePort, NewTest, StorePort, TestRunner, TreePort, WorkspacePort,
+    App, ArtifactPort, BundleDestinationPort, Clock, EvidencePort, NewTest, StorePort, TestRunner,
+    TreePort, WorkspacePort,
 };
 use gts_model::{
     ActorIdentity, ActorRole, EventLog, EvidenceScope, ObservationData, Profile, RunGraph, RunKind,
@@ -520,4 +521,54 @@ fn evidence_port_controls_assessment_and_artifact_checks() {
             .evidence_excluded("reviews/N-001.md", &EvidenceScope::default())
             .unwrap()
     );
+}
+
+#[derive(Default)]
+struct RecordingDestination {
+    directories: Mutex<Vec<String>>,
+    archives: Mutex<Vec<String>>,
+}
+
+impl BundleDestinationPort for RecordingDestination {
+    fn write_directory(
+        &self,
+        dest: &Path,
+        entries: &[gts_verify::archive::BundleEntry],
+    ) -> Result<(), gts_kernel::AppError> {
+        self.directories
+            .lock()
+            .unwrap()
+            .push(format!("{}:{}", dest.display(), entries.len()));
+        Ok(())
+    }
+
+    fn write_archive(
+        &self,
+        dest: &Path,
+        entries: &[gts_verify::archive::BundleEntry],
+    ) -> Result<u64, gts_kernel::AppError> {
+        self.archives
+            .lock()
+            .unwrap()
+            .push(format!("{}:{}", dest.display(), entries.len()));
+        Ok(123)
+    }
+}
+
+#[test]
+fn bundle_destination_port_controls_directory_and_archive_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let destination = Arc::new(RecordingDestination::default());
+    let app = App::open(dir.path()).with_bundle_destination(destination.clone());
+    app.init("ports", RunKind::Docs, Profile::Standard).unwrap();
+    let directory = dir.path().join("proof");
+    let report = app.export_bundle(&directory).unwrap();
+    assert_eq!(report.files, 0);
+    assert_eq!(destination.directories.lock().unwrap().len(), 1);
+    assert!(destination.archives.lock().unwrap().is_empty());
+
+    let archive = dir.path().join("proof.tar.gz");
+    let report = app.export_bundle_compressed(&archive).unwrap();
+    assert_eq!(report.archive_bytes, Some(123));
+    assert_eq!(destination.archives.lock().unwrap().len(), 1);
 }

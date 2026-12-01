@@ -10,63 +10,12 @@ impl App {
         } else {
             self.root.join(output)
         };
-        if dest.exists() {
-            let empty = dest
-                .read_dir()
-                .map_err(|error| AppError::Io(error.to_string()))?
-                .next()
-                .is_none();
-            if !empty {
-                return Err(reject(format!(
-                    "bundle destination is not empty: {}",
-                    dest.display()
-                )));
-            }
-        }
-        std::fs::create_dir_all(&dest).map_err(|error| AppError::Io(error.to_string()))?;
         let snapshot = self.snapshot()?;
         let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let run_text = self.store.read_run()?;
         let events_text = self.store.read_events()?;
         let (entries, manifest) = self.bundle_entries(&snapshot, &tree, &run_text, &events_text)?;
-        for entry in &entries {
-            let target = safe_join(&dest, &entry.path)?;
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent).map_err(|error| AppError::Io(error.to_string()))?;
-            }
-            match &entry.source {
-                bundle_archive::BundleEntrySource::Bytes(bytes) => {
-                    std::fs::write(target, bytes)
-                        .map_err(|error| AppError::Io(format!("{}: {error}", entry.path)))?;
-                }
-                bundle_archive::BundleEntrySource::File(source) => {
-                    let mut source = open_regular_file_nofollow(source)
-                        .map_err(|error| AppError::Io(format!("{}: {error}", entry.path)))?;
-                    let mut target = std::fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(target)
-                        .map_err(|error| AppError::Io(format!("{}: {error}", entry.path)))?;
-                    std::io::copy(&mut source, &mut target)
-                        .map_err(|error| AppError::Io(format!("{}: {error}", entry.path)))?;
-                    target
-                        .sync_all()
-                        .map_err(|error| AppError::Io(format!("{}: {error}", entry.path)))?;
-                }
-                bundle_archive::BundleEntrySource::VerifiedFile(source, expected) => {
-                    bundle_archive::copy_verified_file(source, expected, &target)
-                        .map_err(|error| AppError::Io(format!("{}: {error}", entry.path)))?;
-                }
-                bundle_archive::BundleEntrySource::Reader(reader) => {
-                    bundle_archive::copy_reader(reader, &target)
-                        .map_err(|error| AppError::Io(format!("{}: {error}", entry.path)))?;
-                }
-                bundle_archive::BundleEntrySource::VerifiedReader(reader, expected) => {
-                    bundle_archive::copy_verified_reader(reader, expected, &target)
-                        .map_err(|error| AppError::Io(format!("{}: {error}", entry.path)))?;
-                }
-            }
-        }
+        self.bundle_destination.write_directory(&dest, &entries)?;
         Ok(BundleExportReport {
             path: dest.display().to_string(),
             files: manifest.files.len(),
@@ -83,19 +32,12 @@ impl App {
         } else {
             self.root.join(output)
         };
-        if std::fs::symlink_metadata(&dest).is_ok() {
-            return Err(reject(format!(
-                "bundle destination already exists: {}",
-                dest.display()
-            )));
-        }
         let snapshot = self.snapshot()?;
         let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let run_text = self.store.read_run()?;
         let events_text = self.store.read_events()?;
         let (entries, manifest) = self.bundle_entries(&snapshot, &tree, &run_text, &events_text)?;
-        let archive_bytes =
-            bundle_archive::write_archive(&dest, &entries, false).map_err(AppError::Io)?;
+        let archive_bytes = self.bundle_destination.write_archive(&dest, &entries)?;
         Ok(BundleExportReport {
             path: dest.display().to_string(),
             files: manifest.files.len(),

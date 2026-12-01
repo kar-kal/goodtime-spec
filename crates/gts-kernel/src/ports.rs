@@ -4,6 +4,7 @@ use gts_artifact::{ArtifactError, ArtifactInventory, ArtifactStore};
 use gts_evidence::{CheckReport, CommandOutput, EvidenceError, TreeSnapshot};
 use gts_model::{EventLog, EvidenceScope, ObservationData, RunGraph};
 use gts_store::{ArtifactGcReceipt, ArtifactGcRequest, Snapshot, Store, StoreError};
+use gts_verify::archive::{self as bundle_archive, BundleEntry, BundleEntrySource};
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -305,6 +306,89 @@ impl WorkspacePort for LocalWorkspace {
             .map_err(|error| crate::AppError::Io(error.to_string()))?;
         Ok((Box::new(file), metadata.len()))
     }
+}
+
+pub trait BundleDestinationPort: Send + Sync {
+    fn write_directory(&self, dest: &Path, entries: &[BundleEntry]) -> Result<(), crate::AppError>;
+
+    fn write_archive(&self, dest: &Path, entries: &[BundleEntry]) -> Result<u64, crate::AppError>;
+}
+
+pub struct LocalBundleDestination;
+
+impl BundleDestinationPort for LocalBundleDestination {
+    fn write_directory(&self, dest: &Path, entries: &[BundleEntry]) -> Result<(), crate::AppError> {
+        if dest.exists() {
+            let empty = dest
+                .read_dir()
+                .map_err(|error| crate::AppError::Io(error.to_string()))?
+                .next()
+                .is_none();
+            if !empty {
+                return Err(crate::reject(format!(
+                    "bundle destination is not empty: {}",
+                    dest.display()
+                )));
+            }
+        }
+        std::fs::create_dir_all(dest).map_err(|error| crate::AppError::Io(error.to_string()))?;
+        for entry in entries {
+            let target = safe_join(dest, &entry.path)?;
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|error| crate::AppError::Io(error.to_string()))?;
+            }
+            match &entry.source {
+                BundleEntrySource::Bytes(bytes) => {
+                    std::fs::write(target, bytes)
+                        .map_err(|error| crate::AppError::Io(format!("{}: {error}", entry.path)))?;
+                }
+                BundleEntrySource::File(source) => {
+                    let mut source = crate::bundle::open_regular_file_nofollow(source)
+                        .map_err(|error| crate::AppError::Io(format!("{}: {error}", entry.path)))?;
+                    let mut target = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(target)
+                        .map_err(|error| crate::AppError::Io(format!("{}: {error}", entry.path)))?;
+                    std::io::copy(&mut source, &mut target)
+                        .map_err(|error| crate::AppError::Io(format!("{}: {error}", entry.path)))?;
+                    target
+                        .sync_all()
+                        .map_err(|error| crate::AppError::Io(format!("{}: {error}", entry.path)))?;
+                }
+                BundleEntrySource::VerifiedFile(source, expected) => {
+                    bundle_archive::copy_verified_file(source, expected, &target)
+                        .map_err(|error| crate::AppError::Io(format!("{}: {error}", entry.path)))?;
+                }
+                BundleEntrySource::Reader(reader) => {
+                    bundle_archive::copy_reader(reader, &target)
+                        .map_err(|error| crate::AppError::Io(format!("{}: {error}", entry.path)))?;
+                }
+                BundleEntrySource::VerifiedReader(reader, expected) => {
+                    bundle_archive::copy_verified_reader(reader, expected, &target)
+                        .map_err(|error| crate::AppError::Io(format!("{}: {error}", entry.path)))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn write_archive(&self, dest: &Path, entries: &[BundleEntry]) -> Result<u64, crate::AppError> {
+        bundle_archive::write_archive(dest, entries, false).map_err(crate::AppError::Io)
+    }
+}
+
+fn safe_join(root: &Path, relative: &str) -> Result<PathBuf, crate::AppError> {
+    let path = Path::new(relative);
+    if path.is_absolute()
+        || path
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
+        return Err(crate::reject(format!("unsafe bundle path: {relative}")));
+    }
+    Ok(root.join(path))
 }
 
 pub trait Clock: Send + Sync {

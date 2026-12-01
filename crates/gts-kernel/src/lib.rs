@@ -10,9 +10,9 @@ pub use gts_identity::{ReviewAttestation, WorkLease, WorkLeaseExecution, WorkLea
 pub use gts_verify::BundleVerification;
 pub use lease::WorkLeaseRequest;
 pub use ports::{
-    ArtifactPort, CheckFn, Clock, EvidencePort, FileStore, LocalArtifacts, LocalEvidence,
-    LocalTestRunner, LocalTree, LocalWorkspace, ReferenceFn, StorePort, SystemClock, TestRunner,
-    TreePort, WorkspacePort,
+    ArtifactPort, BundleDestinationPort, CheckFn, Clock, EvidencePort, FileStore, LocalArtifacts,
+    LocalBundleDestination, LocalEvidence, LocalTestRunner, LocalTree, LocalWorkspace, ReferenceFn,
+    StorePort, SystemClock, TestRunner, TreePort, WorkspacePort,
 };
 mod effect;
 mod evidence;
@@ -371,6 +371,7 @@ pub struct App {
     artifacts: Arc<dyn ArtifactPort>,
     evidence: Arc<dyn EvidencePort>,
     workspace: Arc<dyn WorkspacePort>,
+    bundle_destination: Arc<dyn BundleDestinationPort>,
 }
 
 impl App {
@@ -388,6 +389,7 @@ impl App {
             artifacts,
             evidence: Arc::new(LocalEvidence),
             workspace: Arc::new(LocalWorkspace),
+            bundle_destination: Arc::new(LocalBundleDestination),
         }
     }
 
@@ -426,6 +428,14 @@ impl App {
         self
     }
 
+    pub fn with_bundle_destination(
+        mut self,
+        bundle_destination: Arc<dyn BundleDestinationPort>,
+    ) -> Self {
+        self.bundle_destination = bundle_destination;
+        self
+    }
+
     pub fn open_with_durable_grants(root: impl Into<PathBuf>) -> Result<Self, AppError> {
         let root = root.into();
         let registry =
@@ -442,6 +452,7 @@ impl App {
             artifacts,
             evidence: Arc::new(LocalEvidence),
             workspace: Arc::new(LocalWorkspace),
+            bundle_destination: Arc::new(LocalBundleDestination),
         })
     }
 
@@ -804,18 +815,6 @@ fn slug(name: &str) -> String {
     } else {
         words.join("-")
     }
-}
-
-fn safe_join(root: &Path, relative: &str) -> Result<PathBuf, AppError> {
-    let path = Path::new(relative);
-    if path.is_absolute()
-        || path
-            .components()
-            .any(|component| matches!(component, std::path::Component::ParentDir))
-    {
-        return Err(reject(format!("unsafe bundle path: {relative}")));
-    }
-    Ok(root.join(path))
 }
 
 fn reject(message: impl Into<String>) -> AppError {
