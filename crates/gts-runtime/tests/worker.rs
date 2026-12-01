@@ -1,0 +1,52 @@
+use gts_kernel::TestRunner;
+use gts_model::{Profile, Run, RunGraph, RunKind, RunnerKind, TestDecl};
+use gts_runtime::worker::RemoteTestRunner;
+
+fn graph() -> RunGraph {
+    let mut graph = RunGraph::new(Run {
+        id: "001-worker".into(),
+        name: "worker".into(),
+        kind: RunKind::Code,
+        profile: Profile::Standard,
+        workspace: ".".into(),
+        created: gts_model::now(),
+    });
+    graph.tests.push(TestDecl {
+        id: "TEST-001".into(),
+        text: "remote observation".into(),
+        node: None,
+        verifies: Vec::new(),
+        scenarios: Vec::new(),
+        runner: RunnerKind::Custom,
+        file: None,
+        selector: None,
+        external: false,
+        custom_argv: vec!["sh".into(), "-c".into(), "printf worker-ok".into()],
+        timeout_secs: 5,
+    });
+    graph
+}
+
+#[test]
+fn remote_worker_returns_a_typed_observation() {
+    let dir = tempfile::tempdir().unwrap();
+    let runner = RemoteTestRunner::new(vec![env!("CARGO_BIN_EXE_gts-worker").into()]);
+    let observation = runner.run_test(dir.path(), &graph(), "TEST-001").unwrap();
+    assert_eq!(observation.test, "TEST-001");
+    assert_eq!(observation.exit_code, 0);
+    assert_eq!(observation.argv, ["sh", "-c", "printf worker-ok"]);
+    assert_eq!(
+        observation.output_sha256,
+        gts_model::sha256_hex(b"worker-ok")
+    );
+}
+
+#[test]
+fn remote_worker_errors_are_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let runner = RemoteTestRunner::new(vec![env!("CARGO_BIN_EXE_gts-worker").into()]);
+    let error = runner
+        .run_test(dir.path(), &graph(), "TEST-999")
+        .unwrap_err();
+    assert!(error.to_string().contains("unknown test"), "{error}");
+}

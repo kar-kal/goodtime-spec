@@ -9,6 +9,10 @@ license.workspace = true
 name = "gts_runtime"
 path = "src/lib.rs"
 
+[[bin]]
+name = "gts-worker"
+path = "src/bin/gts-worker.rs"
+
 [dependencies]
 clap.workspace = true
 gts-app = { path = "../gts-app" }
@@ -20,3 +24,6 @@ gts-model = { path = "../gts-model" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

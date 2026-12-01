@@ -16,6 +16,8 @@ struct Cli {
     json: bool,
     #[arg(long, global = true)]
     operation_id: Option<String>,
+    #[arg(long = "worker-command", global = true)]
+    worker_command: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -762,7 +764,12 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
     if matches!(cli.command, Command::PluginHost) {
         return run_plugin_host(&cli.root);
     }
-    let app = App::open_with_durable_grants(&cli.root).map_err(map_app)?;
+    let mut app = App::open_with_durable_grants(&cli.root).map_err(map_app)?;
+    if let Some(worker) = &cli.worker_command {
+        app = app.with_test_runner(std::sync::Arc::new(crate::worker::RemoteTestRunner::new(
+            vec![worker.display().to_string()],
+        )));
+    }
     app.set_operation_id(cli.operation_id.clone());
     match &cli.command {
         Command::Init {

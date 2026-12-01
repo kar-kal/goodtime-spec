@@ -88,6 +88,7 @@ tests are the current evidence for the affected claims.
 | Bundle state comes from store reads, not store paths | `bundle_export_reads_workspace_and_artifacts_through_ports` now uses MemoryStore | PASS |
 | Bundle entries stream from workspace and artifact ports with hash verification | `streamed_entries_preserve_bytes_and_verified_hashes`; `bundle_export_reads_workspace_and_artifacts_through_ports` | PASS |
 | Bundle output is delegated to a destination port | `bundle_destination_port_controls_directory_and_archive_output`; local bundle verification | PASS |
+| Observations can execute in a separate worker process | `remote_worker_returns_a_typed_observation`; `remote_worker_errors_are_reported` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.

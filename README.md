@@ -29,6 +29,7 @@ The runtime implements `Code`, `Docs`, `Research`, and `Operation` vertical slic
 cargo install --path crates/gts-cli
 cargo install --path crates/gts-verify
 cargo install --path crates/gts-identity
+cargo install --path crates/gts-runtime
 ln -sfn "$PWD/skills/goodtime-spec" ~/.agents/skills/goodtime-spec
 ```
 
