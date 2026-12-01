@@ -1,0 +1,307 @@
+//! Standalone verification plane. No store, no workflow runtime, no live workspace.
+
+use gts_artifact::ArtifactStore;
+use gts_evidence::RuleVerdict;
+use gts_evidence::{CheckReport, assess};
+use gts_proof::BundleManifest;
+use serde::Serialize;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_SIGNATURE_BYTES: u64 = 64 * 1024;
+const MAX_STATE_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_KEY_BYTES: u64 = 1024 * 1024;
+
+#[derive(Debug, thiserror::Error)]
+pub enum VerifyError {
+    #[error("{0}")]
+    Io(String),
+    #[error("{0}")]
+    Invalid(String),
+    #[error("{0}")]
+    Json(#[from] serde_json::Error),
+    #[error("{0}")]
+    Store(#[from] gts_store::StoreError),
+    #[error("{0}")]
+    Nexus(#[from] gts_nexus::NexusError),
+    #[error("{0}")]
+    Evidence(#[from] gts_evidence::EvidenceError),
+    #[error("{0}")]
+    Proof(#[from] gts_model::ModelError),
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BundleVerification {
+    pub ok: bool,
+    pub manifest_ok: bool,
+    pub delivery_ok: bool,
+    pub signature_ok: Option<bool>,
+    pub run_id: Option<String>,
+    pub graph_sha256: Option<String>,
+    pub events_sha256: Option<String>,
+    pub artifacts: Vec<String>,
+    pub merkle_root: String,
+    pub event_head: Option<String>,
+    pub problems: Vec<String>,
+    pub assessment: CheckReport,
+}
+
+pub struct Verifier {
+    root: PathBuf,
+}
+
+impl Verifier {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    pub fn verify(
+        &self,
+        bundle: &Path,
+        public_key: Option<&Path>,
+    ) -> Result<BundleVerification, VerifyError> {
+        let bundle = resolve(&self.root, bundle);
+        if bundle.is_file() {
+            return Err(VerifyError::Invalid(
+                "gts-verify accepts directory bundles only; archive compatibility is retired"
+                    .into(),
+            ));
+        }
+        let public_key = public_key.map(|path| resolve(&self.root, path));
+        let manifest_bytes = read_regular_file(&bundle.join("manifest.json"), MAX_MANIFEST_BYTES)?;
+        self.verify_internal(&bundle, public_key.as_deref(), &manifest_bytes)
+    }
+
+    fn verify_internal(
+        &self,
+        bundle: &Path,
+        public_key: Option<&Path>,
+        manifest_bytes: &[u8],
+    ) -> Result<BundleVerification, VerifyError> {
+        let manifest: BundleManifest = serde_json::from_slice(manifest_bytes)?;
+        let mut problems = Vec::new();
+        if manifest.schema != gts_proof::SNAPSHOT_SCHEMA {
+            problems.push("unsupported bundle schema".into());
+        }
+        if manifest.projection_version != gts_proof::PROJECTION_VERSION {
+            problems.push("unsupported projection version".into());
+        }
+
+        let signature_path = bundle.join(gts_proof::BUNDLE_SIGNATURE_FILE);
+        let signature_present = std::fs::symlink_metadata(&signature_path).is_ok();
+        let mut signature_ok = if signature_present || public_key.is_some() {
+            Some(false)
+        } else {
+            None
+        };
+        if signature_present {
+            match public_key {
+                None => problems.push("bundle is signed but no public key was supplied".into()),
+                Some(key) => {
+                    let result: Result<(), VerifyError> = (|| {
+                        if key_inside_bundle(bundle, key) {
+                            return Err(VerifyError::Invalid(
+                                "public key must be outside the bundle".into(),
+                            ));
+                        }
+                        let key_bytes = read_regular_file(key, MAX_KEY_BYTES)?;
+                        let key_text = std::str::from_utf8(&key_bytes)
+                            .map_err(|error| VerifyError::Invalid(error.to_string()))?;
+                        let verifying = gts_proof::verifying_key_from_pem(key_text)
+                            .map_err(VerifyError::Invalid)?;
+                        let sidecar = read_regular_file(&signature_path, MAX_SIGNATURE_BYTES)?;
+                        let signature: gts_proof::BundleSignature =
+                            serde_json::from_slice(&sidecar)?;
+                        signature
+                            .verify_strict(&verifying, &manifest)
+                            .map_err(VerifyError::Invalid)
+                    })();
+                    match result {
+                        Ok(()) => signature_ok = Some(true),
+                        Err(error) => {
+                            signature_ok = Some(false);
+                            problems.push(format!("bundle signature invalid: {error}"));
+                        }
+                    }
+                }
+            }
+        } else if public_key.is_some() {
+            problems.push("bundle is unsigned but a public key was supplied".into());
+        }
+
+        let run_text = read_text(&bundle.join("state/run.nexus"), MAX_STATE_BYTES)?;
+        let events_text = read_text(&bundle.join("state/events.ndjson"), MAX_STATE_BYTES)?;
+        if gts_proof::sha256_text(&run_text) != manifest.graph_sha256 {
+            problems.push("run.nexus hash mismatch".into());
+        }
+        if gts_proof::sha256_text(&events_text) != manifest.events_sha256 {
+            problems.push("events.ndjson hash mismatch".into());
+        }
+        let graph = gts_nexus::parse(&run_text)?;
+        if manifest.run_id != graph.run.id {
+            problems.push("manifest run id does not match run graph".into());
+        }
+        let events = gts_store::parse_events(&events_text, &graph.run.id)?;
+        if let Err(error) = events.validate(&graph.run.id) {
+            problems.push(format!("event chain invalid: {error}"));
+        }
+        if gts_proof::event_head(&events) != manifest.event_head {
+            problems.push("event head mismatch".into());
+        }
+
+        let workspace = bundle.join("workspace");
+        let tree = gts_evidence::capture_tree_scoped(&workspace, &graph.scope)?;
+        if tree.files != manifest.files {
+            problems.push("workspace file set mismatch".into());
+        }
+        if tree.tree_sha256 != manifest.tree_sha256 {
+            problems.push("tree digest mismatch".into());
+        }
+        if gts_proof::merkle_root(&tree.files) != manifest.merkle_root {
+            problems.push("Merkle root mismatch".into());
+        }
+
+        let store = ArtifactStore::new(&workspace);
+        for hash in &manifest.artifacts {
+            let path = store.path(hash);
+            let metadata = match std::fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(error) => {
+                    problems.push(format!("missing artifact {hash}: {error}"));
+                    continue;
+                }
+            };
+            if metadata.file_type().is_symlink() || !metadata.is_file() {
+                problems.push(format!("artifact {hash} is not a regular file"));
+                continue;
+            }
+            match store.get(hash) {
+                Ok(Some(_)) => {}
+                Ok(None) => problems.push(format!("missing artifact {hash}")),
+                Err(error) => problems.push(format!("corrupt artifact {hash}: {error}")),
+            }
+        }
+
+        let manifest_ok = problems.is_empty();
+        let assessment = if manifest_ok {
+            assess(&graph, &events, &workspace)?
+        } else {
+            failed_assessment("bundle manifest or artifact verification failed".into())
+        };
+        let ok = manifest_ok && assessment.ok;
+        Ok(BundleVerification {
+            ok,
+            manifest_ok,
+            delivery_ok: assessment.ok,
+            signature_ok,
+            run_id: Some(manifest.run_id.clone()),
+            graph_sha256: Some(manifest.graph_sha256),
+            events_sha256: Some(manifest.events_sha256),
+            artifacts: manifest.artifacts,
+            merkle_root: manifest.merkle_root,
+            event_head: manifest.event_head,
+            problems,
+            assessment,
+        })
+    }
+}
+
+pub fn verify_bundle(
+    root: impl Into<PathBuf>,
+    bundle: &Path,
+    public_key: Option<&Path>,
+) -> Result<BundleVerification, VerifyError> {
+    Verifier::new(root).verify(bundle, public_key)
+}
+
+fn failed_assessment(message: String) -> CheckReport {
+    CheckReport {
+        projection_version: gts_model::PROJECTION_VERSION.into(),
+        ok: false,
+        run_status: "invalid".into(),
+        tree_sha256: String::new(),
+        nodes: Default::default(),
+        tests: Vec::new(),
+        semantics: Vec::new(),
+        failures: vec![RuleVerdict {
+            rule: "BUNDLE".into(),
+            ok: false,
+            detail: message,
+        }],
+        warnings: Vec::new(),
+    }
+}
+
+fn resolve(root: &Path, path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        root.join(path)
+    }
+}
+
+fn read_text(path: &Path, limit: u64) -> Result<String, VerifyError> {
+    let bytes = read_regular_file(path, limit)?;
+    String::from_utf8(bytes).map_err(|error| VerifyError::Invalid(error.to_string()))
+}
+
+fn read_regular_file(path: &Path, limit: u64) -> Result<Vec<u8>, VerifyError> {
+    let file = open_regular_file_nofollow(path)?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| VerifyError::Io(error.to_string()))?;
+    if metadata.len() > limit {
+        return Err(VerifyError::Invalid(format!(
+            "{} exceeds {limit} bytes",
+            path.display()
+        )));
+    }
+    let mut file = file;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)
+        .map_err(|error| VerifyError::Io(error.to_string()))?;
+    if bytes.len() as u64 > limit {
+        return Err(VerifyError::Invalid(format!(
+            "{} exceeds {limit} bytes",
+            path.display()
+        )));
+    }
+    Ok(bytes)
+}
+
+fn open_regular_file_nofollow(path: &Path) -> Result<std::fs::File, VerifyError> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options
+        .open(path)
+        .map_err(|error| VerifyError::Io(format!("{}: {error}", path.display())))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| VerifyError::Io(error.to_string()))?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(VerifyError::Invalid(format!(
+            "{} is not a regular file",
+            path.display()
+        )));
+    }
+    Ok(file)
+}
+
+fn key_inside_bundle(bundle: &Path, key: &Path) -> bool {
+    match (std::fs::canonicalize(bundle), std::fs::canonicalize(key)) {
+        (Ok(bundle), Ok(key)) => key.starts_with(bundle),
+        _ => false,
+    }
+}

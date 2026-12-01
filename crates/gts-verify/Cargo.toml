@@ -1,0 +1,33 @@
+[package]
+name = "gts-verify"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "gts_verify"
+path = "src/lib.rs"
+
+[[bin]]
+name = "gts-verify"
+path = "src/bin/gts-verify.rs"
+
+[dependencies]
+clap.workspace = true
+gts-artifact = { path = "../gts-artifact" }
+gts-evidence = { path = "../gts-evidence" }
+gts-model = { path = "../gts-model" }
+gts-nexus = { path = "../gts-nexus" }
+gts-proof = { path = "../gts-proof" }
+gts-store = { path = "../gts-store" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+gts-app = { path = "../gts-app" }
+tempfile.workspace = true

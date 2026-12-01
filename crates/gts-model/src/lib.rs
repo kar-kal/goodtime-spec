@@ -7,8 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 pub const RUN_SCHEMA: &str = "goodtime-spec/run/v1";
-pub const EVENT_SCHEMA_V1: &str = "goodtime-spec/events/v1";
-pub const EVENT_SCHEMA_V2: &str = "goodtime-spec/events/v2";
 pub const EVENT_SCHEMA: &str = "goodtime-spec/events/v3";
 pub const PROJECTION_VERSION: &str = "1";
 pub const DEFAULT_TEST_TIMEOUT_SECS: u64 = 600;
@@ -486,7 +484,7 @@ impl EventLog {
     ) -> Result<Event> {
         if self.schema != EVENT_SCHEMA {
             return Err(ModelError::Invalid(format!(
-                "cannot append to legacy event schema {}; run gts migrate",
+                "cannot append to unsupported event schema {}",
                 self.schema
             )));
         }
@@ -512,12 +510,9 @@ impl EventLog {
     }
 
     pub fn validate(&self, run_id: &str) -> Result<()> {
-        if self.schema != EVENT_SCHEMA
-            && self.schema != EVENT_SCHEMA_V1
-            && self.schema != EVENT_SCHEMA_V2
-        {
+        if self.schema != EVENT_SCHEMA {
             return Err(ModelError::Invalid(format!(
-                "event schema must be {EVENT_SCHEMA}, {EVENT_SCHEMA_V2}, or {EVENT_SCHEMA_V1}"
+                "event schema must be {EVENT_SCHEMA}"
             )));
         }
         if self.run_id != run_id {
@@ -525,7 +520,6 @@ impl EventLog {
                 "event run id must be {run_id}"
             )));
         }
-        let legacy = self.schema != EVENT_SCHEMA;
         let mut prev = "";
         for (index, event) in self.events.iter().enumerate() {
             let expected_seq = index as u64 + 1;
@@ -537,12 +531,7 @@ impl EventLog {
                 )));
             }
             event.actor.validate()?;
-            let computed = if legacy {
-                event.compute_hash_v2(prev)
-            } else {
-                event.compute_hash(prev, &self.run_id)
-            };
-            if event.hash != computed {
+            if event.hash != event.compute_hash(prev, &self.run_id) {
                 return Err(ModelError::Invalid(format!(
                     "event {} hash chain is broken",
                     event.seq
@@ -550,23 +539,6 @@ impl EventLog {
             }
             prev = &event.hash;
         }
-        Ok(())
-    }
-
-    pub fn rehash(&mut self, run_id: &str) -> Result<()> {
-        if self.run_id != run_id {
-            return Err(ModelError::Invalid(format!(
-                "event run id must be {run_id}"
-            )));
-        }
-        self.validate(run_id)?;
-        let mut prev = String::new();
-        for event in &mut self.events {
-            let hash = event.compute_hash(&prev, run_id);
-            event.hash = hash.clone();
-            prev = hash;
-        }
-        self.schema = EVENT_SCHEMA.into();
         Ok(())
     }
 }
@@ -585,28 +557,6 @@ impl Event {
         }
         let chain = Chain {
             run_id,
-            prev,
-            seq: self.seq,
-            at: &self.at,
-            actor: &self.actor,
-            body: &self.body,
-            operation_id: &self.operation_id,
-        };
-        let bytes = serde_json::to_vec(&chain).expect("event serialization cannot fail");
-        format!("{:x}", Sha256::digest(bytes))
-    }
-
-    fn compute_hash_v2(&self, prev: &str) -> String {
-        #[derive(Serialize)]
-        struct Chain<'a> {
-            prev: &'a str,
-            seq: u64,
-            at: &'a str,
-            actor: &'a ActorIdentity,
-            body: &'a EventBody,
-            operation_id: &'a Option<String>,
-        }
-        let chain = Chain {
             prev,
             seq: self.seq,
             at: &self.at,

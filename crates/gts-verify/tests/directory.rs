@@ -1,0 +1,114 @@
+use gts_app::App;
+use gts_model::{ActorIdentity, ActorRole, DeliveryDefinition, Profile, RunKind, Verdict};
+use std::fs;
+use std::process::Command;
+
+fn actor(role: ActorRole, session: &str) -> ActorIdentity {
+    ActorIdentity {
+        role,
+        session: session.into(),
+    }
+}
+
+fn delivered(root: &std::path::Path) -> App {
+    let app = App::open(root);
+    let meta = actor(ActorRole::Meta, "meta-1");
+    let object = actor(ActorRole::Object, "object-1");
+    let review = actor(ActorRole::Review, "review-1");
+    let operator = actor(ActorRole::Operator, "operator-1");
+    app.init("guide", RunKind::Docs, Profile::Standard).unwrap();
+    app.add_requirement(&meta, "The guide SHALL exist", "P1")
+        .unwrap();
+    app.clarify_requirement(&meta, "FR-001", "What?", "A guide")
+        .unwrap();
+    app.add_scenario(&meta, "FR-001", "nothing", "delivered", "guide exists")
+        .unwrap();
+    app.add_node(
+        &meta,
+        "Write guide",
+        vec!["FR-001".into()],
+        Some("GUIDE.md".into()),
+        vec![],
+    )
+    .unwrap();
+    fs::write(root.join("GUIDE.md"), "# Guide\n").unwrap();
+    app.start(&object, "N-001").unwrap();
+    app.produce(&object, "N-001").unwrap();
+    fs::create_dir_all(root.join("reviews")).unwrap();
+    fs::write(root.join("reviews/N-001.md"), "PASS\n").unwrap();
+    app.review(&review, "N-001", Verdict::Pass, "reviews/N-001.md")
+        .unwrap();
+    app.semantic_exempt(&review, vec!["FR-001".into()], "docs-only", "docs-owner")
+        .unwrap();
+    app.set_delivery(
+        &meta,
+        DeliveryDefinition {
+            final_artifacts: vec!["GUIDE.md".into()],
+            global_acceptance: vec!["reviewed".into()],
+            ..DeliveryDefinition::default()
+        },
+    )
+    .unwrap();
+    app.deliver(&operator).unwrap();
+    app
+}
+
+#[test]
+fn directory_bundle_verifies_without_runtime_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let app = delivered(root);
+    let output = dir.path().join("proof");
+    app.export_bundle(&output).unwrap();
+
+    fs::remove_dir_all(root.join(".goodtime")).unwrap();
+    fs::remove_file(root.join("GUIDE.md")).unwrap();
+    fs::remove_dir_all(root.join("reviews")).unwrap();
+
+    let report = gts_verify::Verifier::new(root)
+        .verify(&output, None)
+        .unwrap();
+    assert!(report.ok, "{report:?}");
+    assert!(report.manifest_ok);
+    assert!(report.delivery_ok);
+}
+
+#[test]
+fn tampered_workspace_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let app = delivered(root);
+    let output = dir.path().join("proof");
+    app.export_bundle(&output).unwrap();
+    fs::write(output.join("workspace/GUIDE.md"), "tampered").unwrap();
+
+    let report = gts_verify::Verifier::new(root)
+        .verify(&output, None)
+        .unwrap();
+    assert!(!report.ok);
+    assert!(!report.manifest_ok);
+}
+
+#[test]
+fn standalone_binary_verifies_and_reports_exit_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let app = delivered(root);
+    let output = dir.path().join("proof");
+    app.export_bundle(&output).unwrap();
+
+    let status = Command::new(env!("CARGO_BIN_EXE_gts-verify"))
+        .arg(&output)
+        .arg("--root")
+        .arg(root)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(
+        status.status.success(),
+        "{}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert_eq!(report["ok"], true);
+}

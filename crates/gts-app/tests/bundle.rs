@@ -1,8 +1,5 @@
 use gts_app::App;
-use gts_model::{
-    ActorIdentity, ActorRole, DeliveryDefinition, Event, EventBody, Profile, RunKind, Verdict,
-};
-use sha2::Digest;
+use gts_model::{ActorIdentity, ActorRole, DeliveryDefinition, Profile, RunKind, Verdict};
 use std::fs;
 use std::path::Path;
 
@@ -66,66 +63,6 @@ fn delivered() -> (tempfile::TempDir, App) {
     .unwrap();
     app.deliver(&operator).unwrap();
     (dir, app)
-}
-
-fn old_event_hash(event: &Event, prev: &str) -> String {
-    #[derive(serde::Serialize)]
-    struct Chain<'a> {
-        prev: &'a str,
-        seq: u64,
-        at: &'a str,
-        actor: &'a ActorIdentity,
-        body: &'a EventBody,
-        operation_id: &'a Option<String>,
-    }
-    let bytes = serde_json::to_vec(&Chain {
-        prev,
-        seq: event.seq,
-        at: &event.at,
-        actor: &event.actor,
-        body: &event.body,
-        operation_id: &event.operation_id,
-    })
-    .unwrap();
-    format!("{:x}", sha2::Sha256::digest(bytes))
-}
-
-fn downgrade_bundle_events_to_v2(output: &Path) {
-    let events_path = output.join("state/events.ndjson");
-    let text = fs::read_to_string(&events_path).unwrap();
-    let mut events = gts_store::parse_events(&text, "001-guide").unwrap();
-    events.schema = gts_model::EVENT_SCHEMA_V2.into();
-    let mut prev = String::new();
-    for event in &mut events.events {
-        let hash = old_event_hash(event, &prev);
-        event.hash = hash.clone();
-        prev = hash;
-    }
-    let events_text = gts_store::serialize_events(&events).unwrap();
-    fs::write(&events_path, &events_text).unwrap();
-
-    let manifest_path = output.join("manifest.json");
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
-    manifest["events_sha256"] = serde_json::json!(gts_model::sha256_hex(events_text.as_bytes()));
-    manifest["event_head"] =
-        serde_json::json!(events.events.last().map(|event| event.hash.clone()));
-    fs::write(
-        &manifest_path,
-        serde_json::to_vec_pretty(&manifest).unwrap(),
-    )
-    .unwrap();
-}
-
-#[test]
-fn legacy_v2_bundle_still_verifies() {
-    let (_live, app) = delivered();
-    let bundle = tempfile::tempdir().unwrap();
-    let output = bundle.path().join("proof");
-    app.export_bundle(&output).unwrap();
-    downgrade_bundle_events_to_v2(&output);
-    let verified = app.verify_bundle(&output).unwrap();
-    assert!(verified.ok, "legacy v2 bundle should verify: {verified:?}");
 }
 
 #[test]

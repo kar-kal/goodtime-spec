@@ -311,20 +311,6 @@ impl Store {
             .unwrap_or(false)
     }
 
-    pub fn backup(&self, run_id: &str, run: &str, events: &str) -> Result<PathBuf, StoreError> {
-        let stamp = gts_model::now().replace(':', "").replace('+', "Z");
-        let parent = self.root.join(STATE_DIR).join("backups").join(run_id);
-        std::fs::create_dir_all(&parent).map_err(|error| StoreError::Io(error.to_string()))?;
-        let dir = tempfile::Builder::new()
-            .prefix(&format!("{stamp}-"))
-            .tempdir_in(&parent)
-            .map_err(|error| StoreError::Io(error.to_string()))?
-            .keep();
-        atomic_write(&dir.join(RUN_FILE), run.as_bytes())?;
-        atomic_write(&dir.join(EVENTS_FILE), events.as_bytes())?;
-        Ok(dir)
-    }
-
     pub fn archive(&self, run_id: &str, run: &str, events: &str) -> Result<PathBuf, StoreError> {
         let _lock = self.lock()?;
         let stamp = gts_model::now().replace(':', "").replace('+', "Z");
@@ -365,28 +351,6 @@ impl Store {
         Ok(())
     }
 
-    pub fn commit_migration(
-        &self,
-        graph: &RunGraph,
-        events: &EventLog,
-        expected_run: &str,
-        expected_events: &str,
-        migrated_run: &str,
-        migrated_events: &str,
-    ) -> Result<(), StoreError> {
-        let _lock = self.lock()?;
-        self.recover()?;
-        let (run_path, events_path, _) = self.paths();
-        let current_run = std::fs::read_to_string(&run_path)
-            .map_err(|error| StoreError::Io(format!("{}: {error}", run_path.display())))?;
-        let current_events = std::fs::read_to_string(&events_path)
-            .map_err(|error| StoreError::Io(format!("{}: {error}", events_path.display())))?;
-        if current_run != expected_run || current_events != expected_events {
-            return Err(StoreError::Conflict);
-        }
-        self.commit_text_unlocked(graph, events, migrated_run, migrated_events)
-    }
-
     fn commit_unlocked(&self, graph: &RunGraph, events: &EventLog) -> Result<(), StoreError> {
         graph.validate()?;
         events.validate(&graph.run.id)?;
@@ -406,7 +370,7 @@ impl Store {
         events.validate(&graph.run.id)?;
         if events.schema != gts_model::EVENT_SCHEMA {
             return Err(StoreError::Io(format!(
-                "refusing to write legacy event schema {}; run gts migrate",
+                "refusing to write unsupported event schema {}",
                 events.schema
             )));
         }
@@ -508,16 +472,13 @@ pub fn serialize_events(events: &EventLog) -> Result<String, StoreError> {
 pub fn parse_events(text: &str, run_id: &str) -> Result<EventLog, StoreError> {
     let mut lines = text.lines().filter(|line| !line.trim().is_empty());
     let Some(header_line) = lines.next() else {
-        return Err(StoreError::Io(
-            "legacy event log has no schema header; run gts migrate".into(),
-        ));
+        return Err(StoreError::Io("event log has no schema header".into()));
     };
-    let header: EventHeader = serde_json::from_str(header_line).map_err(|_| {
-        StoreError::Io("legacy event log has no schema header; run gts migrate".into())
-    })?;
+    let header: EventHeader = serde_json::from_str(header_line)
+        .map_err(|_| StoreError::Io("event log has no schema header".into()))?;
     if header.schema != gts_model::EVENT_SCHEMA {
         return Err(StoreError::Io(format!(
-            "event schema must be {}; run gts migrate",
+            "event schema must be {}",
             gts_model::EVENT_SCHEMA
         )));
     }
@@ -535,54 +496,6 @@ pub fn parse_events(text: &str, run_id: &str) -> Result<EventLog, StoreError> {
         run_id: run_id.into(),
         events,
     })
-}
-
-pub fn parse_legacy_events(text: &str, run_id: &str) -> Result<EventLog, StoreError> {
-    let lines: Vec<&str> = text
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .collect();
-    if lines.is_empty() {
-        let events = EventLog {
-            schema: gts_model::EVENT_SCHEMA_V2.into(),
-            run_id: run_id.into(),
-            events: Vec::new(),
-        };
-        events.validate(run_id)?;
-        return Ok(events);
-    }
-    let schema = if let Ok(header) = serde_json::from_str::<EventHeader>(lines[0]) {
-        if header.schema == gts_model::EVENT_SCHEMA {
-            return parse_events(text, run_id);
-        }
-        if header.schema != gts_model::EVENT_SCHEMA_V1
-            && header.schema != gts_model::EVENT_SCHEMA_V2
-        {
-            return Err(StoreError::Io(format!(
-                "unsupported legacy event schema {}",
-                header.schema
-            )));
-        }
-        if header.run_id != run_id {
-            return Err(StoreError::Io(format!("event run id must be {run_id}")));
-        }
-        lines[1..].to_vec()
-    } else {
-        lines
-    };
-    let mut events = Vec::new();
-    for (index, line) in schema.iter().enumerate() {
-        let event: gts_model::Event = serde_json::from_str(line)
-            .map_err(|error| StoreError::Io(format!("event line {}: {error}", index + 2)))?;
-        events.push(event);
-    }
-    let log = EventLog {
-        schema: gts_model::EVENT_SCHEMA_V2.into(),
-        run_id: run_id.into(),
-        events,
-    };
-    log.validate(run_id)?;
-    Ok(log)
 }
 
 fn maybe_fault(point: &str) -> Result<(), StoreError> {
