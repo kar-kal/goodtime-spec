@@ -1,9 +1,13 @@
 use gts_evidence::{CommandOutput, EvidenceError};
-use gts_kernel::{App, Clock, NewTest, TestRunner};
-use gts_model::{ActorIdentity, ActorRole, ObservationData, Profile, RunKind, RunnerKind};
-use std::path::Path;
-use std::sync::Arc;
+use gts_kernel::{App, Clock, NewTest, StorePort, TestRunner};
+use gts_model::{
+    ActorIdentity, ActorRole, EventLog, ObservationData, Profile, RunGraph, RunKind, RunnerKind,
+};
+use gts_store::{ArtifactGcReceipt, ArtifactGcRequest, Snapshot, StoreError};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 struct FixedClock;
@@ -141,4 +145,96 @@ fn test_runner_port_replaces_local_process_execution() {
         event.body,
         gts_model::EventBody::Observation(ref observation) if observation.test == "TEST-001"
     ));
+}
+
+#[derive(Default)]
+struct MemoryStore {
+    snapshot: Mutex<Option<Snapshot>>,
+}
+
+impl StorePort for MemoryStore {
+    fn load(&self) -> Result<Snapshot, StoreError> {
+        self.snapshot
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| StoreError::NotFound(PathBuf::from("memory")))
+    }
+
+    fn init(&self, graph: &RunGraph) -> Result<(), StoreError> {
+        *self.snapshot.lock().unwrap() = Some(Snapshot {
+            graph: graph.clone(),
+            events: EventLog::empty(&graph.run.id),
+        });
+        Ok(())
+    }
+
+    fn commit_expected(
+        &self,
+        graph: &RunGraph,
+        events: &EventLog,
+        expected: &str,
+    ) -> Result<(), StoreError> {
+        let mut snapshot = self.snapshot.lock().unwrap();
+        let current = snapshot
+            .as_ref()
+            .ok_or_else(|| StoreError::NotFound(PathBuf::from("memory")))?;
+        if current.fingerprint()? != expected {
+            return Err(StoreError::Conflict);
+        }
+        *snapshot = Some(Snapshot {
+            graph: graph.clone(),
+            events: events.clone(),
+        });
+        Ok(())
+    }
+
+    fn commit_expected_checked(
+        &self,
+        graph: &RunGraph,
+        events: &EventLog,
+        expected: &str,
+        check: gts_kernel::CheckFn<'_>,
+    ) -> Result<(), gts_kernel::AppError> {
+        check()?;
+        self.commit_expected(graph, events, expected)?;
+        Ok(())
+    }
+
+    fn commit_artifact_gc(
+        &self,
+        _request: ArtifactGcRequest<'_>,
+        _referenced: Box<dyn FnOnce(&Path, &EventLog) -> Result<BTreeSet<String>, String> + '_>,
+    ) -> Result<ArtifactGcReceipt, StoreError> {
+        Err(StoreError::Io("memory store has no artifacts".into()))
+    }
+
+    fn archive(&self, _run_id: &str, _run: &str, _events: &str) -> Result<PathBuf, StoreError> {
+        Err(StoreError::Io("memory store cannot archive".into()))
+    }
+
+    fn paths(&self) -> (PathBuf, PathBuf, PathBuf) {
+        (
+            PathBuf::from("memory/run.nexus"),
+            PathBuf::from("memory/events.ndjson"),
+            PathBuf::from("memory/journal"),
+        )
+    }
+}
+
+#[test]
+fn store_port_runs_the_kernel_without_local_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let app = App::open(dir.path()).with_store(store.clone());
+    code_fixture(&app);
+    assert_eq!(app.snapshot().unwrap().graph.requirements[0].id, "FR-001");
+    assert_eq!(
+        store.load().unwrap().events.events.len(),
+        app.snapshot().unwrap().events.events.len()
+    );
+    assert!(
+        !dir.path().join(".goodtime").exists(),
+        "memory store must not create local state"
+    );
 }

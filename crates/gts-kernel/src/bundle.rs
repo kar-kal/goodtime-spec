@@ -792,7 +792,7 @@ impl App {
                 reason,
                 candidates: &candidates,
             },
-            |root, current| {
+            Box::new(|root, current| {
                 let archives = archive_bindings(root).map_err(|error| error.to_string())?;
                 for expected in &plan.archive_bindings {
                     let matching: Vec<_> = archives
@@ -815,7 +815,7 @@ impl App {
                     .filter(|(run, _)| !plan.eligible_runs.contains(run))
                     .flat_map(|(_, hashes)| hashes)
                     .collect())
-            },
+            }),
         )?;
         reservation.commit();
         let event = receipt.event;

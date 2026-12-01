@@ -60,14 +60,18 @@ impl App {
             &Self::cycle_renewal_scope(&snapshot, &graph, &archive_binding),
         )?;
         let events = EventLog::empty(&graph.run.id);
-        self.store
-            .commit_expected_checked(&graph, &events, &snapshot.fingerprint()?, || {
+        self.store.commit_expected_checked(
+            &graph,
+            &events,
+            &snapshot.fingerprint()?,
+            Box::new(|| {
                 let current = self.verify_cycle_archive(&snapshot, archive)?;
                 if current != archive_binding {
                     return Err(reject("cycle archive changed during renewal"));
                 }
                 Ok(())
-            })?;
+            }),
+        )?;
         reservation.commit();
         Ok(graph)
     }

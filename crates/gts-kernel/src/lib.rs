@@ -9,7 +9,9 @@ pub use diagnostics::{
 pub use gts_identity::{ReviewAttestation, WorkLease, WorkLeaseExecution, WorkLeaseUse};
 pub use gts_verify::BundleVerification;
 pub use lease::WorkLeaseRequest;
-pub use ports::{Clock, LocalTestRunner, SystemClock, TestRunner};
+pub use ports::{
+    CheckFn, Clock, FileStore, LocalTestRunner, ReferenceFn, StorePort, SystemClock, TestRunner,
+};
 mod effect;
 mod evidence;
 mod lease;
@@ -32,7 +34,7 @@ use gts_model::{
     Run, RunGraph, RunKind, RunnerKind, Scenario, SemanticDisposition, SemanticKind, SemanticRun,
     SessionOutcome, TestDecl, Verdict,
 };
-use gts_store::{Snapshot, Store, StoreError};
+use gts_store::{Snapshot, StoreError};
 use gts_workflow::{Projection, RunStatus, project};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -361,7 +363,7 @@ pub enum PolicyKey {
 
 pub struct App {
     pub root: PathBuf,
-    pub store: Store,
+    pub store: Arc<dyn StorePort>,
     capabilities: Arc<CapabilityRegistry>,
     operation_id: Mutex<Option<String>>,
     clock: Arc<dyn Clock>,
@@ -372,7 +374,7 @@ impl App {
     pub fn open(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
         Self {
-            store: Store::new(&root),
+            store: Arc::new(FileStore::new(&root)),
             root,
             capabilities: Arc::new(CapabilityRegistry::default()),
             operation_id: Mutex::new(None),
@@ -391,12 +393,17 @@ impl App {
         self
     }
 
+    pub fn with_store(mut self, store: Arc<dyn StorePort>) -> Self {
+        self.store = store;
+        self
+    }
+
     pub fn open_with_durable_grants(root: impl Into<PathBuf>) -> Result<Self, AppError> {
         let root = root.into();
         let registry =
             CapabilityRegistry::open(root.join(gts_store::STATE_DIR).join("grants.json"))?;
         Ok(Self {
-            store: Store::new(&root),
+            store: Arc::new(FileStore::new(&root)),
             root,
             capabilities: Arc::new(registry),
             operation_id: Mutex::new(None),
@@ -687,13 +694,13 @@ impl App {
                 &snapshot.graph,
                 &events,
                 &expected,
-                || -> Result<(), AppError> {
+                Box::new(|| -> Result<(), AppError> {
                     let current = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
                     if current.tree_sha256 != expected_tree {
                         return Err(reject("workspace changed during operation; retry"));
                     }
                     Ok(())
-                },
+                }),
             )?;
         } else {
             self.store
