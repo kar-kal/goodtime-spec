@@ -695,6 +695,11 @@ impl Broker {
                 &arg_str(&args, "node")?,
                 arg_list(&args, "argv")?,
                 &arg_str(&args, "rollback")?,
+                arg_u64_or(
+                    &args,
+                    "timeout_secs",
+                    gts_model::DEFAULT_EFFECT_TIMEOUT_SECS,
+                )?,
             )?)?,
             "effect.execute" => serde_json::to_value(self.app.execute_effect(
                 actor,

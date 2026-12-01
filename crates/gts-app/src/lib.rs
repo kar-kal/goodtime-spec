@@ -200,6 +200,7 @@ pub struct EffectPlanReport {
     pub command: Vec<String>,
     pub effect_sha256: String,
     pub rollback_hint: String,
+    pub timeout_secs: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -761,7 +762,7 @@ fn read_report_hash(root: &Path, relative: &str) -> Result<(String, Vec<u8>), Ap
 
 fn slug(name: &str) -> String {
     let words: Vec<String> = name
-        .split(|ch: char| !ch.is_alphanumeric())
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
         .filter(|word| !word.is_empty())
         .take(4)
         .map(str::to_lowercase)
@@ -902,6 +903,14 @@ mod tests {
             .unwrap();
         assert!(!current.ok);
         assert_eq!(current.signature_ok, Some(false));
+    }
+
+    #[test]
+    fn unicode_run_names_fall_back_to_an_ascii_slug() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::open(dir.path());
+        let graph = app.init("中文运行", RunKind::Docs, Profile::Light).unwrap();
+        assert_eq!(graph.run.id, "001-run");
     }
 
     #[test]

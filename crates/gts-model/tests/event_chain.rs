@@ -1,4 +1,4 @@
-use gts_model::{ActorIdentity, ActorRole, EventBody, EventLog};
+use gts_model::{ActorIdentity, ActorRole, Event, EventBody, EventLog};
 
 #[test]
 fn editing_an_event_breaks_the_chain() {
@@ -26,6 +26,53 @@ fn editing_an_event_breaks_the_chain() {
         reason: "tampered".into(),
     };
     assert!(log.validate("001-demo").is_err());
+}
+
+#[test]
+fn legacy_effect_prepared_events_without_timeout_remain_hash_compatible() {
+    let actor = ActorIdentity {
+        role: ActorRole::Object,
+        session: "o".into(),
+    };
+    let mut log = EventLog::empty("001-demo");
+    log.append(
+        actor.clone(),
+        EventBody::EffectPrepared {
+            id: "EFF-001".into(),
+            node: "N-001".into(),
+            command: vec!["true".into()],
+            effect_sha256: "0".repeat(64),
+            rollback_hint: "noop".into(),
+            timeout_secs: None,
+        },
+    )
+    .unwrap();
+    let legacy = serde_json::to_string(&log.events[0]).unwrap();
+    assert!(!legacy.contains("timeout_secs"));
+    let event: Event = serde_json::from_str(&legacy).unwrap();
+    let mut parsed = EventLog::empty("001-demo");
+    parsed.events.push(event);
+    parsed.validate("001-demo").unwrap();
+
+    let mut current = EventLog::empty("001-demo");
+    current
+        .append(
+            actor,
+            EventBody::EffectPrepared {
+                id: "EFF-001".into(),
+                node: "N-001".into(),
+                command: vec!["true".into()],
+                effect_sha256: "0".repeat(64),
+                rollback_hint: "noop".into(),
+                timeout_secs: Some(600),
+            },
+        )
+        .unwrap();
+    assert!(
+        serde_json::to_string(&current.events[0])
+            .unwrap()
+            .contains("timeout_secs")
+    );
 }
 
 #[test]

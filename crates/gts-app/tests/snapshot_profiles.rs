@@ -105,6 +105,80 @@ fn research_run_attests_snapshot_detects_staleness_and_delivers() {
 }
 
 #[test]
+fn research_bundle_verifies_with_an_out_of_scope_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let app = App::open(root);
+    let meta = actor(ActorRole::Meta, "meta-1");
+    let object = actor(ActorRole::Object, "object-1");
+    let review = actor(ActorRole::Review, "review-1");
+    let operator = actor(ActorRole::Operator, "operator-1");
+
+    app.init("bundle research", RunKind::Research, Profile::Standard)
+        .unwrap();
+    app.add_requirement(&meta, "Research SHALL bundle its snapshot", "P1")
+        .unwrap();
+    app.clarify_requirement(&meta, "FR-001", "Format?", "JSON")
+        .unwrap();
+    app.add_scenario(
+        &meta,
+        "FR-001",
+        "sources collected",
+        "attested",
+        "delivered",
+    )
+    .unwrap();
+    app.add_node(
+        &meta,
+        "Write report",
+        vec!["FR-001".into()],
+        Some("REPORT.md".into()),
+        vec![],
+    )
+    .unwrap();
+
+    fs::create_dir_all(root.join("dist")).unwrap();
+    fs::write(root.join("dist/snapshot.json"), r#"{"sources":2}"#).unwrap();
+    fs::write(root.join("REPORT.md"), "# Report\n").unwrap();
+    app.start(&object, "N-001").unwrap();
+    app.produce(&object, "N-001").unwrap();
+    app.attest_snapshot(&review, "N-001", "dist/snapshot.json", "two sources")
+        .unwrap();
+    fs::create_dir_all(root.join("reviews")).unwrap();
+    fs::write(root.join("reviews/N-001.md"), "PASS\n").unwrap();
+    app.review(&review, "N-001", Verdict::Pass, "reviews/N-001.md")
+        .unwrap();
+    app.set_delivery(
+        &meta,
+        DeliveryDefinition {
+            final_artifacts: vec!["REPORT.md".into()],
+            global_acceptance: vec!["snapshot bundled".into()],
+            ..DeliveryDefinition::default()
+        },
+    )
+    .unwrap();
+    assert!(app.check().unwrap().ok);
+    app.deliver(&operator).unwrap();
+
+    let output = dir.path().join("proof");
+    app.export_bundle(&output).unwrap();
+    let verified = app.verify_bundle(&output).unwrap();
+    assert!(
+        verified.ok,
+        "bundle should verify with its attested snapshot: {verified:?}"
+    );
+
+    fs::remove_dir_all(root.join(".goodtime")).unwrap();
+    fs::remove_dir_all(root.join("dist")).unwrap();
+    fs::remove_file(root.join("REPORT.md")).unwrap();
+    let offline = app.verify_bundle(&output).unwrap();
+    assert!(
+        offline.ok,
+        "bundle should verify without live workspace files: {offline:?}"
+    );
+}
+
+#[test]
 fn operation_run_requires_preflight_snapshot_and_approved_gate() {
     let dir = tempfile::tempdir().unwrap();
     let app = App::open(dir.path());

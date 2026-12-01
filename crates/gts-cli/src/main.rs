@@ -1,8 +1,8 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use gts_app::{App, AppError, NewTest, PolicyKey};
 use gts_model::{
-    ActorIdentity, ActorRole, DEFAULT_TEST_TIMEOUT_SECS, DeliveryDefinition, Event, Profile,
-    RunKind, RunnerKind, SemanticDisposition, Verdict,
+    ActorIdentity, ActorRole, DEFAULT_EFFECT_TIMEOUT_SECS, DEFAULT_TEST_TIMEOUT_SECS,
+    DeliveryDefinition, Event, Profile, RunKind, RunnerKind, SemanticDisposition, Verdict,
 };
 use std::path::PathBuf;
 use std::time::Duration;
@@ -358,6 +358,8 @@ enum EffectCommand {
         argv: String,
         #[arg(long)]
         rollback: String,
+        #[arg(long, default_value_t = DEFAULT_EFFECT_TIMEOUT_SECS)]
+        timeout: u64,
         #[command(flatten)]
         actor: ActorArgs,
     },
@@ -722,7 +724,7 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
     if matches!(cli.command, Command::PluginHost) {
         return run_plugin_host(&cli.root);
     }
-    let app = App::open(&cli.root);
+    let app = App::open_with_durable_grants(&cli.root).map_err(map_app)?;
     app.set_operation_id(cli.operation_id.clone());
     match &cli.command {
         Command::Init {
@@ -888,6 +890,7 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 node,
                 argv,
                 rollback,
+                timeout,
                 actor,
             } => {
                 let command: Vec<String> =
@@ -896,7 +899,7 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                         message: format!("invalid effect argv JSON: {error}"),
                     })?;
                 let report = app
-                    .prepare_effect(&actor.identity(), node, command, rollback)
+                    .prepare_effect(&actor.identity(), node, command, rollback, *timeout)
                     .map_err(map_app)?;
                 emit(cli.json, &report)?;
             }
@@ -1421,7 +1424,11 @@ fn run_plugin_host(root: &PathBuf) -> Result<(), CliError> {
     use gts_host_protocol::{MAX_FRAME_BYTES, Request, decode_frame, encode_response};
     use std::io::{BufRead, BufWriter, Write};
 
-    let mut broker = Broker::new(App::open(root));
+    let app = App::open_with_durable_grants(root).map_err(|error| CliError {
+        code: 1,
+        message: format!("FAIL: {error}"),
+    })?;
+    let mut broker = Broker::new(app);
     let stdin = std::io::stdin();
     let mut reader = stdin.lock();
     let stdout = std::io::stdout();

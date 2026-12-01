@@ -216,6 +216,30 @@ fn assert_no_private_key_bytes(path: &Path) {
 
 #[cfg(unix)]
 #[test]
+fn directory_bundle_state_files_are_opened_without_following_symlinks() {
+    let (_live, app) = delivered();
+    let bundle = tempfile::tempdir().unwrap();
+    let output = bundle.path().join("proof");
+    app.export_bundle(&output).unwrap();
+    let external = bundle.path().join("external-run.nexus");
+    fs::copy(output.join("state/run.nexus"), &external).unwrap();
+    fs::remove_file(output.join("state/run.nexus")).unwrap();
+    std::os::unix::fs::symlink(&external, output.join("state/run.nexus")).unwrap();
+
+    let verified = app.verify_bundle(&output).unwrap();
+    assert!(!verified.ok);
+    assert!(
+        verified
+            .problems
+            .iter()
+            .any(|problem| problem.contains("run.nexus unreadable")),
+        "unexpected problems: {:?}",
+        verified.problems
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn bundle_signing_rejects_symlinked_sidecar() {
     let (_live, app) = delivered();
     let bundle = tempfile::tempdir().unwrap();

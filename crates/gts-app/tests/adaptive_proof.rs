@@ -93,6 +93,7 @@ fn fragile_node_escalates_to_dual_review_and_exports_proof_report() {
             "N-001",
             vec!["sh".into(), "-c".into(), "true".into()],
             "noop",
+            600,
         )
         .unwrap();
     app.execute_effect(&operator, &eff.id, &eff.effect_sha256, "G-001")

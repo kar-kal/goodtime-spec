@@ -488,6 +488,7 @@ impl App {
         let round = workflow.rounds.get(node).copied().unwrap_or(0);
         let bytes = read_inside(&self.root, snapshot_path)?;
         let snapshot_sha256 = gts_proof::sha256_bytes(&bytes);
+        ArtifactStore::new(&self.root).put_bytes(&bytes)?;
         let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
         let operation = format!("snapshot:{snapshot_path}");
         let scope = format!("node:{node}");

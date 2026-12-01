@@ -672,14 +672,24 @@ impl App {
         } else if public_key.is_some() {
             problems.push("bundle is unsigned but a trusted public key was supplied".into());
         }
-        let run_text = match std::fs::read_to_string(bundle.join("state/run.nexus")) {
+        let run_text = match read_regular_file_nofollow(
+            &bundle.join("state/run.nexus"),
+            MAX_BUNDLE_MANIFEST_BYTES,
+        )
+        .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()))
+        {
             Ok(text) => text,
             Err(error) => {
                 problems.push(format!("run.nexus unreadable: {error}"));
                 String::new()
             }
         };
-        let events_text = match std::fs::read_to_string(bundle.join("state/events.ndjson")) {
+        let events_text = match read_regular_file_nofollow(
+            &bundle.join("state/events.ndjson"),
+            MAX_BUNDLE_MANIFEST_BYTES,
+        )
+        .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()))
+        {
             Ok(text) => text,
             Err(error) => {
                 problems.push(format!("events.ndjson unreadable: {error}"));
@@ -1455,6 +1465,11 @@ fn event_artifact_hashes(events: &EventLog) -> BTreeSet<String> {
                 if let Some(run) = run {
                     hashes.insert(run.output_sha256.clone());
                 }
+            }
+            EventBody::SnapshotAttested {
+                snapshot_sha256, ..
+            } => {
+                hashes.insert(snapshot_sha256.clone());
             }
             _ => {}
         }

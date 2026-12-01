@@ -10,6 +10,7 @@ pub const RUN_SCHEMA: &str = "goodtime-spec/run/v1";
 pub const EVENT_SCHEMA: &str = "goodtime-spec/events/v2";
 pub const PROJECTION_VERSION: &str = "1";
 pub const DEFAULT_TEST_TIMEOUT_SECS: u64 = 600;
+pub const DEFAULT_EFFECT_TIMEOUT_SECS: u64 = 600;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {
@@ -388,6 +389,8 @@ pub enum EventBody {
         command: Vec<String>,
         effect_sha256: String,
         rollback_hint: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout_secs: Option<u64>,
     },
     EffectExecuted {
         id: String,

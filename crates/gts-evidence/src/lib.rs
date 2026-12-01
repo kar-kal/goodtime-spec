@@ -8,13 +8,14 @@ use gts_model::{
 use gts_workflow::{NodeStatus, Projection, project};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 const SAFETY_DIRS: &[&str] = &[".git", ".goodtime", "reviews"];
+const MAX_TREE_FILE_BYTES: u64 = 1024 * 1024 * 1024;
 const DEFAULT_EXCLUDED: &[&str] = &[
     "target",
     ".venv",
@@ -180,9 +181,9 @@ pub fn capture_tree_scoped(
                 ),
             );
         } else if path.is_file() {
-            let bytes = std::fs::read(&path)
-                .map_err(|error| EvidenceError::Io(format!("{rel}: {error}")))?;
-            files.insert(rel, gts_model::sha256_hex(&bytes));
+            let hash =
+                hash_file(&path).map_err(|error| EvidenceError::Io(format!("{rel}: {error}")))?;
+            files.insert(rel, hash);
         }
     }
     let commit = git(&root, &["rev-parse", "--verify", "HEAD"])
@@ -219,11 +220,36 @@ pub fn tree_snapshot_from_files(
     })
 }
 
+fn hash_file(path: &Path) -> std::result::Result<String, String> {
+    let mut file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    if metadata.len() > MAX_TREE_FILE_BYTES {
+        return Err(format!(
+            "file exceeds the {MAX_TREE_FILE_BYTES}-byte evidence limit"
+        ));
+    }
+    use sha2::Digest;
+    let mut hasher = sha2::Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    let mut total = 0_u64;
+    loop {
+        let read = file.read(&mut buffer).map_err(|error| error.to_string())?;
+        if read == 0 {
+            break;
+        }
+        total = total.saturating_add(read as u64);
+        if total > MAX_TREE_FILE_BYTES {
+            return Err(format!(
+                "file exceeds the {MAX_TREE_FILE_BYTES}-byte evidence limit"
+            ));
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
 pub fn file_hash(root: &Path, file: &str) -> Result<String, EvidenceError> {
-    let path = root.join(file);
-    let bytes =
-        std::fs::read(&path).map_err(|error| EvidenceError::Io(format!("{file}: {error}")))?;
-    Ok(gts_model::sha256_hex(&bytes))
+    hash_file(&root.join(file)).map_err(|error| EvidenceError::Io(format!("{file}: {error}")))
 }
 
 pub fn argv_for(test: &TestDecl) -> Result<Vec<String>, EvidenceError> {
@@ -883,7 +909,8 @@ pub fn assess_with_tree(
     let mut observations = BTreeMap::new();
     let mut reds = BTreeMap::new();
     let mut reviews = BTreeMap::new();
-    let mut current_review_passes: BTreeMap<(String, u32), BTreeSet<String>> = BTreeMap::new();
+    let mut current_review_passes: BTreeMap<(String, u32), BTreeMap<String, (String, String)>> =
+        BTreeMap::new();
     let mut current_review_fails: BTreeSet<(String, u32)> = BTreeSet::new();
     let mut fragile_nodes: BTreeSet<String> = BTreeSet::new();
     let mut dispositions: BTreeMap<(String, String), (SemanticDisposition, String)> =
@@ -916,10 +943,10 @@ pub fn assess_with_tree(
                 if *tree_sha256 == tree.tree_sha256 {
                     let key = (node.clone(), *round);
                     if *verdict == Verdict::Pass {
-                        current_review_passes
-                            .entry(key)
-                            .or_default()
-                            .insert(event.actor.session.clone());
+                        current_review_passes.entry(key).or_default().insert(
+                            event.actor.session.clone(),
+                            (report.clone(), report_sha256.clone()),
+                        );
                     } else {
                         current_review_fails.insert(key);
                     }
@@ -996,6 +1023,7 @@ pub fn assess_with_tree(
         }
     }
 
+    let mut checked_review_artifacts = BTreeSet::new();
     for node in &graph.nodes {
         if workflow.status(&node.id) != Some(NodeStatus::Passed) {
             failures.push(rule("R10", format!("{} has not passed", node.id)));
@@ -1015,7 +1043,7 @@ pub fn assess_with_tree(
         let review_key = (node.id.clone(), round);
         let passing = current_review_passes
             .get(&review_key)
-            .map(BTreeSet::len)
+            .map(BTreeMap::len)
             .unwrap_or(0);
         let required_passes = if fragile_nodes.contains(&node.id) {
             gts_workflow::required_reviews(graph.run.profile).max(2)
@@ -1028,12 +1056,27 @@ pub fn assess_with_tree(
                 format!("{} lacks enough current-tree passing reviews", node.id),
             ));
         }
-        match read_evidence_artifact(root, report, hash) {
-            Ok(_) => {}
-            Err(error) => failures.push(rule(
-                "R8",
-                format!("{} review unreadable or corrupt: {error}", node.id),
-            )),
+        if checked_review_artifacts.insert((report.to_string(), hash.to_string())) {
+            match read_evidence_artifact(root, report, hash) {
+                Ok(_) => {}
+                Err(error) => failures.push(rule(
+                    "R8",
+                    format!("{} review unreadable or corrupt: {error}", node.id),
+                )),
+            }
+        }
+        if let Some(passes) = current_review_passes.get(&review_key) {
+            for (report, hash) in passes.values() {
+                if !checked_review_artifacts.insert((report.clone(), hash.clone())) {
+                    continue;
+                }
+                if let Err(error) = read_evidence_artifact(root, report, hash) {
+                    failures.push(rule(
+                        "R8",
+                        format!("{} review unreadable or corrupt: {error}", node.id),
+                    ));
+                }
+            }
         }
     }
 
@@ -1096,7 +1139,7 @@ pub fn assess_with_tree(
         Some((snapshot_path, snapshot_sha256, snap_tree)) => {
             if snap_tree != tree.tree_sha256 {
                 Err(rule("R16", "external snapshot evidence is stale"))
-            } else if file_hash(root, snapshot_path).ok().as_deref() != Some(snapshot_sha256) {
+            } else if !snapshot_matches(root, snapshot_path, snapshot_sha256) {
                 Err(rule("R16", "external snapshot file changed or missing"))
             } else {
                 Ok(true)
@@ -1441,6 +1484,17 @@ struct SemanticMutant {
     status: String,
 }
 
+fn snapshot_matches(root: &Path, relative: &str, expected_hash: &str) -> bool {
+    match read_workspace_file(root, relative) {
+        Ok(bytes) => gts_model::sha256_hex(&bytes) == expected_hash,
+        Err(_) => gts_artifact::ArtifactStore::new(root)
+            .get(expected_hash)
+            .ok()
+            .flatten()
+            .is_some(),
+    }
+}
+
 pub fn read_evidence_artifact(
     root: &Path,
     relative: &str,
@@ -1504,7 +1558,11 @@ fn collect_walk(
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
-        if path.is_dir() {
+        let metadata = std::fs::symlink_metadata(&path)
+            .map_err(|error| EvidenceError::Io(format!("{rel}: {error}")))?;
+        if metadata.file_type().is_symlink() {
+            paths.insert(rel);
+        } else if metadata.is_dir() {
             if !SAFETY_DIRS.contains(&entry.file_name().to_string_lossy().as_ref()) {
                 collect_walk(root, &path, paths)?;
             }
@@ -1703,5 +1761,33 @@ mod tests {
             capture_tree_scoped(dir.path(), &scope),
             Err(EvidenceError::Scope(_))
         ));
+    }
+
+    #[test]
+    fn oversized_tree_files_fail_closed_without_being_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = std::fs::File::create(dir.path().join("big.bin")).unwrap();
+        file.set_len(MAX_TREE_FILE_BYTES + 1).unwrap();
+        let error = capture_tree_scoped(dir.path(), &EvidenceScope::default()).unwrap_err();
+        assert!(error.to_string().contains("exceeds"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_directories_are_not_traversed() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let external = tempfile::tempdir().unwrap();
+        std::fs::write(external.path().join("secret.txt"), "outside").unwrap();
+        symlink(external.path(), dir.path().join("link")).unwrap();
+
+        let snapshot = capture_tree_scoped(dir.path(), &EvidenceScope::default()).unwrap();
+        assert!(snapshot.files.contains_key("link"));
+        assert!(snapshot.files["link"].starts_with("link:"));
+        assert!(
+            !snapshot.files.keys().any(|path| path.starts_with("link/")),
+            "symlinked directory content escaped: {:?}",
+            snapshot.files.keys().collect::<Vec<_>>()
+        );
     }
 }

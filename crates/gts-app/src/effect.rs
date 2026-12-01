@@ -1,15 +1,16 @@
 //! Two-phase Effect Proxy: prepare immutable effect plans and execute only after exact gate approval.
 
 use super::*;
-use std::process::Command;
 
 impl App {
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare_effect(
         &self,
         actor: &ActorIdentity,
         node: &str,
         command: Vec<String>,
         rollback_hint: &str,
+        timeout_secs: u64,
     ) -> Result<EffectPlanReport, AppError> {
         authorize(actor, Action::PrepareEffect)?;
         if command.is_empty() || command[0].trim().is_empty() {
@@ -17,6 +18,9 @@ impl App {
         }
         if rollback_hint.trim().is_empty() {
             return Err(reject("effect rollback hint must not be empty"));
+        }
+        if timeout_secs == 0 {
+            return Err(reject("effect timeout_secs must be positive"));
         }
         let snapshot = self.store.load()?;
         let workflow = project(&snapshot.graph, &snapshot.events)?;
@@ -31,7 +35,7 @@ impl App {
             .filter(|event| matches!(&event.body, EventBody::EffectPrepared { .. }))
             .count();
         let id = format!("EFF-{:03}", count + 1);
-        let effect_sha256 = effect_digest(node, &command, rollback_hint)?;
+        let effect_sha256 = effect_digest(node, &command, rollback_hint, timeout_secs)?;
         self.append(
             actor,
             EventBody::EffectPrepared {
@@ -40,6 +44,7 @@ impl App {
                 command: command.clone(),
                 effect_sha256: effect_sha256.clone(),
                 rollback_hint: rollback_hint.into(),
+                timeout_secs: Some(timeout_secs),
             },
             true,
         )?;
@@ -49,6 +54,7 @@ impl App {
             command,
             effect_sha256,
             rollback_hint: rollback_hint.into(),
+            timeout_secs,
         })
     }
 
@@ -83,6 +89,7 @@ impl App {
         ensure_active(&workflow)?;
         let (node, _, _, _) =
             validate_effect_execution(&snapshot, effect_id, expected_effect_sha256, gate)?;
+
         let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
         let operation = format!("effect:{effect_id}:{expected_effect_sha256}:{gate}");
         let scope = format!("node:{node}");
@@ -116,7 +123,7 @@ impl App {
         let snapshot = self.store.load()?;
         let workflow = project(&snapshot.graph, &snapshot.events)?;
         ensure_active(&workflow)?;
-        let (node, command, effect_sha256, _) =
+        let (node, command, effect_sha256, timeout_secs) =
             validate_effect_execution(&snapshot, effect_id, expected_effect_sha256, gate)?;
         let tree = capture_tree_scoped(&self.root, &snapshot.graph.scope)?;
         let operation = format!("effect:{effect_id}:{expected_effect_sha256}:{gate}");
@@ -132,12 +139,12 @@ impl App {
             &operation,
             &scope,
         )?;
-        let output = Command::new(&command[0])
-            .args(&command[1..])
-            .current_dir(&self.root)
-            .output()
-            .map_err(|error| AppError::Io(format!("effect proxy execution: {error}")))?;
-        let exit_code = output.status.code().unwrap_or(-1);
+        let output = run_command(
+            &command,
+            &self.root,
+            std::time::Duration::from_secs(timeout_secs),
+        )?;
+        let exit_code = output.exit_code;
         let mut combined = output.stdout;
         combined.extend_from_slice(&output.stderr);
         let output_sha256 = gts_proof::sha256_bytes(&combined);
@@ -171,7 +178,7 @@ fn validate_effect_execution(
     effect_id: &str,
     expected_effect_sha256: &str,
     gate: &str,
-) -> Result<(String, Vec<String>, String, String), AppError> {
+) -> Result<(String, Vec<String>, String, u64), AppError> {
     let prepared = snapshot
         .events
         .events
@@ -182,12 +189,13 @@ fn validate_effect_execution(
                 node,
                 command,
                 effect_sha256,
-                rollback_hint,
+                timeout_secs,
+                ..
             } if id == effect_id => Some((
                 node.clone(),
                 command.clone(),
                 effect_sha256.clone(),
-                rollback_hint.clone(),
+                (*timeout_secs).unwrap_or(gts_model::DEFAULT_EFFECT_TIMEOUT_SECS),
             )),
             _ => None,
         })
@@ -205,8 +213,17 @@ fn validate_effect_execution(
             "effect {effect_id} has already been executed"
         )));
     }
-    if !snapshot.graph.gates.iter().any(|g| g.id == gate) {
-        return Err(reject(format!("unknown gate {gate}")));
+    let gate_declaration = snapshot
+        .graph
+        .gates
+        .iter()
+        .find(|g| g.id == gate)
+        .ok_or_else(|| reject(format!("unknown gate {gate}")))?;
+    if gate_declaration.node != prepared.0 {
+        return Err(reject(format!(
+            "gate {gate} is bound to node {} but effect {effect_id} targets node {}",
+            gate_declaration.node, prepared.0
+        )));
     }
     let gate_approved = snapshot.events.events.iter().any(|event| {
         matches!(&event.body, EventBody::Approved { gate: approved, .. } if approved == gate)
@@ -217,7 +234,12 @@ fn validate_effect_execution(
     Ok(prepared)
 }
 
-fn effect_digest(node: &str, command: &[String], rollback_hint: &str) -> Result<String, AppError> {
-    let bytes = serde_json::to_vec(&(node, command, rollback_hint))?;
+fn effect_digest(
+    node: &str,
+    command: &[String],
+    rollback_hint: &str,
+    timeout_secs: u64,
+) -> Result<String, AppError> {
+    let bytes = serde_json::to_vec(&(node, command, rollback_hint, timeout_secs))?;
     Ok(gts_proof::sha256_bytes(&bytes))
 }
