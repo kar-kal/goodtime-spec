@@ -31,8 +31,9 @@
 - `gts-broker`: policy delegation, capability negotiation and idempotency.
 - `gts-kernel`: workflow authority, evidence, delivery, leases, and lifecycle.
 - `gts-app`: runtime-facing facade that re-exports the kernel; no policy.
-- `gts-runtime`: plugin-host framing, broker composition, and runtime services.
-- `gts-cli`: argument translation and exit-code mapping.
+- `gts-runtime`: CLI dispatch, plugin-host framing, broker composition, and
+  runtime services.
+- `gts-cli`: thin binary entry point into the runtime.
 
 ## Truth model
 
