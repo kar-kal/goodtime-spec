@@ -1,6 +1,10 @@
-use gts_runtime::worker::{WORKER_PROTOCOL, WorkerRequest, WorkerResponse};
+use gts_runtime::worker::{
+    WORKER_PROTOCOL, WorkerCommandOutput, WorkerRequest, WorkerRequestKind, WorkerResponse,
+    hex_encode,
+};
 use std::io::{BufRead, Write};
 use std::process::ExitCode;
+use std::time::Duration;
 
 fn main() -> ExitCode {
     let mut line = String::new();
@@ -20,13 +24,37 @@ fn main() -> ExitCode {
         eprintln!("unsupported worker protocol: {}", request.protocol);
         return ExitCode::from(1);
     }
-    let response = match gts_evidence::run_test(
-        std::path::Path::new(&request.workspace),
-        &request.graph,
-        &request.test_id,
-    ) {
-        Ok(observation) => WorkerResponse::success(observation),
-        Err(error) => WorkerResponse::failure(error.to_string()),
+    let response = match request.request {
+        WorkerRequestKind::Test {
+            graph,
+            test_id,
+            workspace,
+            ..
+        } => match gts_evidence::run_test(std::path::Path::new(&workspace), &graph, &test_id) {
+            Ok(observation) => WorkerResponse::test(observation),
+            Err(error) => WorkerResponse::failure(error.to_string()),
+        },
+        WorkerRequestKind::Command {
+            argv,
+            workspace,
+            timeout_secs,
+        } => match gts_evidence::run_command(
+            &argv,
+            std::path::Path::new(&workspace),
+            Duration::from_secs(timeout_secs),
+        ) {
+            Ok(output) => {
+                let mut combined = output.stdout;
+                combined.extend_from_slice(&output.stderr);
+                WorkerResponse::command(WorkerCommandOutput {
+                    exit_code: output.exit_code,
+                    output_sha256: gts_model::sha256_hex(&combined),
+                    output_hex: hex_encode(&combined),
+                    output_truncated: output.output_truncated,
+                })
+            }
+            Err(error) => WorkerResponse::failure(error.to_string()),
+        },
     };
     let bytes = match serde_json::to_vec(&response) {
         Ok(bytes) => bytes,

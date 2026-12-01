@@ -145,9 +145,7 @@ impl App {
             std::time::Duration::from_secs(timeout_secs),
         )?;
         let exit_code = output.exit_code;
-        let mut combined = output.stdout;
-        combined.extend_from_slice(&output.stderr);
-        let output_sha256 = gts_proof::sha256_bytes(&combined);
+        let output_sha256 = output.combined_sha256();
         let report = EffectExecutionReport {
             id: effect_id.into(),
             node: node.clone(),

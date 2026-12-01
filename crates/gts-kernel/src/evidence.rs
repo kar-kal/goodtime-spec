@@ -217,8 +217,8 @@ impl App {
         validate_semantic_report(&after.graph, &parsed, &self.root, self.workspace.as_ref())?;
         self.artifacts.put_bytes(&bytes)?;
         let provider = next_provider(&after.events, "SEM-")?;
-        let mut combined = Vec::new();
-        combined.extend_from_slice(&output.stdout);
+        let output_sha256 = output.combined_sha256();
+        let mut combined = output.stdout.clone();
         combined.extend_from_slice(&output.stderr);
         self.artifacts.put_bytes(&combined)?;
         let reservation = self.reserve_capability(
@@ -245,7 +245,7 @@ impl App {
                 run: Some(SemanticRun {
                     argv,
                     exit_code: output.exit_code,
-                    output_sha256: gts_model::sha256_hex(&combined),
+                    output_sha256,
                     output_truncated: output.output_truncated,
                     at: self.clock.now(),
                 }),

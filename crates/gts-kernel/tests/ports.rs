@@ -60,6 +60,7 @@ impl TestRunner for FakeRunner {
             stdout: Vec::new(),
             stderr: Vec::new(),
             output_truncated: false,
+            output_sha256: None,
         })
     }
 }

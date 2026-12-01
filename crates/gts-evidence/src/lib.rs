@@ -351,6 +351,18 @@ pub struct CommandOutput {
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
     pub output_truncated: bool,
+    #[doc(hidden)]
+    pub output_sha256: Option<String>,
+}
+
+impl CommandOutput {
+    pub fn combined_sha256(&self) -> String {
+        self.output_sha256.clone().unwrap_or_else(|| {
+            let mut combined = self.stdout.clone();
+            combined.extend_from_slice(&self.stderr);
+            gts_model::sha256_hex(&combined)
+        })
+    }
 }
 
 fn configure_runner(command: &mut Command) {
@@ -764,6 +776,7 @@ pub fn run_command(
         stdout,
         stderr,
         output_truncated: stdout_truncated || stderr_truncated,
+        output_sha256: None,
     })
 }
 

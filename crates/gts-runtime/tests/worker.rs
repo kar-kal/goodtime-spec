@@ -50,3 +50,36 @@ fn remote_worker_errors_are_reported() {
         .unwrap_err();
     assert!(error.to_string().contains("unknown test"), "{error}");
 }
+
+#[test]
+fn remote_worker_returns_command_output_and_hash() {
+    let dir = tempfile::tempdir().unwrap();
+    let runner = RemoteTestRunner::new(vec![env!("CARGO_BIN_EXE_gts-worker").into()]);
+    let output = runner
+        .run_command(
+            &["sh".into(), "-c".into(), "printf command-ok".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+    assert_eq!(output.exit_code, 0);
+    assert_eq!(output.stdout, b"command-ok");
+    assert_eq!(
+        output.combined_sha256(),
+        gts_model::sha256_hex(b"command-ok")
+    );
+}
+
+#[test]
+fn remote_worker_command_errors_are_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let runner = RemoteTestRunner::new(vec![env!("CARGO_BIN_EXE_gts-worker").into()]);
+    let error = runner
+        .run_command(
+            &["definitely-not-a-command".into()],
+            dir.path(),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("runner"), "{error}");
+}
