@@ -107,6 +107,7 @@ tests are the current evidence for the affected claims.
 | Remote pool health is observable, queued work is cancellable, and descendants are cleaned | `pool_health_reports_active_idle_and_queued_work`; `queued_request_can_be_cancelled_before_it_starts`; `cancel_kills_worker_descendants_in_the_process_group` | PASS |
 | Kernel test and effect execution work over a remote workspace and verify offline | `kernel_test_and_effect_execute_on_a_remote_workspace_and_verify` | PASS |
 | Empty-workspace bundles verify as directories and archives | `empty_workspace_bundles_verify_in_directory_and_archive_form` | PASS |
+| Worker journal survives crashes and bounds replay tombstones | `journal_started_marker_survives_a_worker_crash_and_blocks_replay`; `journal_compaction_removes_orphan_temp_files`; `journal_expired_markers_are_bounded` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.

@@ -172,10 +172,12 @@ descendant cleanup.
 Status: passed at the execution-plane level. CLI remote-worker configuration and
 networked control transport move to later gates.
 
-## Gate 11 — Durable operations
+## Gate 11 — Durable operations (in progress)
 
 - Make the worker journal crash-consistent (fsync/rename, started/expired
-  cleanup, retention policy).
+  cleanup, retention policy). (Implemented: atomic file and directory syncs,
+  durable started markers, started-aware compaction, bounded expired tombstones,
+  orphan temp cleanup, and a crash/restart test.)
 - Port artifact GC and bundle output to remote-capable ports; remove remaining
   local archive assumptions.
 - Add worker/journal/doctor observability and audit export.
