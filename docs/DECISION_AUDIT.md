@@ -117,6 +117,7 @@ tests are the current evidence for the affected claims.
 | Hardware-key and SSO options are evaluated with software keys as the default | `docs/TRUST_ANCHOR_EVALUATION.md`; `doctor_warns_about_group_accessible_authority_key`; rotation, registry, multi-run, and remote-store tests | PASS |
 | Typed SDK and broker worker management work in-process and over the host protocol | `sdk_drives_worker_management_and_audit`; `sdk_requires_the_worker_management_capability`; `sdk_speaks_the_host_protocol_over_a_socket` | PASS |
 | CLI authority commands create and list isolated runs | `authority_commands_create_and_list_isolated_runs` | PASS |
+| Windows target Clippy, reproducible release builds, and dependency policy pass | Windows target Clippy; `tools/reproducible.sh`; `cargo deny check` | PASS |
 | Authority store crash and I/O faults recover committed state | `real_process_crash_matrix_recovers_committed_state`; `checkpoint_io_faults_never_expose_mixed_state` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 

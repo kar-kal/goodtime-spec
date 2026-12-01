@@ -226,7 +226,9 @@ integration are optional follow-ups rather than required gate items.
   commands. `gts authority create/list` exposes multi-run management. Full CLI
   command-layer sharing and non-local transport security remain.)
 - Complete Windows runtime CI, reproducible-build measurement, and dependency
-  advisory handling.
+  advisory handling. (Implemented: cfg-gated Windows compilation, Windows CI
+  matrix, `tools/reproducible.sh` with a repeatable release hash, and
+  `deny.toml` plus `tools/dependency_audit.sh`.)
 - Write the threat model, operations guide, and ADR consolidation.
 - Keep release packaging manual-upload-only and evidence-backed.
 
