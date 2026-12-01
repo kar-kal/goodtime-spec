@@ -202,8 +202,10 @@ evidence is explicitly out of scope for this gate and remains a revisit trigger.
   issuers in kernel and verifier, rotation-window checks, `gts workers`, and an
   active-grant distribution payload.)
 - Support multi-run/multi-tenant authority state and remote store adapters.
-  (Multi-run implemented: `MultiRunAuthority` shares one anchor across isolated
-  `runs/<slug>` roots; remote store adapters remain.)
+  (Implemented: `MultiRunAuthority` shares one anchor across isolated
+  `runs/<slug>` roots; `RemoteStore` provides tenant-scoped versioned state with
+  CAS, validation, and remote archives over a backend trait. Network backends
+  remain a later adapter.)
 - Keep local single-run mode as the default.
 - Evaluate hardware-backed keys and platform SSO as optional trust anchors.
 

@@ -113,6 +113,7 @@ tests are the current evidence for the affected claims.
 | Journal fsync boundaries never replay side effects under process crash | `journal_fsync_fault_matrix_never_replays_side_effects` | PASS |
 | Worker grants require a trusted authority and the registry exposes rotation/revocation | `worker_grant_issuer_must_be_trusted`; `worker_registry_reports_trust_anchors_and_revocation`; `untrusted_authority_fails_worker_grant_verification` | PASS |
 | Multiple runs share one authority anchor while keeping isolated state | `multi_run_authority_isolates_runs_and_shares_an_anchor`; `multi_run_authority_rejects_duplicate_names_and_symlinked_runs` | PASS |
+| Remote store tenants are isolated, stale commits conflict, and tampered state fails closed | `remote_store_isolates_tenants_and_rejects_stale_commits`; `remote_store_persists_a_kernel_run_and_verifiable_bundle`; `remote_store_rejects_tampered_state` | PASS |
 | Authority store crash and I/O faults recover committed state | `real_process_crash_matrix_recovers_committed_state`; `checkpoint_io_faults_never_expose_mixed_state` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
