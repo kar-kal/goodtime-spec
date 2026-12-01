@@ -76,6 +76,7 @@ tests are the current evidence for the affected claims.
 | Event hashes bind the run id | `run_id_is_part_of_the_hash_chain`; v2→v3 migration test | PASS |
 | Legacy event schemas cannot be written back | `legacy_event_schema_cannot_be_written_back` | PASS |
 | Legacy v2 bundles verify through legacy chain validation | `legacy_v2_bundle_still_verifies` | PASS |
+| Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.
 

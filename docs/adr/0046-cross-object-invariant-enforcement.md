@@ -100,6 +100,7 @@ were cross-object invariants, not missing happy-path coverage.
 | V-15 | Event hashes bind the run id and legacy chains migrate explicitly | Unit and migration tests | `run_id_is_part_of_the_hash_chain`; `dry_run_is_byte_identical_and_apply_rewrites_hashes_for_v3` | PASS |
 | V-16 | Legacy event schemas cannot be written back after migration | Store test | `legacy_event_schema_cannot_be_written_back` | PASS |
 | V-17 | Legacy v2 bundles remain verifiable through legacy chain validation | Bundle test | `legacy_v2_bundle_still_verifies` | PASS |
+| V-18 | Oversized evidence/report reads fail closed before allocation | Unit tests | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 
 ## Revisit triggers
 
