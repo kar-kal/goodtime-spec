@@ -195,6 +195,8 @@ fn slug(name: &str) -> Result<String, AuthorityError> {
 }
 
 fn write_new(path: &Path, bytes: &[u8], mode: u32) -> Result<(), AuthorityError> {
+    #[cfg(not(unix))]
+    let _ = mode;
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

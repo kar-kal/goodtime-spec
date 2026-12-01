@@ -554,8 +554,10 @@ fn observe_descendants(
             return Err(EvidenceError::Runner("cannot inspect process tree".into()));
         }
         let result = (|| {
-            let mut entry = PROCESSENTRY32W::default();
-            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut entry = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..PROCESSENTRY32W::default()
+            };
             if Process32FirstW(snapshot, &mut entry) == 0 {
                 return Err(EvidenceError::Runner("cannot inspect process tree".into()));
             }

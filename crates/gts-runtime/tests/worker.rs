@@ -1,6 +1,8 @@
 use gts_kernel::TestRunner;
 use gts_model::{Profile, Run, RunGraph, RunKind, RunnerKind, TestDecl};
-use gts_runtime::worker::{ControlAuthority, ControlUpdate, RemoteTestRunner};
+use gts_runtime::worker::RemoteTestRunner;
+#[cfg(unix)]
+use gts_runtime::worker::{ControlAuthority, ControlUpdate};
 
 fn graph() -> RunGraph {
     let mut graph = RunGraph::new(Run {

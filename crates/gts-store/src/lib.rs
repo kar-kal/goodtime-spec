@@ -602,6 +602,8 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
 }
 
 fn sync_dir(path: &Path) -> Result<(), StoreError> {
+    #[cfg(not(unix))]
+    let _ = path;
     #[cfg(unix)]
     {
         File::open(path)

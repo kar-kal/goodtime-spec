@@ -21,3 +21,17 @@ jobs:
         run: ./tools/verify.sh
       - name: Release build
         run: cargo build --release -p goodtime-spec
+
+  supply-chain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: Dependency policy and advisories
+        run: ./tools/dependency_audit.sh
+      - name: Reproducible release build
+        run: ./tools/reproducible.sh

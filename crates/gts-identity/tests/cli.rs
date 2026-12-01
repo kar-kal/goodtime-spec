@@ -78,26 +78,25 @@ fn keygen_sign_and_verify_roundtrip() {
     assert_eq!(rejected.status.code(), Some(1));
 }
 
+#[cfg(unix)]
 #[test]
 fn private_key_file_is_owner_only_on_unix() {
-    if cfg!(unix) {
-        let dir = tempfile::tempdir().unwrap();
-        let private = dir.path().join("key.pem");
-        let public = dir.path().join("key.spki.pem");
-        assert!(
-            tool()
-                .args(["keygen", "--private"])
-                .arg(&private)
-                .args(["--public"])
-                .arg(&public)
-                .status()
-                .unwrap()
-                .success()
-        );
-        use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(&private).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
-    }
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let private = dir.path().join("key.pem");
+    let public = dir.path().join("key.spki.pem");
+    assert!(
+        tool()
+            .args(["keygen", "--private"])
+            .arg(&private)
+            .args(["--public"])
+            .arg(&public)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mode = fs::metadata(&private).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
 }
 
 #[test]

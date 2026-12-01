@@ -626,6 +626,8 @@ fn write_new_public(path: &Path, bytes: &[u8]) -> Result<(), AppError> {
 }
 
 fn write_new(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
+    #[cfg(not(unix))]
+    let _ = mode;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -694,6 +696,8 @@ fn authority_allows_issuer(
 }
 
 fn write_replace(path: &Path, bytes: &[u8], mode: u32) -> Result<(), AppError> {
+    #[cfg(not(unix))]
+    let _ = mode;
     let parent = path
         .parent()
         .ok_or_else(|| AppError::Io(format!("{} has no parent", path.display())))?;

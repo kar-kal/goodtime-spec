@@ -1,8 +1,11 @@
 use gts_app::{App, WorkerGrantRequest};
 use gts_broker::{CAP_APP_COMMANDS, CAP_HOST_WORKERS};
 use gts_model::{ActorIdentity, ActorRole, EventBody, Profile, RunKind};
+#[cfg(unix)]
 use gts_runtime::Runtime;
-use gts_runtime::sdk::{Client, FrameTransport, InProcessTransport, SdkError};
+#[cfg(unix)]
+use gts_runtime::sdk::FrameTransport;
+use gts_runtime::sdk::{Client, InProcessTransport, SdkError};
 
 fn actor(role: ActorRole, session: &str) -> ActorIdentity {
     ActorIdentity {

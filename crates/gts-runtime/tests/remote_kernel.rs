@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 use gts_kernel::{App, NewTest, PolicyKey};
 use gts_model::{ActorIdentity, ActorRole, EventBody, Profile, RunKind, RunnerKind};
 use gts_runtime::worker::{RemoteTestRunner, WorkspaceFile};
