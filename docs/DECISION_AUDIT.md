@@ -122,6 +122,7 @@ tests are the current evidence for the affected claims.
 | Signed checkpoints detect rewritten history against an external anchor | `checkpoint_binds_authority_and_history`; `checkpoint_anchors_bundle_history_and_tree`; `checkpoint_create_and_verify_bind_the_event_head` | PASS |
 | Checkpoint witness quorum rejects duplicate or insufficient witnesses | `witness_quorum_requires_unique_valid_signers`; CLI witness test | PASS |
 | PostgreSQL remote store persists, isolates tenants, and rejects stale commits | `postgres_backend_persists_isolates_and_rejects_stale_commits` | PASS |
+| Networked control pushes versions, ACKs, reconnects, and fails closed | `network_control_pushes_versions_and_reconnects`; `network_control_rejects_a_wrong_secret_and_fails_closed`; `network_control_stop_fails_closed` | PASS |
 | Authority store crash and I/O faults recover committed state | `real_process_crash_matrix_recovers_committed_state`; `checkpoint_io_faults_never_expose_mixed_state` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 

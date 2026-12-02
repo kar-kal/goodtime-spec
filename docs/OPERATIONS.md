@@ -69,6 +69,27 @@ gts --worker-command gts-worker \
 `gts journal --dir evidence/journal` reports responses, started markers,
 expired tombstones, limits, and temporary files.
 
+## Networked control channel
+
+Use the API in an authority service:
+
+```rust
+let server = ControlServer::bind("127.0.0.1:7447", secret)?;
+server.push(active_grants)?;
+```
+
+Runner side:
+
+```rust
+let (runner, _client) = NetworkControlClient::attach(
+    runner, server.addr(), "runner-a", secret)?;
+```
+
+HMAC authenticates the handshake, versions are ACKed, and a lost connection
+cancels in-flight requests until reconnect. The channel is not TLS-encrypted;
+keep it on a trusted network until a TLS transport is added. Keep `_client`
+alive for the lifetime of the runner.
+
 ## Multi-run authority
 
 ```bash

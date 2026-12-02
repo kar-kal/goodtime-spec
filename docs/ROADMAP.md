@@ -272,11 +272,16 @@ hardware witnesses remain future work.
 - Add witness quorum for checkpoints. (Implemented: witness signatures, threshold
   verification, duplicate rejection, CLI witness creation, and bundle fields.)
 
-## Gate 15 — Remote operations (in progress)
+## Gate 15 — Remote operations (passed)
 
 - Add a durable PostgreSQL remote store backend. (Implemented: tenant/key rows,
   `FOR UPDATE` CAS, integration test, and CI service container.)
-- Add a network control channel with authentication.
+- Add a network control channel with authentication. (Implemented: framed TCP
+  HMAC challenge-response, version/ACK push, reconnect snapshots, and
+  fail-closed disconnect tests; TLS/mTLS remains a follow-up.)
+
+Exit evidence: a durable Postgres store and a networked control channel with
+version/ACK/reconnect behavior.
 
 ## Future work
 
