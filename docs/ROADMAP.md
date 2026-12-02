@@ -297,7 +297,8 @@ services; release artifacts carry OIDC-bound Sigstore bundles.
   (Implemented: `GTS_STORE_IO_FAULT`, `GTS_JOURNAL_IO_FAULT`, and fail-closed
   regression tests.)
 - Add VM/block-layer power-loss evidence. (Implemented as a macOS APFS image
-  crash + forced detach/reattach check; real VM/device power loss remains a
+  crash + forced detach/reattach check and a Linux guest VM ext4 crash that
+  kills the VM without unmounting; physical host power loss remains a
   documented residual risk.)
 - Complete Windows runtime test parity and cross-platform hash collection.
   (Implemented: Windows CI matrix plus per-platform build hash artifacts.)

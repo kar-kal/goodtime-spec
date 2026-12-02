@@ -207,14 +207,18 @@ must never be acknowledged as successful commits.
 
 ```bash
 ./tools/powerloss_image.sh
+./tools/linux_vm_powerloss.sh
 python3 tools/cross_platform_hashes.py --output dist/hashes/macos.json
 ```
 
 The image check crashes the store after the journal write, force-detaches an
 APFS image, reattaches it, and accepts only the original state with zero events
 or the committed state with one event; a journal residue or mixed state fails.
-This is not a physical power-cut test. CI collects one hash artifact per
-platform, without claiming cross-platform binary equality.
+The Linux variant loop-mounts a host-formatted ext4 image inside Apple's
+native container VM, crashes after the journal write, kills the VM without
+unmounting, and reattaches the image in a fresh VM. It accepts only the original
+or committed state. Neither check is a physical host power cut. CI collects one
+hash artifact per platform, without claiming cross-platform binary equality.
 
 ## Known limitations
 
