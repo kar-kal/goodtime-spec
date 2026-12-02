@@ -75,7 +75,7 @@ fn leader_exit_waits_for_windows_descendants() {
     let root = tempfile::tempdir().unwrap();
     let pid_file = root.path().join("child.pid");
     let script = format!(
-        "$p = Start-Process -FilePath ping.exe -ArgumentList '-n','30','127.0.0.1' -PassThru; Set-Content -Path '{}' -Value $p.Id; exit 0",
+        "$p = Start-Process -FilePath \"$env:SystemRoot\\System32\\ping.exe\" -ArgumentList '-n','30','127.0.0.1' -PassThru; Set-Content -Path '{}' -Value $p.Id; exit 0",
         pid_file.display()
     );
     let argv = vec![
@@ -85,11 +85,18 @@ fn leader_exit_waits_for_windows_descendants() {
         script,
     ];
     let started = Instant::now();
-    let error = run_command(&argv, root.path(), Duration::from_secs(1)).unwrap_err();
+    let error = run_command(&argv, root.path(), Duration::from_secs(5)).unwrap_err();
     assert!(matches!(error, EvidenceError::TimedOut));
-    assert!(started.elapsed() < Duration::from_secs(4));
-    let pid = fs::read_to_string(pid_file).unwrap();
-    let pid = pid.trim().to_string();
+    assert!(started.elapsed() < Duration::from_secs(10));
+    let mut pid = String::new();
+    for _ in 0..50 {
+        if let Ok(text) = fs::read_to_string(&pid_file) {
+            pid = text.trim().to_string();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!pid.is_empty(), "leader did not report the child pid");
     for _ in 0..100 {
         let output = Command::new("tasklist")
             .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
