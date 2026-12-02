@@ -2,6 +2,7 @@
 
 use crate::worker::{ControlUpdate, RemoteTestRunner, hex_encode};
 use gts_identity::WorkerGrant;
+use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::{
     ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection, StreamOwned,
@@ -689,8 +690,7 @@ fn ensure_crypto_provider() {
 }
 
 fn certs_from_pem(pem: &[u8]) -> Result<Vec<CertificateDer<'static>>, String> {
-    let mut reader = std::io::Cursor::new(pem);
-    let certs = rustls_pemfile::certs(&mut reader)
+    let certs = CertificateDer::pem_slice_iter(pem)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| format!("control tls certificate: {error}"))?;
     if certs.is_empty() {
@@ -700,10 +700,7 @@ fn certs_from_pem(pem: &[u8]) -> Result<Vec<CertificateDer<'static>>, String> {
 }
 
 fn private_key_from_pem(pem: &[u8]) -> Result<PrivateKeyDer<'static>, String> {
-    let mut reader = std::io::Cursor::new(pem);
-    rustls_pemfile::private_key(&mut reader)
-        .map_err(|error| format!("control tls private key: {error}"))?
-        .ok_or_else(|| "control tls private key: no key in PEM".into())
+    PrivateKeyDer::from_pem_slice(pem).map_err(|error| format!("control tls private key: {error}"))
 }
 
 fn roots_from_pem(pem: &[u8]) -> Result<RootCertStore, String> {
