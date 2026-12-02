@@ -124,6 +124,8 @@ tests are the current evidence for the affected claims.
 | Checkpoint witness quorum rejects duplicate or insufficient witnesses | `witness_quorum_requires_unique_valid_signers`; CLI witness test | PASS |
 | PostgreSQL remote store persists, isolates tenants, and rejects stale commits | `postgres_backend_persists_isolates_and_rejects_stale_commits` | PASS |
 | Networked control pushes versions, ACKs, reconnects, and fails closed | `network_control_pushes_versions_and_reconnects`; `network_control_rejects_a_wrong_secret_and_fails_closed`; `network_control_stop_fails_closed` | PASS |
+| Control traffic is TLS-only and mutual TLS is enforced | `network_control_rejects_a_client_without_a_certificate` | PASS |
+| The core has no pure re-export facade or unused platform port | `crates/gts-app` and `crates/gts-port` are absent; `gts-kernel` is the only application authority | PASS |
 | Tenant containers isolate data, networks, and writable paths | `test_release_tenant`; `tenant-isolation` CI job | PASS |
 | Release artifacts use Sigstore keyless signing and verification | `test_release_sigstore`; release workflow test | PASS |
 | Store and journal I/O faults fail closed without replaying side effects | `io_faults_leave_the_previous_state_intact`; `journal_io_faults_fail_closed_without_replaying_side_effects` | PASS |

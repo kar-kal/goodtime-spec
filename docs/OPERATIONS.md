@@ -81,17 +81,16 @@ server.push(active_grants)?;
 Runner side:
 
 ```rust
-let (runner, _client) = NetworkControlClient::attach_tls(
+let (runner, _client) = NetworkControlClient::attach(
     runner, server.addr(), "runner-a", secret,
     TlsClientOptions { ca_pem, client_cert_pem, client_key_pem, server_name })?;
 ```
 
 HMAC authenticates the handshake inside TLS, versions are ACKed, and a lost
 connection cancels in-flight requests until reconnect. The server uses
-`ControlServer::bind_tls` with its certificate, key, and optional client CA;
+`ControlServer::bind` with its certificate, key, and optional client CA;
 supplying a client CA enables mutual TLS. Certificates and the HMAC secret are
-distributed out of band. Plaintext `attach`/`bind` remain available only for
-explicit trusted-network deployments. Keep `_client` alive for the lifetime of
+distributed out of band. There is no plaintext control transport. Keep `_client` alive for the lifetime of
 the runner.
 
 ## Multi-run authority

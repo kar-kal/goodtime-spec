@@ -25,9 +25,8 @@ channel open to on-path modification before authentication.
 
 1. Add `TlsServerOptions` and `TlsClientOptions` with PEM certificate, key,
    CA, and optional client certificate material.
-2. Add `ControlServer::bind_tls` and
-   `NetworkControlClient::attach_tls`; keep `bind` and `attach` for explicit
-   plaintext use.
+2. Make `ControlServer::bind` and `NetworkControlClient::attach` take TLS
+   options; remove the plaintext constructors.
 3. Use rustls 0.23 with the `ring` provider, TLS 1.2/1.3, and a caller-pinned
    root CA. No system trust store is assumed.
 4. When `client_ca_pem` is present, require a client certificate (mutual TLS).
@@ -51,7 +50,8 @@ channel open to on-path modification before authentication.
 - Positive: The control channel is confidential and the server is
   authenticated.
 - Positive: Mutual TLS binds client identity in addition to the HMAC secret.
-- Positive: Existing plaintext deployments remain explicit, not implicit.
+- Positive: There is exactly one control transport, so plaintext cannot be
+  selected by mistake.
 - Negative: Certificate provisioning and rotation add operational work.
 - Negative: The CA is pinned by the caller; there is no discovery service.
 - Negative: TLS does not replace the HMAC grant channel.
@@ -60,9 +60,9 @@ channel open to on-path modification before authentication.
 
 | ID | Claim | Check | Evidence | Result |
 |---|---|---|---|---|
-| V-1 | TLS carries versioned grants and reconnects | Integration test | `network_control_tls_pushes_versions_with_mutual_auth` | PASS |
-| V-2 | A client without a certificate is rejected under mTLS | Integration test | `network_control_tls_rejects_a_client_without_a_certificate` | PASS |
-| V-3 | Plaintext and HMAC behavior is unchanged | Existing control tests | `network_control_pushes_versions_and_reconnects` | PASS |
+| V-1 | TLS carries versioned grants and reconnects | Integration test | `network_control_pushes_versions_and_reconnects` | PASS |
+| V-2 | A client without a certificate is rejected under mTLS | Integration test | `network_control_rejects_a_client_without_a_certificate` | PASS |
+| V-3 | Wrong secrets and disconnects still fail closed over TLS | Existing control tests | `network_control_rejects_a_wrong_secret_and_fails_closed`; `network_control_stop_fails_closed` | PASS |
 | V-4 | The workspace still passes | Full verification | `./tools/verify.sh` | PASS |
 
 ## Revisit triggers
@@ -70,9 +70,8 @@ channel open to on-path modification before authentication.
 - Automated certificate rotation or SPIFFE identities.
 - TLS 1.3-only policy or FIPS requirements.
 - A service mesh or broker-provided transport.
-- Removal of the plaintext mode.
 
 ## Rollback
 
-Remove the TLS options and constructors. The HMAC protocol and frame format
-are unchanged; plaintext remains available.
+Remove the TLS options and restore plaintext constructors. The HMAC protocol
+and frame format are unchanged.

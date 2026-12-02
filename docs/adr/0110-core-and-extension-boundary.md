@@ -30,23 +30,25 @@ of code with no production caller and one boundary problem:
 
 1. The **core product** is: `gts-model`, `gts-nexus`, `gts-store`,
    `gts-workflow`, `gts-evidence`, `gts-capability`, `gts-kernel`,
-   `gts-app`, `gts-proof`, `gts-verify`, `gts-identity`,
-   `gts-artifact`, `gts-runtime`, and the `gts` CLI.
+   `gts-proof`, `gts-verify`, `gts-identity`, `gts-artifact`,
+   `gts-runtime`, and the `gts` CLI.
 2. Move remote adapters to the optional **`gts-remote`** crate:
    `remote_store`, `control_net`, and `remote_artifacts`. The default
    binary does not depend on PostgreSQL, rustls, or rcgen.
-3. Remove `gts-port`; the supported extension contracts are the kernel ports
+3. Remove the `gts-app` facade; callers use `gts-kernel` directly.
+4. Remove `gts-port`; the supported extension contracts are the kernel ports
    (`StorePort`, `ArtifactPort`, `WorkspacePort`, `TreePort`,
    `TestRunner`, `EvidencePort`, `BundleDestinationPort`) and the host
    protocol/broker.
-4. Remove `StatelessCapabilityAuthority`; signed work grants and leases are the
+5. Remove `StatelessCapabilityAuthority`; signed work grants and leases are the
    only supported remote execution authorization. ADR-0045 is superseded in
    this part by this ADR.
-5. Compile crash and I/O fault hooks only in debug builds. Release binaries
+6. Remove the plaintext control-channel transport; only TLS/mTLS remains.
+7. Compile crash and I/O fault hooks only in debug builds. Release binaries
    have no environment-triggered fault paths.
-6. Keep deployment and release assets (`deploy/tenant`, Sigstore workflow,
+8. Keep deployment and release assets (`deploy/tenant`, Sigstore workflow,
    power-loss scripts) outside the core crates.
-7. Keep ADRs as historical records; the decision register states the current
+9. Keep ADRs as historical records; the decision register states the current
    boundary.
 
 ## Assumptions
@@ -59,7 +61,9 @@ of code with no production caller and one boundary problem:
 ## Consequences
 
 - Positive: The default binary has a smaller dependency and attack surface.
-- Positive: Two dead code paths are gone.
+- Positive: Two dead code paths and one redundant control transport are gone.
+- Positive: `gts-kernel` is the only application authority; there is no
+  re-export crate in the call chain.
 - Positive: Release builds cannot be crashed or faulted by environment
   variables.
 - Positive: Remote functionality stays available as an explicit extension.

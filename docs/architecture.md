@@ -34,7 +34,6 @@
   replaceable kernel ports; bundle entries stream from workspace and artifact
   sources with per-entry hash verification, and bundle output is delegated to a
   destination port.
-- `gts-app`: runtime-facing facade that re-exports the kernel; no policy.
 - `gts-remote`: optional remote store, TLS control channel, and remote artifact adapters; not linked into the default `gts` binary.
 - `gts-runtime`: CLI dispatch, plugin-host framing, broker composition, remote
   pooled persistent test/command worker protocol with bounded responses,
