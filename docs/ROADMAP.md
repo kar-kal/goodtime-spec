@@ -277,8 +277,8 @@ hardware witnesses remain future work.
 - Add a durable PostgreSQL remote store backend. (Implemented: tenant/key rows,
   `FOR UPDATE` CAS, integration test, and CI service container.)
 - Add a network control channel with authentication. (Implemented: framed TCP
-  HMAC challenge-response, version/ACK push, reconnect snapshots, and
-  fail-closed disconnect tests; TLS/mTLS remains a follow-up.)
+  HMAC challenge-response, TLS/mTLS transport, version/ACK push, reconnect
+  snapshots, and fail-closed disconnect tests.)
 
 Exit evidence: a durable Postgres store and a networked control channel with
 version/ACK/reconnect behavior.

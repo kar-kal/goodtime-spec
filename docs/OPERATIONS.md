@@ -81,14 +81,18 @@ server.push(active_grants)?;
 Runner side:
 
 ```rust
-let (runner, _client) = NetworkControlClient::attach(
-    runner, server.addr(), "runner-a", secret)?;
+let (runner, _client) = NetworkControlClient::attach_tls(
+    runner, server.addr(), "runner-a", secret,
+    TlsClientOptions { ca_pem, client_cert_pem, client_key_pem, server_name })?;
 ```
 
-HMAC authenticates the handshake, versions are ACKed, and a lost connection
-cancels in-flight requests until reconnect. The channel is not TLS-encrypted;
-keep it on a trusted network until a TLS transport is added. Keep `_client`
-alive for the lifetime of the runner.
+HMAC authenticates the handshake inside TLS, versions are ACKed, and a lost
+connection cancels in-flight requests until reconnect. The server uses
+`ControlServer::bind_tls` with its certificate, key, and optional client CA;
+supplying a client CA enables mutual TLS. Certificates and the HMAC secret are
+distributed out of band. Plaintext `attach`/`bind` remain available only for
+explicit trusted-network deployments. Keep `_client` alive for the lifetime of
+the runner.
 
 ## Multi-run authority
 
@@ -165,6 +169,19 @@ that tenant A cannot see tenant B's mount or DNS name. The check runs in CI;
 local macOS without Docker can run the native `container` variant; CI still
 uses Docker Compose.
 
+## Remote artifacts and GC
+
+```rust
+let artifacts = RemoteArtifacts::new(Arc::new(backend), "tenant-a")?;
+let app = App::open(root).with_artifacts(Arc::new(artifacts));
+```
+
+Artifact GC keeps its dry-run and capability gate. After the `ArtifactsPruned`
+event commits, the kernel calls `ArtifactPort::delete` for every pruned hash.
+Local artifacts delete idempotently; `RemoteArtifacts` deletes through
+`RemoteArtifactBackend`. A failed delete is reported in
+`ArtifactGcReport::cleanup_warning` rather than silently succeeding.
+
 ## Backup and restore
 
 - Back up the entire run root, including `.goodtime`, workspace, and the
@@ -226,8 +243,9 @@ hash artifact per platform, without claiming cross-platform binary equality.
   are covered.
 - Hardware-backed keys and SSO are evaluated but not implemented; software
   Ed25519 keys remain the default.
-- Remote store adapter ships with an in-memory backend; network backends and
-  remote artifact deletion are future work.
+- Remote store adapter ships with an in-memory and PostgreSQL backend;
+  `RemoteArtifacts` supports tenant-scoped physical deletion, but a production
+  object-store backend and CLI wiring remain future work.
 - Non-local SDK transport authentication is not implemented.
 - Windows runtime tests run in CI; local macOS testing compiles the Windows
   target but does not execute it.

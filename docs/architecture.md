@@ -46,11 +46,11 @@
   keys and SSO, a typed SDK over the host protocol, CLI authority management, per-tenant
   container isolation, Sigstore keyless release verification, Windows-target CI,
   reproducible release measurement, a dependency policy, a versioned grant
-  control channel, a networked HMAC control transport, run/node scopes, signed
+  control channel, a TLS-capable networked HMAC control transport, run/node scopes, signed
   execution receipts, remote workspace handles, kernel
   test/effect composition, a crash-consistent worker journal with status
-  reporting, fsync/I/O fault evidence, and block-image reattach checks, remote-capable bundle sinks and
-  archive inventory, pooled worker health, audit export, and process-group
+  reporting, fsync/I/O fault evidence, and block-image reattach checks, remote-capable bundle sinks,
+  tenant-scoped remote artifacts with physical GC, and archive inventory, pooled worker health, audit export, and process-group
   cleanup.
 - `gts-cli`: thin binary entry point into the runtime.
 

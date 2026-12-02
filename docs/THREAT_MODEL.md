@@ -72,7 +72,8 @@ kernel to remote store, bundle to verifier, and CI to release artifact.
 
 - Impact: untrusted code runs with authority data or produces evidence.
 - Mitigations: worker token, signed requests/responses, enrolled grants,
-  action/run/node scopes, revocation, control-channel versioning, receipts.
+  action/run/node scopes, revocation, control-channel versioning, TLS/mTLS
+  transport, receipts.
 - Residual: a compromised worker host can still return false outputs for its
   authorized actions.
 - Evidence: `signed_worker_*`, `worker_grant_enforces_run_and_node_scope`,

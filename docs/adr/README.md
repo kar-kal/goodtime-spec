@@ -26,6 +26,7 @@ the canonical status index; `docs/architecture.md` is the current synthesis.
 | Remote operations | 0099–0100 | PostgreSQL remote store and networked control channel |
 | Tenant and release identity | 0101–0102 | container isolation and Sigstore keyless release |
 | Fault hardening | 0103–0107 | store/journal I/O faults, block-image reattach, Linux guest VM power loss, cross-platform hashes, CI hardening, and executed keyless release acceptance |
+| Transport and storage | 0108–0109 | TLS/mTLS control channel and remote artifact physical GC |
 
 ## Superseded decisions
 
