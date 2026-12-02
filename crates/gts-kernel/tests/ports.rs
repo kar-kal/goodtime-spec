@@ -685,7 +685,7 @@ fn remote_bundle_destination_materializes_verifiable_directory_and_archive() {
         .unwrap();
 
     let materialized = dir.path().join("materialized");
-    let prefix = format!("{}/remote-dir/", workspace_root.display());
+    let prefix = format!("{}/", workspace_root.join("remote-dir").display());
     for (key, bytes) in destination.directory_objects.lock().unwrap().iter() {
         let relative = key.strip_prefix(&prefix).expect("remote directory key");
         let target = materialized.join(relative);
@@ -697,7 +697,10 @@ fn remote_bundle_destination_materializes_verifiable_directory_and_archive() {
         .unwrap();
     assert!(directory_report.manifest_ok, "{directory_report:?}");
 
-    let archive_key = format!("{}/remote-archive.tar.gz", workspace_root.display());
+    let archive_key = workspace_root
+        .join("remote-archive.tar.gz")
+        .to_string_lossy()
+        .into_owned();
     let archive_bytes = destination
         .archive_objects
         .lock()
