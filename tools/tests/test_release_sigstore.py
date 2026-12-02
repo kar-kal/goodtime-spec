@@ -8,8 +8,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "tools" / "sigstore_release.py"
 
-FAKE = r'''#!/usr/bin/env python3
-import os
+FAKE = r'''import os
 from pathlib import Path
 import sys
 args = sys.argv[1:]
@@ -22,13 +21,24 @@ if args and args[0] == "verify-blob" and os.environ.get("COSIGN_FAIL") == "1":
 '''
 
 
+def fake_cosign(root: Path) -> Path:
+    script = root / "cosign.py"
+    script.write_text(FAKE)
+    if os.name == "nt":
+        launcher = root / "cosign.cmd"
+        launcher.write_text(f'@echo off\r\n"{sys.executable}" "{script}" %*\r\n')
+        return launcher
+    launcher = root / "cosign"
+    launcher.write_text("#!/usr/bin/env python3\n" + FAKE)
+    launcher.chmod(0o755)
+    return launcher
+
+
 class SigstoreReleaseTests(unittest.TestCase):
     def run_script(self, *args: str, fail: bool = False) -> subprocess.CompletedProcess[str]:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            fake = root / "cosign"
-            fake.write_text(FAKE)
-            fake.chmod(0o755)
+            fake = fake_cosign(root)
             log = root / "cosign.log"
             env = os.environ.copy()
             env["COSIGN_BIN"] = str(fake)
@@ -48,9 +58,7 @@ class SigstoreReleaseTests(unittest.TestCase):
             root = Path(temp)
             artifact = root / "gts-1.0.0.tar.gz"
             artifact.write_bytes(b"artifact")
-            fake = root / "cosign"
-            fake.write_text(FAKE)
-            fake.chmod(0o755)
+            fake = fake_cosign(root)
             log = root / "cosign.log"
             env = os.environ.copy()
             env["COSIGN_BIN"] = str(fake)

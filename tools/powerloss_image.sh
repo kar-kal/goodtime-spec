@@ -7,7 +7,7 @@ if [ "$(uname)" != Darwin ]; then
 fi
 
 cd "$(dirname "$0")/.."
-WORK=$(mktemp -d /private/var/folders/ts/l9f_xn1d10372jp3_1vj7g340000gn/T/opencode/gts-powerloss.XXXXXX)
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/gts-powerloss.XXXXXX")
 IMG="$WORK/disk.sparseimage"
 MOUNT="$WORK/mnt"
 mkdir -p "$MOUNT"

@@ -21,7 +21,7 @@ gts-nexus = { path = "../gts-nexus" }
 gts-store = { path = "../gts-store" }
 gts-verify = { path = "../gts-verify" }
 gts-workflow = { path = "../gts-workflow" }
-chrono.workspace = true
+time.workspace = true
 getrandom.workspace = true
 flate2.workspace = true
 serde.workspace = true
@@ -36,7 +36,7 @@ zeroize.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
-chrono.workspace = true
+time.workspace = true
 getrandom.workspace = true
 ed25519-dalek.workspace = true
 flate2.workspace = true

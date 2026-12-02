@@ -390,17 +390,17 @@ struct ProcessInfo {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn process_start_identity(pid: u32) -> Option<String> {
     #[cfg(target_os = "linux")]
-    {
+    let identity = {
         let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
         let fields = text
             .rsplit_once(')')?
             .1
             .split_whitespace()
             .collect::<Vec<_>>();
-        return fields.get(19).map(|value| (*value).to_string());
-    }
+        fields.get(19).map(|value| (*value).to_string())
+    };
     #[cfg(target_os = "macos")]
-    {
+    let identity = {
         use std::mem::{MaybeUninit, size_of};
         let mut info = MaybeUninit::<libc::proc_bsdinfo>::uninit();
         let size = size_of::<libc::proc_bsdinfo>() as i32;
@@ -414,14 +414,16 @@ fn process_start_identity(pid: u32) -> Option<String> {
             )
         };
         if result != size {
-            return None;
+            None
+        } else {
+            let info = unsafe { info.assume_init() };
+            Some(format!(
+                "{}:{}",
+                info.pbi_start_tvsec, info.pbi_start_tvusec
+            ))
         }
-        let info = unsafe { info.assume_init() };
-        Some(format!(
-            "{}:{}",
-            info.pbi_start_tvsec, info.pbi_start_tvusec
-        ))
-    }
+    };
+    identity
 }
 
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]

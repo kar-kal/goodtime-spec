@@ -1,6 +1,5 @@
 //! Core declarations and hash-chained facts for goodtime-spec.
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -523,7 +522,7 @@ impl EventLog {
             .last()
             .map(|event| event.hash.as_str())
             .unwrap_or("");
-        let at = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let at = now();
         let mut event = Event {
             seq,
             at,
@@ -849,8 +848,15 @@ impl RunGraph {
     }
 }
 
+pub fn format_time(value: time::OffsetDateTime) -> String {
+    let value = value.replace_nanosecond(0).unwrap_or(value);
+    value
+        .format(&time::format_description::well_known::Rfc3339)
+        .expect("RFC3339 timestamp")
+}
+
 pub fn now() -> String {
-    Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    format_time(time::OffsetDateTime::now_utc())
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -947,7 +953,7 @@ fn is_fixed_numeric_id(id: &str, prefix: &str, width: usize) -> bool {
 }
 
 fn is_timestamp(value: &str) -> bool {
-    DateTime::parse_from_rfc3339(value).is_ok()
+    time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).is_ok()
 }
 
 impl fmt::Display for RunKind {

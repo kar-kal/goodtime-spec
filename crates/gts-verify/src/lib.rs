@@ -7,6 +7,8 @@ use gts_proof::BundleManifest;
 use serde::Serialize;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 pub mod archive;
 
@@ -852,13 +854,13 @@ fn grant_issuer_trusted(
     if keys.last() == Some(issuer) {
         return Ok(true);
     }
-    let issued = chrono::DateTime::parse_from_rfc3339(issued_at)
+    let issued = OffsetDateTime::parse(issued_at, &Rfc3339)
         .map_err(|error| format!("worker grant issued_at is invalid: {error}"))?;
     for rotation in rotations {
         let previous = gts_identity::verifying_key_from_pem(&rotation.previous_public_key)
             .map_err(|error| error.to_string())?;
         if previous == *issuer {
-            let rotated_at = chrono::DateTime::parse_from_rfc3339(&rotation.rotated_at)
+            let rotated_at = OffsetDateTime::parse(&rotation.rotated_at, &Rfc3339)
                 .map_err(|error| format!("rotation time is invalid: {error}"))?;
             return Ok(issued <= rotated_at);
         }
@@ -1005,7 +1007,7 @@ fn authority_issuer_allowed(
     if !keys.contains(issuer) {
         return Ok(false);
     }
-    let issued_at = chrono::DateTime::parse_from_rfc3339(issued_at)
+    let issued_at = OffsetDateTime::parse(issued_at, &Rfc3339)
         .map_err(|error| format!("invalid lease issued_at: {error}"))?;
     for rotation in rotations {
         let previous = gts_identity::verifying_key_from_pem(&rotation.previous_public_key)
@@ -1013,7 +1015,7 @@ fn authority_issuer_allowed(
         if previous != *issuer {
             continue;
         }
-        let rotated_at = chrono::DateTime::parse_from_rfc3339(&rotation.rotated_at)
+        let rotated_at = OffsetDateTime::parse(&rotation.rotated_at, &Rfc3339)
             .map_err(|error| format!("invalid rotation time: {error}"))?;
         if issued_at <= rotated_at {
             return Ok(true);

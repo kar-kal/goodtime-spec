@@ -42,10 +42,10 @@ def ensure_jsonschema():
                 [str(python), "-m", "pip", "install", "-q", "-r", str(RELEASE_REQUIREMENTS)],
                 check=True,
             )
-        os.execv(
-            str(python),
-            [str(python), str(Path(__file__).resolve()), *sys.argv[1:]],
-        )
+        command = [str(python), str(Path(__file__).resolve()), *sys.argv[1:]]
+        if os.name == "nt":
+            raise SystemExit(subprocess.run(command).returncode)
+        os.execv(str(python), command)
 
 
 def validate_sbom(sbom: dict) -> None:

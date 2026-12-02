@@ -20,13 +20,19 @@ fn write_keypair(dir: &Path, name: &str, byte: u8) -> (std::path::PathBuf, std::
     let signing = SigningKey::from_bytes(&[byte; 32]);
     let priv_path = dir.join(format!("{name}.pkcs8.pem"));
     let pub_path = dir.join(format!("{name}.spki.pem"));
-    signing
-        .write_pkcs8_pem_file(&priv_path, LineEnding::LF)
-        .unwrap();
-    signing
-        .verifying_key()
-        .write_public_key_pem_file(&pub_path, LineEnding::LF)
-        .unwrap();
+    fs::write(
+        &priv_path,
+        signing.to_pkcs8_pem(LineEnding::LF).unwrap().as_bytes(),
+    )
+    .unwrap();
+    fs::write(
+        &pub_path,
+        signing
+            .verifying_key()
+            .to_public_key_pem(LineEnding::LF)
+            .unwrap(),
+    )
+    .unwrap();
     (priv_path, pub_path)
 }
 

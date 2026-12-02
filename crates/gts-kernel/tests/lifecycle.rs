@@ -328,9 +328,9 @@ fn precreated_archive_symlinks_do_not_redirect_close() {
     let external = tempfile::tempdir().unwrap();
     let archive_root = dir.path().join(".goodtime/archive");
     std::fs::create_dir_all(&archive_root).unwrap();
-    let now = chrono::Utc::now();
+    let now = time::OffsetDateTime::now_utc();
     for offset in 0..10 {
-        let stamp = (now + chrono::Duration::seconds(offset)).format("%Y-%m-%dT%H%M%SZ");
+        let stamp = gts_model::format_time(now + time::Duration::seconds(offset));
         symlink(
             external.path(),
             archive_root.join(format!("001-demo-{stamp}")),

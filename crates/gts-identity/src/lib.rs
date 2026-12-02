@@ -1,12 +1,13 @@
 //! Ed25519 principal keys and signed review attestations.
 
-use chrono::{DateTime, Utc};
 use ed25519_dalek::pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use pkcs8::LineEnding;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use zeroize::Zeroizing;
 
 pub const REVIEW_ATTESTATION_SCHEMA: &str = "goodtime-spec/review-attestation/v1";
@@ -1062,9 +1063,8 @@ fn verify_signature(
         .map_err(|error| IdentityError::Crypto(format!("{label} signature invalid: {error}")))
 }
 
-fn parse_time(text: &str) -> Result<DateTime<Utc>, IdentityError> {
-    DateTime::parse_from_rfc3339(text)
-        .map(|time| time.with_timezone(&Utc))
+fn parse_time(text: &str) -> Result<OffsetDateTime, IdentityError> {
+    OffsetDateTime::parse(text, &Rfc3339)
         .map_err(|error| IdentityError::Invalid(format!("invalid RFC3339 time {text}: {error}")))
 }
 

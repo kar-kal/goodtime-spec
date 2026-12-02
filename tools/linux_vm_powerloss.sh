@@ -32,7 +32,7 @@ CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
   cargo build --release --target "$TARGET" -p gts-store \
   --bin gts-store-crash-helper --bin gts-store-verify >/dev/null
 
-WORK=$(mktemp -d /private/var/folders/ts/l9f_xn1d10372jp3_1vj7g340000gn/T/opencode/gts-linux-vm.XXXXXX)
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/gts-linux-vm.XXXXXX")
 IMAGE=localhost/gts-linux-fault:local
 BASE=gts-vm-image-base
 A=gts-vm-power-a

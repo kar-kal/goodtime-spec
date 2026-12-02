@@ -1,4 +1,3 @@
-use chrono::SecondsFormat;
 use clap::{Parser, Subcommand};
 use gts_identity::{
     ReviewClaim, WorkLease, WorkLeaseClaim, WorkLeaseUse, generate_keys, sign_review,
@@ -176,7 +175,11 @@ fn run(cli: Cli) -> Result<(), String> {
 }
 
 fn now() -> String {
-    chrono::Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+    let value = time::OffsetDateTime::now_utc();
+    let value = value.replace_nanosecond(0).unwrap_or(value);
+    value
+        .format(&time::format_description::well_known::Rfc3339)
+        .expect("RFC3339 timestamp")
 }
 
 fn read_text(path: &PathBuf) -> Result<String, String> {

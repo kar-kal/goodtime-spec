@@ -1,7 +1,6 @@
 //! Work lease issuance, authority keys, and execution binding.
 
 use super::*;
-use chrono::{SecondsFormat, Utc};
 use ed25519_dalek::SigningKey;
 use gts_identity::{
     AuthorityRotation, Checkpoint, CheckpointClaim, WorkLease, WorkLeaseClaim, WorkLeaseExecution,
@@ -13,6 +12,8 @@ use gts_identity::{
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
+use time::format_description::well_known::Rfc3339;
+use time::{Duration, OffsetDateTime};
 use zeroize::Zeroizing;
 
 const AUTHORITY_PRIVATE: &str = "authority.pk8.pem";
@@ -89,12 +90,11 @@ impl App {
         };
         let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
         let round = workflow.rounds.get(&request.node).copied().unwrap_or(0) + 1;
-        let issued = chrono::DateTime::parse_from_rfc3339(&self.clock.now())
-            .map_err(|error| reject(format!("clock returned an invalid timestamp: {error}")))?
-            .with_timezone(&Utc);
-        let expires = issued + chrono::Duration::seconds(request.ttl_seconds);
-        let issued_at = issued.to_rfc3339_opts(SecondsFormat::Secs, true);
-        let expires_at = expires.to_rfc3339_opts(SecondsFormat::Secs, true);
+        let issued = OffsetDateTime::parse(&self.clock.now(), &Rfc3339)
+            .map_err(|error| reject(format!("clock returned an invalid timestamp: {error}")))?;
+        let expires = issued + Duration::seconds(request.ttl_seconds);
+        let issued_at = gts_model::format_time(issued);
+        let expires_at = gts_model::format_time(expires);
         let mut nonce = [0_u8; 16];
         getrandom::getrandom(&mut nonce)
             .map_err(|error| AppError::Rejected(format!("lease entropy: {error}")))?;
@@ -173,12 +173,11 @@ impl App {
         let snapshot = self.snapshot()?;
         let workflow = project(&snapshot.graph, &snapshot.events)?;
         ensure_active(&workflow)?;
-        let issued = chrono::DateTime::parse_from_rfc3339(&self.clock.now())
-            .map_err(|error| reject(format!("clock returned an invalid timestamp: {error}")))?
-            .with_timezone(&Utc);
-        let expires = issued + chrono::Duration::seconds(request.ttl_seconds);
-        let issued_at = issued.to_rfc3339_opts(SecondsFormat::Secs, true);
-        let expires_at = expires.to_rfc3339_opts(SecondsFormat::Secs, true);
+        let issued = OffsetDateTime::parse(&self.clock.now(), &Rfc3339)
+            .map_err(|error| reject(format!("clock returned an invalid timestamp: {error}")))?;
+        let expires = issued + Duration::seconds(request.ttl_seconds);
+        let issued_at = gts_model::format_time(issued);
+        let expires_at = gts_model::format_time(expires);
         let mut nonce = [0_u8; 16];
         getrandom::getrandom(&mut nonce)
             .map_err(|error| reject(format!("worker grant entropy: {error}")))?;
@@ -341,8 +340,8 @@ impl App {
                 continue;
             }
             entry.status = match (
-                chrono::DateTime::parse_from_rfc3339(&entry.expires_at),
-                chrono::DateTime::parse_from_rfc3339(&now),
+                OffsetDateTime::parse(&entry.expires_at, &Rfc3339),
+                OffsetDateTime::parse(&now, &Rfc3339),
             ) {
                 (Ok(expires), Ok(now)) if expires <= now => "expired".into(),
                 (Ok(_), Ok(_)) => "active".into(),
@@ -703,11 +702,11 @@ fn authority_allows_issuer(
     if issuer == current {
         return Ok(true);
     }
-    let issued_at = chrono::DateTime::parse_from_rfc3339(issued_at)
+    let issued_at = OffsetDateTime::parse(issued_at, &Rfc3339)
         .map_err(|error| reject(format!("lease issued_at is invalid: {error}")))?;
     for rotation in rotations {
         if verifying_key_from_pem(&rotation.previous_public_key)? == *issuer {
-            let rotated_at = chrono::DateTime::parse_from_rfc3339(&rotation.rotated_at)
+            let rotated_at = OffsetDateTime::parse(&rotation.rotated_at, &Rfc3339)
                 .map_err(|error| reject(format!("rotation time is invalid: {error}")))?;
             if issued_at <= rotated_at {
                 return Ok(true);
