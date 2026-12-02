@@ -998,6 +998,8 @@ fn control_channel_rejects_a_replayed_version() {
             version: 2,
             grants: vec![grant],
             ack: ack.clone(),
+            disconnect: false,
+            reconnect: false,
         })
         .unwrap();
     assert!(
@@ -1010,6 +1012,8 @@ fn control_channel_rejects_a_replayed_version() {
             version: 2,
             grants: Vec::new(),
             ack,
+            disconnect: false,
+            reconnect: false,
         })
         .unwrap();
     let ack = acks

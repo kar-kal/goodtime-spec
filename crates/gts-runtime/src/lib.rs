@@ -2,6 +2,7 @@
 
 pub mod authority;
 mod cli;
+pub mod control_net;
 pub mod journal;
 pub mod remote_store;
 pub mod sdk;

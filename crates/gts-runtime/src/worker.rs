@@ -36,6 +36,8 @@ pub struct ControlUpdate {
     pub version: u64,
     pub grants: Vec<WorkerGrant>,
     pub ack: Sender<ControlAck>,
+    pub disconnect: bool,
+    pub reconnect: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -74,6 +76,8 @@ impl ControlAuthority {
                 version,
                 grants,
                 ack: self.ack_sender.clone(),
+                disconnect: false,
+                reconnect: false,
             })
             .map_err(|_| "control channel is disconnected".to_string())?;
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -833,8 +837,17 @@ impl RemoteTestRunner {
                 let Some(runner) = weak.upgrade() else {
                     break;
                 };
+                if update.disconnect {
+                    runner.control_disconnect();
+                    let _ = update.ack.send(ControlAck {
+                        version: update.version,
+                        ok: true,
+                        error: None,
+                    });
+                    continue;
+                }
                 let current = runner.control_version.load(Ordering::Relaxed);
-                if update.version <= current {
+                if update.version < current || (update.version == current && !update.reconnect) {
                     let _ = update.ack.send(ControlAck {
                         version: update.version,
                         ok: false,
