@@ -93,6 +93,11 @@ def workspace_version() -> str:
     return data["workspace"]["package"]["version"]
 
 
+def asset_text(path: Path) -> bytes:
+    """Read a text asset with a platform-independent LF line ending."""
+    return path.read_bytes().replace(b"\r\n", b"\n")
+
+
 def host_target() -> str:
     machine = platform.machine().lower()
     if machine in {"amd64", "x86_64"}:
@@ -313,9 +318,9 @@ def main() -> int:
 
     payload: dict[str, bytes] = {
         executable: binary.read_bytes(),
-        "README.md": (ROOT / "README.md").read_bytes(),
-        "LICENSE-MIT": (ROOT / "LICENSE-MIT").read_bytes(),
-        "LICENSE-APACHE": (ROOT / "LICENSE-APACHE").read_bytes(),
+        "README.md": asset_text(ROOT / "README.md"),
+        "LICENSE-MIT": asset_text(ROOT / "LICENSE-MIT"),
+        "LICENSE-APACHE": asset_text(ROOT / "LICENSE-APACHE"),
     }
     if args.bundle:
         payload["evidence/bundle.tar.gz"] = args.bundle.read_bytes()
