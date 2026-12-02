@@ -168,9 +168,22 @@ uses Docker Compose.
 3. Build the candidate with `python3 tools/release.py --output dist/release`.
 4. Sign and verify artifacts with Sigstore keyless cosign in CI.
 5. Upload the resulting artifact manually after review.
+6. Create a GitHub Release manually and attach the verified archives,
+   `.sigstore.json` bundles, and `SHA256SUMS`.
 
 The release workflow is `workflow_dispatch` only, has `contents: read`, and
-uploads artifacts only. It does not publish releases, push tags, or deploy.
+uploads workflow artifacts. It does not create tags, releases, or deployments;
+the final GitHub Release is a deliberate manual step.
+
+## First-run acceptance
+
+```bash
+sh tools/first_run.sh
+```
+
+This creates a temporary docs run, delivers it, exports a bundle, and verifies
+it with `gts-verify`. It runs inside `tools/verify.sh` and exercises the same
+path a new user follows.
 
 ## Fault injection
 

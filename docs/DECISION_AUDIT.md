@@ -68,6 +68,8 @@ tests are the current evidence for the affected claims.
 | Effect execution is bounded by its declared timeout | `effect_execution_is_bounded_by_its_declared_timeout` | PASS |
 | Durable grants cross the CLI/plugin-host process boundary | `capability_issued_by_plugin_host_is_consumed_by_a_separate_cli_process` | PASS |
 | Unused stateless HMAC authority is removed | `gts-capability` no longer exports `StatelessCapabilityAuthority` | PASS |
+| A new user can run the full product path | `sh tools/first_run.sh` | PASS |
+| The real OpenCode adapter process is exercised | `npm --prefix adapters/opencode run test:live`; `opencode-live` CI job | PASS |
 | The workspace has no remote extension dependencies | `cargo tree` has no PostgreSQL, rustls, or rcgen edge; no `gts-remote` member | PASS |
 | Plugin-host frames are bounded before allocation | `oversized_frame_is_rejected_before_unbounded_allocation` | PASS |
 | Symlinked trash is ignored | `trash_cleanup_does_not_follow_symlinked_gc_entries` | PASS |

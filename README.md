@@ -40,6 +40,62 @@ embeds a verified claim in the review event, and Strict profiles require one. Se
 and [skills/goodtime-spec/references/commands.md](skills/goodtime-spec/references/commands.md)
 for the full agent workflow and command reference.
 
+## Use it
+
+There are three supported entry points.
+
+### 1. Agent skill (recommended)
+
+Install the skill next to the binaries:
+
+```bash
+ln -sfn "$PWD/skills/goodtime-spec" ~/.agents/skills/goodtime-spec
+```
+
+An agent loads the skill and uses `gts` as the single source of truth:
+declare, capture red evidence, produce, observe, review, check, and deliver.
+The human audits the result with:
+
+```bash
+gts check
+gts report --proof
+gts-verify dist/bundle --root .
+```
+
+### 2. CLI
+
+Use `gts init`, then follow the code or docs quickstart below. The first
+end-to-end acceptance is:
+
+```bash
+sh tools/first_run.sh
+```
+
+It creates a temporary docs run, declares and delivers it, exports a bundle,
+and verifies it with the standalone verifier.
+
+### 3. OpenCode adapter
+
+Add `adapters/opencode` to `opencode.jsonc` as shown in
+[`adapters/opencode/README.md`](adapters/opencode/README.md). The adapter
+exposes `tools.gts.*`; it does not own policy or evidence.
+
+### Download a release
+
+Prebuilt, Sigstore-signed archives are attached to GitHub Releases:
+
+```bash
+gh release download v0.1.0
+sha256sum -c SHA256SUMS
+cosign verify-blob --bundle <archive>.sigstore.json \
+  --certificate-identity "https://github.com/kar-kal/goodtime-spec/.github/workflows/release.yml@refs/heads/main" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  <archive>
+```
+
+The release workflow remains manual-upload-only; a maintainer creates the
+GitHub Release after reviewing the signed artifacts.
+
 ## Quickstart: Code
 
 Run these commands in a project directory:
