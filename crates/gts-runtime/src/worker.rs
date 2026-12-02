@@ -1162,6 +1162,10 @@ impl RemoteTestRunner {
             || self.grant_source.is_some()
             || !self.worker_keys.is_empty()
             || !grants.is_empty();
+        let timeout = match &request.request {
+            WorkerRequestKind::Command { timeout_secs, .. } => Duration::from_secs(*timeout_secs),
+            _ => self.timeout,
+        };
         let mut attempt = 0;
         let _registration = RequestRegistration { runner: self, id };
         loop {
@@ -1197,7 +1201,7 @@ impl RemoteTestRunner {
                     },
                 );
             }
-            let transport = lease.connection().request(&request, self.timeout);
+            let transport = lease.connection().request(&request, timeout);
             if let Ok(mut active) = self.active.lock() {
                 active.remove(&id);
             }
