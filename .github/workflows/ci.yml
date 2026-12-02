@@ -69,7 +69,7 @@ jobs:
       - name: PostgreSQL remote store
         env:
           GTS_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
-        run: cargo test -p gts-runtime --test postgres_store
+        run: cargo test -p gts-remote --test postgres_store
 
   supply-chain:
     runs-on: ubuntu-latest
