@@ -4,6 +4,37 @@ use gts_runtime::worker::RemoteTestRunner;
 #[cfg(unix)]
 use gts_runtime::worker::{ControlAuthority, ControlUpdate};
 
+fn shell_path(path: &std::path::Path) -> String {
+    #[cfg(windows)]
+    {
+        path.to_string_lossy().replace('\\', "/")
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_string_lossy().into_owned()
+    }
+}
+
+fn append_command(path: &std::path::Path, text: &str) -> Vec<String> {
+    vec![
+        "sh".into(),
+        "-c".into(),
+        format!("printf {text} >> \"$1\"; printf ok"),
+        "sh".into(),
+        shell_path(path),
+    ]
+}
+
+fn delayed_worker() -> Vec<String> {
+    vec![
+        "sh".into(),
+        "-c".into(),
+        "sleep 0.6; exec \"$1\"".into(),
+        "sh".into(),
+        shell_path(std::path::Path::new(env!("CARGO_BIN_EXE_gts-worker"))),
+    ]
+}
+
 fn graph() -> RunGraph {
     let mut graph = RunGraph::new(Run {
         id: "001-worker".into(),
@@ -202,11 +233,7 @@ fn remote_worker_replays_a_request_id_without_reexecution() {
     let dir = tempfile::tempdir().unwrap();
     let count = dir.path().join("count");
     let runner = RemoteTestRunner::new(vec![env!("CARGO_BIN_EXE_gts-worker").into()]);
-    let argv = vec![
-        "sh".into(),
-        "-c".into(),
-        format!("printf x >> {}; printf ok", count.display()),
-    ];
+    let argv = append_command(&count, "x");
     let first = runner
         .run_command_with_id(42, &argv, dir.path(), std::time::Duration::from_secs(5))
         .unwrap();
@@ -284,11 +311,7 @@ fn remote_worker_replays_from_a_durable_journal_after_restart() {
         "--journal-dir".into(),
         journal.display().to_string(),
     ];
-    let argv = vec![
-        "sh".into(),
-        "-c".into(),
-        format!("printf x >> {}; printf ok", count.display()),
-    ];
+    let argv = append_command(&count, "x");
     let first = RemoteTestRunner::new(command.clone());
     first
         .run_command_with_id(
@@ -335,11 +358,7 @@ fn remote_worker_retries_transport_failures_with_the_same_id() {
     .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let runner = RemoteTestRunner::new(vec![script.display().to_string()]).with_retries(1);
-    let argv = vec![
-        "sh".into(),
-        "-c".into(),
-        format!("printf x >> {}; printf ok", count.display()),
-    ];
+    let argv = append_command(&count, "x");
     let output = runner
         .run_command_with_id(
             100,
@@ -369,11 +388,7 @@ fn journal_compaction_expires_old_ids_instead_of_reexecuting() {
     first
         .run_command_with_id(
             1,
-            &[
-                "sh".into(),
-                "-c".into(),
-                format!("printf a >> {}", count.display()),
-            ],
+            &append_command(&count, "a"),
             workspace.path(),
             std::time::Duration::from_secs(5),
         )
@@ -381,11 +396,7 @@ fn journal_compaction_expires_old_ids_instead_of_reexecuting() {
     first
         .run_command_with_id(
             2,
-            &[
-                "sh".into(),
-                "-c".into(),
-                format!("printf b >> {}", count.display()),
-            ],
+            &append_command(&count, "b"),
             workspace.path(),
             std::time::Duration::from_secs(5),
         )
@@ -395,11 +406,7 @@ fn journal_compaction_expires_old_ids_instead_of_reexecuting() {
     let error = second
         .run_command_with_id(
             1,
-            &[
-                "sh".into(),
-                "-c".into(),
-                format!("printf a >> {}", count.display()),
-            ],
+            &append_command(&count, "a"),
             workspace.path(),
             std::time::Duration::from_secs(5),
         )
@@ -1036,14 +1043,7 @@ fn control_channel_rejects_a_replayed_version() {
 fn pool_health_reports_active_idle_and_queued_work() {
     use std::sync::Arc;
     let dir = tempfile::tempdir().unwrap();
-    let runner = Arc::new(
-        RemoteTestRunner::new(vec![
-            "sh".into(),
-            "-c".into(),
-            format!("sleep 0.6; exec '{}'", env!("CARGO_BIN_EXE_gts-worker")),
-        ])
-        .with_pool_size(1),
-    );
+    let runner = Arc::new(RemoteTestRunner::new(delayed_worker()).with_pool_size(1));
     let initial = runner.health();
     assert_eq!(initial.pool.max, 1);
     assert_eq!(initial.pool.active, 0);
@@ -1091,14 +1091,7 @@ fn pool_health_reports_active_idle_and_queued_work() {
 fn queued_request_can_be_cancelled_before_it_starts() {
     use std::sync::Arc;
     let dir = tempfile::tempdir().unwrap();
-    let runner = Arc::new(
-        RemoteTestRunner::new(vec![
-            "sh".into(),
-            "-c".into(),
-            format!("sleep 0.6; exec '{}'", env!("CARGO_BIN_EXE_gts-worker")),
-        ])
-        .with_pool_size(1),
-    );
+    let runner = Arc::new(RemoteTestRunner::new(delayed_worker()).with_pool_size(1));
     let first = {
         let runner = runner.clone();
         let root = dir.path().to_path_buf();
@@ -1197,11 +1190,7 @@ fn journal_started_marker_survives_a_worker_crash_and_blocks_replay() {
     )
     .unwrap();
     std::fs::set_permissions(&crash_script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let argv = vec![
-        "sh".into(),
-        "-c".into(),
-        format!("printf x >> {}; printf ok", count.display()),
-    ];
+    let argv = append_command(&count, "x");
     let first = RemoteTestRunner::new(vec![crash_script.display().to_string()]);
     let error = first
         .run_command_with_id(
@@ -1362,11 +1351,7 @@ fn journal_fsync_fault_matrix_never_replays_side_effects() {
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let argv = vec![
-            "sh".into(),
-            "-c".into(),
-            format!("printf x >> {}; printf ok", count.display()),
-        ];
+        let argv = append_command(&count, "x");
         let first = RemoteTestRunner::new(vec![script.display().to_string()]);
         let error = first
             .run_command_with_id(
@@ -1443,11 +1428,7 @@ fn journal_io_faults_fail_closed_without_replaying_side_effects() {
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let argv = vec![
-            "sh".into(),
-            "-c".into(),
-            format!("printf x >> {}; printf ok", count.display()),
-        ];
+        let argv = append_command(&count, "x");
         let first = RemoteTestRunner::new(vec![script.display().to_string()]);
         let error = first
             .run_command_with_id(
