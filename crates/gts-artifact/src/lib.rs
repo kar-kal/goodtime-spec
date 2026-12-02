@@ -58,9 +58,23 @@ impl ArtifactStore {
         temp.as_file()
             .sync_all()
             .map_err(|error| ArtifactError::Io(error.to_string()))?;
-        temp.persist(&path)
-            .map_err(|error| ArtifactError::Io(error.error.to_string()))?;
-        Ok(hash)
+        match temp.persist(&path) {
+            Ok(_) => Ok(hash),
+            Err(error) => {
+                // On Windows a concurrent writer can win the rename; the
+                // content-addressed path makes the winner equivalent.
+                let current =
+                    std::fs::read(&path).map_err(|_| ArtifactError::Io(error.error.to_string()))?;
+                if gts_model::sha256_hex(&current) == hash {
+                    Ok(hash)
+                } else {
+                    Err(ArtifactError::HashMismatch {
+                        expected: hash,
+                        actual: gts_model::sha256_hex(&current),
+                    })
+                }
+            }
+        }
     }
 
     pub fn put_file(&self, path: &Path) -> Result<String, ArtifactError> {
