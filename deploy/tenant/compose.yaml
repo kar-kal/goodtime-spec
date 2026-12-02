@@ -3,7 +3,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    command: ["sleep", "infinity"]
+    entrypoint: ["/bin/sleep"]
+    command: ["infinity"]
     user: "${TENANT_UID:-10001}:${TENANT_GID:-10001}"
     read_only: true
     tmpfs:
@@ -23,7 +24,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    command: ["sleep", "infinity"]
+    entrypoint: ["/bin/sleep"]
+    command: ["infinity"]
     user: "${TENANT_UID:-10001}:${TENANT_GID:-10001}"
     read_only: true
     tmpfs:
