@@ -1177,18 +1177,6 @@ impl RemoteTestRunner {
                 self.max_response_bytes,
                 self.auth_token.as_deref(),
             )?;
-            if let Ok(mut queued) = self.queued.lock() {
-                queued.remove(&id);
-            }
-            let cancelled = self
-                .cancelled
-                .lock()
-                .map(|mut cancelled| cancelled.remove(&id))
-                .unwrap_or(false);
-            if cancelled {
-                lease.discard();
-                return Err(EvidenceError::Runner("worker request was cancelled".into()));
-            }
             let child = lease.connection().child_handle();
             if let Ok(mut active) = self.active.lock() {
                 active.insert(
@@ -1200,6 +1188,21 @@ impl RemoteTestRunner {
                         node: node.map(str::to_string),
                     },
                 );
+            }
+            if let Ok(mut queued) = self.queued.lock() {
+                queued.remove(&id);
+            }
+            let cancelled = self
+                .cancelled
+                .lock()
+                .map(|mut cancelled| cancelled.remove(&id))
+                .unwrap_or(false);
+            if cancelled {
+                if let Ok(mut active) = self.active.lock() {
+                    active.remove(&id);
+                }
+                lease.discard();
+                return Err(EvidenceError::Runner("worker request was cancelled".into()));
             }
             let transport = lease.connection().request(&request, timeout);
             if let Ok(mut active) = self.active.lock() {

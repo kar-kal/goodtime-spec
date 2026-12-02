@@ -39,6 +39,27 @@ jobs:
       - name: Block image reattach
         run: ./tools/powerloss_image.sh
 
+  opencode-live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install OpenCode CLI
+        run: npm install -g @opencode/cli@2.4.2
+      - name: Install ripgrep
+        run: sudo apt-get update && sudo apt-get install -y ripgrep
+      - name: Build gts
+        run: cargo build -p goodtime-spec
+      - name: Install adapter dependencies
+        run: npm --prefix adapters/opencode ci
+      - name: Live adapter conformance
+        env:
+          GTS_BINARY: ${{ github.workspace }}/target/debug/gts
+        run: npm --prefix adapters/opencode run test:live
+
   tenant-isolation:
     runs-on: ubuntu-latest
     steps:

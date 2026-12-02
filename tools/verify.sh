@@ -21,6 +21,7 @@ export GTS_BINARY
 "$PYTHON" -m unittest discover -s tools/tests -p 'test_release*.py'
 "$PYTHON" tools/check_skill.py
 "$PYTHON" -m unittest discover -s tools/tests -p 'test_skill*.py'
+sh tools/first_run.sh
 npm --prefix adapters/opencode ci
 npm --prefix adapters/opencode run typecheck
 npm --prefix adapters/opencode test
