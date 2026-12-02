@@ -65,7 +65,7 @@ fn large_sparse_output_is_bounded_without_draining() {
     ];
     let started = Instant::now();
     let error = run_command(&argv, root.path(), Duration::from_secs(1)).unwrap_err();
-    assert!(started.elapsed() < Duration::from_secs(25));
+    assert!(started.elapsed() < Duration::from_secs(10));
     assert!(error.to_string().contains("output exceeded"));
 }
 
@@ -87,7 +87,7 @@ fn leader_exit_waits_for_windows_descendants() {
     let started = Instant::now();
     let error = run_command(&argv, root.path(), Duration::from_secs(15)).unwrap_err();
     assert!(matches!(error, EvidenceError::TimedOut));
-    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(started.elapsed() < Duration::from_secs(25));
     let mut pid = String::new();
     for _ in 0..100 {
         if let Ok(text) = fs::read_to_string(&pid_file) {
