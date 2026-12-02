@@ -1,5 +1,5 @@
-use gts_app::{App, WorkerGrantRequest};
 use gts_broker::{CAP_APP_COMMANDS, CAP_HOST_WORKERS};
+use gts_kernel::{App, WorkerGrantRequest};
 use gts_model::{ActorIdentity, ActorRole, EventBody, Profile, RunKind};
 #[cfg(unix)]
 use gts_runtime::Runtime;

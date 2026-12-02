@@ -1,6 +1,6 @@
 //! Multi-run authority composition over isolated run roots and a shared key.
 
-use gts_app::App;
+use gts_kernel::App;
 use gts_model::{Profile, RunKind};
 use serde::Serialize;
 use std::fs::OpenOptions;

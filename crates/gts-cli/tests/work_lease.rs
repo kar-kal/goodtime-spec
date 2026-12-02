@@ -138,7 +138,7 @@ fn cli_issues_a_lease_and_starts_strict_work_with_it() {
         ],
     );
 
-    let lease: gts_app::WorkLease =
+    let lease: gts_kernel::WorkLease =
         serde_json::from_slice(&fs::read(&lease_path).unwrap()).unwrap();
     assert_eq!(lease.claim.node, "N-001");
     assert_eq!(lease.claim.worker_session, "worker-1");

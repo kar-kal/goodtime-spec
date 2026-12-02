@@ -134,23 +134,19 @@ pub struct ControlServer {
 }
 
 impl ControlServer {
-    pub fn bind(addr: impl ToSocketAddrs, secret: impl Into<String>) -> Result<Self, String> {
-        Self::bind_with_tls(addr, secret, None)
-    }
-
-    pub fn bind_tls(
+    pub fn bind(
         addr: impl ToSocketAddrs,
         secret: impl Into<String>,
         options: TlsServerOptions,
     ) -> Result<Self, String> {
-        let config = tls_server_config(&options)?;
-        Self::bind_with_tls(addr, secret, Some(config))
+        let tls = tls_server_config(&options)?;
+        Self::bind_with_tls(addr, secret, tls)
     }
 
     fn bind_with_tls(
         addr: impl ToSocketAddrs,
         secret: impl Into<String>,
-        tls: Option<Arc<ServerConfig>>,
+        tls: Arc<ServerConfig>,
     ) -> Result<Self, String> {
         let secret = secret.into();
         if secret.is_empty() {
@@ -186,14 +182,9 @@ impl ControlServer {
                             let _ = stream.set_nonblocking(false);
                             let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                             let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-                            let stream: Box<dyn ControlStream> = match tls {
-                                Some(config) => match ServerConnection::new(config) {
-                                    Ok(connection) => {
-                                        Box::new(StreamOwned::new(connection, stream))
-                                    }
-                                    Err(_) => return,
-                                },
-                                None => Box::new(stream),
+                            let stream: Box<dyn ControlStream> = match ServerConnection::new(tls) {
+                                Ok(connection) => Box::new(StreamOwned::new(connection, stream)),
+                                Err(_) => return,
                             };
                             serve_session(Framed::new(stream), session_state);
                         });
@@ -316,19 +307,10 @@ impl NetworkControlClient {
         addr: SocketAddr,
         runner_id: impl Into<String>,
         secret: impl Into<String>,
-    ) -> Result<(Arc<RemoteTestRunner>, Self), String> {
-        Self::attach_with_tls(runner, addr, runner_id, secret, None)
-    }
-
-    pub fn attach_tls(
-        runner: RemoteTestRunner,
-        addr: SocketAddr,
-        runner_id: impl Into<String>,
-        secret: impl Into<String>,
         options: TlsClientOptions,
     ) -> Result<(Arc<RemoteTestRunner>, Self), String> {
         let tls = tls_client(&options)?;
-        Self::attach_with_tls(runner, addr, runner_id, secret, Some(tls))
+        Self::attach_with_tls(runner, addr, runner_id, secret, tls)
     }
 
     fn attach_with_tls(
@@ -336,7 +318,7 @@ impl NetworkControlClient {
         addr: SocketAddr,
         runner_id: impl Into<String>,
         secret: impl Into<String>,
-        tls: Option<TlsClient>,
+        tls: TlsClient,
     ) -> Result<(Arc<RemoteTestRunner>, Self), String> {
         let runner_id = runner_id.into();
         let secret = secret.into();
@@ -357,7 +339,7 @@ impl NetworkControlClient {
                     &updates,
                     &mut applied,
                     &thread_stop,
-                    tls.as_ref(),
+                    &tls,
                 );
                 send_disconnect(&updates, applied);
                 if result.is_ok() {
@@ -396,7 +378,7 @@ fn client_session(
     updates: &mpsc::Sender<ControlUpdate>,
     applied: &mut u64,
     stop: &AtomicBool,
-    tls: Option<&TlsClient>,
+    tls: &TlsClient,
 ) -> Result<(), String> {
     let stream = TcpStream::connect(addr).map_err(|error| format!("control connect: {error}"))?;
     stream
@@ -405,14 +387,9 @@ fn client_session(
     stream
         .set_write_timeout(Some(Duration::from_secs(5)))
         .map_err(|error| error.to_string())?;
-    let stream: Box<dyn ControlStream> = match tls {
-        Some(tls) => {
-            let connection = ClientConnection::new(tls.config.clone(), tls.server_name.clone())
-                .map_err(|error| format!("control tls: {error}"))?;
-            Box::new(StreamOwned::new(connection, stream))
-        }
-        None => Box::new(stream),
-    };
+    let connection = ClientConnection::new(tls.config.clone(), tls.server_name.clone())
+        .map_err(|error| format!("control tls: {error}"))?;
+    let stream: Box<dyn ControlStream> = Box::new(StreamOwned::new(connection, stream));
     let mut framed = Framed::new(stream);
     let hello_nonce = nonce();
     framed.write(&Frame::Hello {

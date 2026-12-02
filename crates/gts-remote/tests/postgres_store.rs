@@ -1,4 +1,4 @@
-use gts_app::{App, StorePort};
+use gts_kernel::{App, StorePort};
 use gts_model::{ActorIdentity, ActorRole, Profile, RunKind};
 use gts_remote::remote_store::{PostgresRemoteBackend, RemoteStore};
 use gts_store::StoreError;

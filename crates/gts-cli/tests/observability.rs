@@ -1,4 +1,4 @@
-use gts_app::{App, WorkerGrantRequest};
+use gts_kernel::{App, WorkerGrantRequest};
 use gts_model::{ActorIdentity, ActorRole, Profile, RunKind};
 use serde_json::Value;
 use std::fs;

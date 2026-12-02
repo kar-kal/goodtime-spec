@@ -595,21 +595,14 @@ name = "goodtime-spec"
 version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
- "gts-app",
  "gts-host-protocol",
  "gts-identity",
+ "gts-kernel",
  "gts-model",
  "gts-runtime",
  "pkcs8",
  "serde_json",
  "tempfile",
-]
-
-[[package]]
-name = "gts-app"
-version = "0.1.0"
-dependencies = [
- "gts-kernel",
 ]
 
 [[package]]
@@ -626,10 +619,10 @@ dependencies = [
 name = "gts-broker"
 version = "0.1.0"
 dependencies = [
- "gts-app",
  "gts-capability",
  "gts-host-protocol",
  "gts-identity",
+ "gts-kernel",
  "gts-model",
  "gts-workflow",
  "serde",
@@ -764,7 +757,6 @@ name = "gts-remote"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.2.17",
- "gts-app",
  "gts-artifact",
  "gts-identity",
  "gts-kernel",
@@ -789,7 +781,6 @@ dependencies = [
  "clap",
  "ed25519-dalek",
  "getrandom 0.2.17",
- "gts-app",
  "gts-broker",
  "gts-evidence",
  "gts-host-protocol",
@@ -828,10 +819,10 @@ dependencies = [
  "clap",
  "ed25519-dalek",
  "flate2",
- "gts-app",
  "gts-artifact",
  "gts-evidence",
  "gts-identity",
+ "gts-kernel",
  "gts-model",
  "gts-nexus",
  "gts-proof",

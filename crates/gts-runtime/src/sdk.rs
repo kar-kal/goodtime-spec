@@ -1,10 +1,10 @@
 //! Typed SDK over the host JSON-RPC broker.
 
-use gts_app::{App, WorkerGrantRequest};
 use gts_broker::Broker;
 use gts_host_protocol::{
     MAX_FRAME_BYTES, PROTOCOL_VERSION, Request, Response, decode_frame, encode_request,
 };
+use gts_kernel::{App, WorkerGrantRequest};
 use gts_model::{ActorIdentity, Event, Profile, RunGraph, RunKind};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};

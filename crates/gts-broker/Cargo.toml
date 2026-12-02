@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-gts-app = { path = "../gts-app" }
+gts-kernel = { path = "../gts-kernel" }
 gts-capability = { path = "../gts-capability" }
 gts-host-protocol = { path = "../gts-host-protocol" }
 gts-model = { path = "../gts-model" }

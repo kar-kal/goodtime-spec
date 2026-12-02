@@ -1,12 +1,12 @@
 //! Long-lived broker between the application core and a local host plugin.
 
-use gts_app::{App, ApprovalChallenge};
 use gts_capability::CapabilityKind;
 use gts_host_protocol::{
     AppInvokeParams, ApprovalApproveParams, ApprovalChallengeParams, CancelParams,
     CapabilityIssueParams, CapabilityRevokeParams, InitializeParams, NotifyParams,
     PROTOCOL_VERSION, Request, Response, SpawnParams, WaitParams,
 };
+use gts_kernel::{App, ApprovalChallenge};
 use gts_model::ActorRole;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -538,7 +538,7 @@ impl Broker {
         actor: &gts_model::ActorIdentity,
         command: &str,
         args: Value,
-    ) -> Result<Value, gts_app::AppError> {
+    ) -> Result<Value, gts_kernel::AppError> {
         let value = match command {
             "init" => {
                 let graph = self.app.init(
@@ -595,7 +595,7 @@ impl Broker {
             )?)?,
             "test.add" => serde_json::to_value(self.app.add_test(
                 actor,
-                gts_app::NewTest {
+                gts_kernel::NewTest {
                     text: arg_str(&args, "text")?,
                     node: arg_opt_str(&args, "node")?,
                     verifies: arg_list(&args, "verifies")?,
@@ -635,7 +635,7 @@ impl Broker {
             "worker.enroll" => {
                 let (grant, event) = self.app.enroll_worker(
                     actor,
-                    gts_app::WorkerGrantRequest {
+                    gts_kernel::WorkerGrantRequest {
                         principal: arg_str(&args, "principal")?,
                         worker_public_key: arg_str(&args, "worker_public_key")?,
                         actions: arg_list(&args, "actions")?,
@@ -655,12 +655,12 @@ impl Broker {
             "audit" => serde_json::to_value(self.app.audit_report()?)?,
             "lease.revoke" => serde_json::to_value(self.app.revoke_work_lease(
                 actor,
-                &arg_json::<gts_app::WorkLease>(&args, "lease")?,
+                &arg_json::<gts_kernel::WorkLease>(&args, "lease")?,
                 &arg_str(&args, "reason")?,
             )?)?,
             "lease.issue" => serde_json::to_value(self.app.issue_work_lease(
                 actor,
-                gts_app::WorkLeaseRequest {
+                gts_kernel::WorkLeaseRequest {
                     node: arg_str(&args, "node")?,
                     worker: arg_str(&args, "worker")?,
                     worker_session: arg_str(&args, "worker_session")?,
@@ -672,19 +672,19 @@ impl Broker {
             "start" => {
                 let node = arg_str(&args, "node")?;
                 match (
-                    arg_opt_json::<gts_app::WorkLease>(&args, "lease")?,
-                    arg_opt_json::<gts_app::WorkLeaseUse>(&args, "lease_use")?,
+                    arg_opt_json::<gts_kernel::WorkLease>(&args, "lease")?,
+                    arg_opt_json::<gts_kernel::WorkLeaseUse>(&args, "lease_use")?,
                 ) {
                     (Some(lease), Some(proof)) => {
                         serde_json::to_value(self.app.start_with_lease(
                             actor,
                             &node,
-                            gts_app::WorkLeaseExecution { lease, proof },
+                            gts_kernel::WorkLeaseExecution { lease, proof },
                         )?)?
                     }
                     (None, None) => serde_json::to_value(self.app.start(actor, &node)?)?,
                     _ => {
-                        return Err(gts_app::AppError::Rejected(
+                        return Err(gts_kernel::AppError::Rejected(
                             "lease and lease_use must be supplied together".into(),
                         ));
                     }
@@ -784,8 +784,8 @@ impl Broker {
             )?)?,
             "worktree.reconcile" => {
                 let strategy = match args.get("strategy").and_then(Value::as_str) {
-                    Some(raw) => gts_app::WorktreeConflictStrategy::parse(raw)?,
-                    None => gts_app::WorktreeConflictStrategy::Manual,
+                    Some(raw) => gts_kernel::WorktreeConflictStrategy::parse(raw)?,
+                    None => gts_kernel::WorktreeConflictStrategy::Manual,
                 };
                 serde_json::to_value(self.app.reconcile_worktree_with_strategy(
                     actor,
@@ -795,7 +795,7 @@ impl Broker {
                 )?)?
             }
             _ => {
-                return Err(gts_app::AppError::Rejected(format!(
+                return Err(gts_kernel::AppError::Rejected(format!(
                     "unsupported app command: {command}"
                 )));
             }
@@ -803,40 +803,39 @@ impl Broker {
         Ok(value)
     }
 
-    fn app_error(id: u64, error: gts_app::AppError) -> Response {
+    fn app_error(id: u64, error: gts_kernel::AppError) -> Response {
         Response::error(id, -32000, error.to_string())
     }
 }
 
-fn arg_str(args: &Value, key: &str) -> Result<String, gts_app::AppError> {
+fn arg_str(args: &Value, key: &str) -> Result<String, gts_kernel::AppError> {
     args.get(key)
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
         .map(str::to_string)
-        .ok_or_else(|| gts_app::AppError::Rejected(format!("{key} must be a non-empty string")))
+        .ok_or_else(|| gts_kernel::AppError::Rejected(format!("{key} must be a non-empty string")))
 }
 
-fn arg_str_or(args: &Value, key: &str, default: &str) -> Result<String, gts_app::AppError> {
+fn arg_str_or(args: &Value, key: &str, default: &str) -> Result<String, gts_kernel::AppError> {
     Ok(arg_opt_str(args, key)?.unwrap_or_else(|| default.to_string()))
 }
 
-fn arg_opt_str(args: &Value, key: &str) -> Result<Option<String>, gts_app::AppError> {
+fn arg_opt_str(args: &Value, key: &str) -> Result<Option<String>, gts_kernel::AppError> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(value)) if !value.is_empty() => Ok(Some(value.clone())),
-        Some(_) => Err(gts_app::AppError::Rejected(format!(
+        Some(_) => Err(gts_kernel::AppError::Rejected(format!(
             "{key} must be a string or null"
         ))),
     }
 }
 
-fn arg_list(args: &Value, key: &str) -> Result<Vec<String>, gts_app::AppError> {
-    let values = args
-        .get(key)
-        .and_then(Value::as_array)
-        .ok_or_else(|| gts_app::AppError::Rejected(format!("{key} must be an array of strings")))?;
+fn arg_list(args: &Value, key: &str) -> Result<Vec<String>, gts_kernel::AppError> {
+    let values = args.get(key).and_then(Value::as_array).ok_or_else(|| {
+        gts_kernel::AppError::Rejected(format!("{key} must be an array of strings"))
+    })?;
     if !values.iter().all(Value::is_string) {
-        return Err(gts_app::AppError::Rejected(format!(
+        return Err(gts_kernel::AppError::Rejected(format!(
             "{key} must be an array of strings"
         )));
     }
@@ -846,7 +845,7 @@ fn arg_list(args: &Value, key: &str) -> Result<Vec<String>, gts_app::AppError> {
         .collect())
 }
 
-fn arg_list_or_empty(args: &Value, key: &str) -> Result<Vec<String>, gts_app::AppError> {
+fn arg_list_or_empty(args: &Value, key: &str) -> Result<Vec<String>, gts_kernel::AppError> {
     if args.get(key).is_none() {
         Ok(Vec::new())
     } else {
@@ -857,99 +856,99 @@ fn arg_list_or_empty(args: &Value, key: &str) -> Result<Vec<String>, gts_app::Ap
 fn arg_json<T: serde::de::DeserializeOwned>(
     args: &Value,
     key: &str,
-) -> Result<T, gts_app::AppError> {
+) -> Result<T, gts_kernel::AppError> {
     let value = args
         .get(key)
-        .ok_or_else(|| gts_app::AppError::Rejected(format!("{key} must be an object")))?;
+        .ok_or_else(|| gts_kernel::AppError::Rejected(format!("{key} must be an object")))?;
     serde_json::from_value(value.clone())
-        .map_err(|error| gts_app::AppError::Rejected(format!("{key}: {error}")))
+        .map_err(|error| gts_kernel::AppError::Rejected(format!("{key}: {error}")))
 }
 
 fn arg_opt_json<T: serde::de::DeserializeOwned>(
     args: &Value,
     key: &str,
-) -> Result<Option<T>, gts_app::AppError> {
+) -> Result<Option<T>, gts_kernel::AppError> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(value) => serde_json::from_value(value.clone())
             .map(Some)
-            .map_err(|error| gts_app::AppError::Rejected(format!("{key}: {error}"))),
+            .map_err(|error| gts_kernel::AppError::Rejected(format!("{key}: {error}"))),
     }
 }
 
-fn arg_bool_or(args: &Value, key: &str, default: bool) -> Result<bool, gts_app::AppError> {
+fn arg_bool_or(args: &Value, key: &str, default: bool) -> Result<bool, gts_kernel::AppError> {
     match args.get(key) {
         None => Ok(default),
         Some(Value::Bool(value)) => Ok(*value),
-        Some(_) => Err(gts_app::AppError::Rejected(format!(
+        Some(_) => Err(gts_kernel::AppError::Rejected(format!(
             "{key} must be a boolean"
         ))),
     }
 }
 
-fn arg_u64_or(args: &Value, key: &str, default: u64) -> Result<u64, gts_app::AppError> {
+fn arg_u64_or(args: &Value, key: &str, default: u64) -> Result<u64, gts_kernel::AppError> {
     match args.get(key) {
         None => Ok(default),
         Some(Value::Number(value)) => value.as_u64().ok_or_else(|| {
-            gts_app::AppError::Rejected(format!("{key} must be a non-negative integer"))
+            gts_kernel::AppError::Rejected(format!("{key} must be a non-negative integer"))
         }),
-        Some(_) => Err(gts_app::AppError::Rejected(format!(
+        Some(_) => Err(gts_kernel::AppError::Rejected(format!(
             "{key} must be a non-negative integer"
         ))),
     }
 }
 
-fn parse_kind(value: &str) -> Result<gts_model::RunKind, gts_app::AppError> {
+fn parse_kind(value: &str) -> Result<gts_model::RunKind, gts_kernel::AppError> {
     match value {
         "code" => Ok(gts_model::RunKind::Code),
         "docs" => Ok(gts_model::RunKind::Docs),
         "research" => Ok(gts_model::RunKind::Research),
         "operation" => Ok(gts_model::RunKind::Operation),
-        _ => Err(gts_app::AppError::Rejected(
+        _ => Err(gts_kernel::AppError::Rejected(
             "kind must be code or docs".into(),
         )),
     }
 }
 
-fn parse_profile(value: &str) -> Result<gts_model::Profile, gts_app::AppError> {
+fn parse_profile(value: &str) -> Result<gts_model::Profile, gts_kernel::AppError> {
     match value {
         "light" => Ok(gts_model::Profile::Light),
         "standard" => Ok(gts_model::Profile::Standard),
         "strict" => Ok(gts_model::Profile::Strict),
-        _ => Err(gts_app::AppError::Rejected(
+        _ => Err(gts_kernel::AppError::Rejected(
             "profile must be light, standard, or strict".into(),
         )),
     }
 }
 
-fn parse_runner(value: &str) -> Result<gts_model::RunnerKind, gts_app::AppError> {
+fn parse_runner(value: &str) -> Result<gts_model::RunnerKind, gts_kernel::AppError> {
     match value {
         "unittest" => Ok(gts_model::RunnerKind::Unittest),
         "pytest" => Ok(gts_model::RunnerKind::Pytest),
         "go" => Ok(gts_model::RunnerKind::Go),
         "node" => Ok(gts_model::RunnerKind::Node),
         "custom" => Ok(gts_model::RunnerKind::Custom),
-        _ => Err(gts_app::AppError::Rejected("unknown runner".into())),
+        _ => Err(gts_kernel::AppError::Rejected("unknown runner".into())),
     }
 }
 
-fn parse_verdict(value: &str) -> Result<gts_model::Verdict, gts_app::AppError> {
+fn parse_verdict(value: &str) -> Result<gts_model::Verdict, gts_kernel::AppError> {
     match value {
         "pass" | "PASS" => Ok(gts_model::Verdict::Pass),
         "fail" | "FAIL" => Ok(gts_model::Verdict::Fail),
-        _ => Err(gts_app::AppError::Rejected(
+        _ => Err(gts_kernel::AppError::Rejected(
             "verdict must be pass or fail".into(),
         )),
     }
 }
 
-fn parse_disposition(value: &str) -> Result<gts_model::SemanticDisposition, gts_app::AppError> {
+fn parse_disposition(value: &str) -> Result<gts_model::SemanticDisposition, gts_kernel::AppError> {
     match value {
         "equivalent" => Ok(gts_model::SemanticDisposition::Equivalent),
         "accepted" => Ok(gts_model::SemanticDisposition::Accepted),
         "test_gap" => Ok(gts_model::SemanticDisposition::TestGap),
         "unknown" => Ok(gts_model::SemanticDisposition::Unknown),
-        _ => Err(gts_app::AppError::Rejected(
+        _ => Err(gts_kernel::AppError::Rejected(
             "unknown semantic disposition".into(),
         )),
     }
@@ -1518,7 +1517,7 @@ mod tests {
             }),
         ));
         assert!(issued.error.is_none(), "{issued:?}");
-        let lease: gts_app::WorkLease = serde_json::from_value(issued.result.unwrap()).unwrap();
+        let lease: gts_kernel::WorkLease = serde_json::from_value(issued.result.unwrap()).unwrap();
 
         let spawned = broker.handle(request(
             3,

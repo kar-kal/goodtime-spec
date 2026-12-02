@@ -25,7 +25,6 @@ serde_json.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
-gts-app = { path = "../gts-app" }
 gts-verify = { path = "../gts-verify" }
 rcgen = "0.14"
 tempfile.workspace = true

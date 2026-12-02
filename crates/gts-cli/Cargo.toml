@@ -13,8 +13,8 @@ path = "src/main.rs"
 gts-runtime = { path = "../gts-runtime" }
 
 [dev-dependencies]
+gts-kernel = { path = "../gts-kernel" }
 ed25519-dalek.workspace = true
-gts-app = { path = "../gts-app" }
 gts-host-protocol = { path = "../gts-host-protocol" }
 gts-identity = { path = "../gts-identity" }
 gts-model = { path = "../gts-model" }

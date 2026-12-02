@@ -14,7 +14,6 @@ fn root() -> PathBuf {
 fn workspace_has_no_external_workflow_dependency() {
     for manifest in [
         root().join("Cargo.toml"),
-        root().join("crates/gts-app/Cargo.toml"),
         root().join("crates/gts-kernel/Cargo.toml"),
         root().join("crates/gts-runtime/Cargo.toml"),
         root().join("crates/gts-cli/Cargo.toml"),
@@ -61,28 +60,26 @@ fn runtime_never_invokes_external_workflow_clis() {
 
 #[test]
 fn application_core_does_not_depend_on_cli_or_agent_platform() {
-    for path in ["crates/gts-app/Cargo.toml", "crates/gts-kernel/Cargo.toml"] {
-        let manifest = fs::read_to_string(root().join(path)).unwrap();
-        assert!(!manifest.contains("gts-cli"), "{path} depends on the CLI");
-        assert!(
-            !manifest.contains("gts-broker"),
-            "{path} depends on the broker"
-        );
-        assert!(!manifest.contains("clap"), "{path} depends on clap");
-        assert!(
-            !manifest.to_lowercase().contains("opencode"),
-            "{path} depends on the OpenCode adapter"
-        );
-    }
+    let path = "crates/gts-kernel/Cargo.toml";
+    let manifest = fs::read_to_string(root().join(path)).unwrap();
+    assert!(!manifest.contains("gts-cli"), "{path} depends on the CLI");
+    assert!(
+        !manifest.contains("gts-broker"),
+        "{path} depends on the broker"
+    );
+    assert!(!manifest.contains("clap"), "{path} depends on clap");
+    assert!(
+        !manifest.to_lowercase().contains("opencode"),
+        "{path} depends on the OpenCode adapter"
+    );
 }
 
 #[test]
-fn runtime_facade_depends_on_the_kernel_and_policy_does_not_depend_on_the_facade() {
-    let app = fs::read_to_string(root().join("crates/gts-app/Cargo.toml")).unwrap();
-    assert!(app.contains("gts-kernel"));
+fn kernel_does_not_depend_on_product_or_extension_crates() {
     let kernel = fs::read_to_string(root().join("crates/gts-kernel/Cargo.toml")).unwrap();
-    assert!(!kernel.contains("gts-app"));
-    assert!(!kernel.contains("gts-runtime"));
+    for forbidden in ["gts-runtime", "gts-remote", "gts-broker", "gts-cli"] {
+        assert!(!kernel.contains(forbidden), "kernel depends on {forbidden}");
+    }
 }
 
 #[test]
@@ -91,7 +88,7 @@ fn cli_delegates_plugin_host_composition_to_the_runtime() {
     let binary_deps = cli.split("[dev-dependencies]").next().unwrap();
     assert!(binary_deps.contains("gts-runtime"));
     assert!(!binary_deps.contains("gts-broker"));
-    assert!(!binary_deps.contains("gts-app"));
+    assert!(!binary_deps.contains("gts-kernel"));
     assert!(!binary_deps.contains("clap"));
     assert!(!cli.contains("gts-broker"));
     let runtime = fs::read_to_string(root().join("crates/gts-runtime/Cargo.toml")).unwrap();

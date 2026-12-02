@@ -10,7 +10,6 @@ members = [
   "crates/gts-workflow",
   "crates/gts-evidence",
   "crates/gts-store",
-  "crates/gts-app",
   "crates/gts-kernel",
   "crates/gts-runtime",
   "crates/gts-remote",

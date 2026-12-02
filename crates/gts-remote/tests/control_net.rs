@@ -7,6 +7,7 @@ use rcgen::{
     BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
     KeyUsagePurpose,
 };
+use std::sync::Arc;
 use std::time::Duration;
 
 fn grant() -> gts_identity::WorkerGrant {
@@ -38,93 +39,6 @@ fn wait_until(mut check: impl FnMut() -> bool, label: &str) {
         std::thread::sleep(Duration::from_millis(10));
     }
     panic!("timed out waiting for {label}");
-}
-
-#[test]
-fn network_control_pushes_versions_and_reconnects() {
-    let server = ControlServer::bind("127.0.0.1:0", "secret").unwrap();
-    let (runner, client) = NetworkControlClient::attach(
-        RemoteTestRunner::new(vec!["true".into()]),
-        server.addr(),
-        "runner-1",
-        "secret",
-    )
-    .unwrap();
-    wait_until(|| runner.control_connected(), "initial connection");
-    let grant = grant();
-    assert_eq!(server.push(vec![grant.clone()]).unwrap(), 1);
-    assert_eq!(runner.control_version(), 1);
-
-    assert_eq!(server.disconnect_sessions(), 1);
-    wait_until(|| !runner.control_connected(), "disconnect");
-    let dir = tempfile::tempdir().unwrap();
-    let error = runner
-        .run_command(&["true".into()], dir.path(), Duration::from_secs(5))
-        .unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("control channel is disconnected"),
-        "{error}"
-    );
-
-    assert_eq!(server.push(Vec::new()).unwrap(), 2);
-    wait_until(|| runner.control_connected(), "reconnect");
-    wait_until(|| runner.control_version() == 2, "catch-up version");
-    drop(client);
-    drop(server);
-}
-
-#[test]
-fn network_control_rejects_a_wrong_secret_and_fails_closed() {
-    let server = ControlServer::bind("127.0.0.1:0", "right").unwrap();
-    let (runner, client) = NetworkControlClient::attach(
-        RemoteTestRunner::new(vec!["true".into()]),
-        server.addr(),
-        "runner-1",
-        "wrong",
-    )
-    .unwrap();
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(!runner.control_connected());
-    let dir = tempfile::tempdir().unwrap();
-    let error = runner
-        .run_command(&["true".into()], dir.path(), Duration::from_secs(5))
-        .unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("control channel is disconnected"),
-        "{error}"
-    );
-    drop(client);
-    drop(server);
-}
-
-#[test]
-fn network_control_stop_fails_closed() {
-    let server = ControlServer::bind("127.0.0.1:0", "secret").unwrap();
-    let (runner, client) = NetworkControlClient::attach(
-        RemoteTestRunner::new(vec!["true".into()]),
-        server.addr(),
-        "runner-1",
-        "secret",
-    )
-    .unwrap();
-    wait_until(|| runner.control_connected(), "initial connection");
-    server.stop();
-    wait_until(|| !runner.control_connected(), "server stop");
-    let dir = tempfile::tempdir().unwrap();
-    let error = runner
-        .run_command(&["true".into()], dir.path(), Duration::from_secs(5))
-        .unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("control channel is disconnected"),
-        "{error}"
-    );
-    drop(client);
 }
 
 struct TestPki {
@@ -166,65 +80,117 @@ fn test_pki() -> TestPki {
     }
 }
 
-#[test]
-fn network_control_tls_pushes_versions_with_mutual_auth() {
-    let pki = test_pki();
-    let server = ControlServer::bind_tls(
+fn server(pki: &TestPki, secret: &str) -> ControlServer {
+    ControlServer::bind(
         "127.0.0.1:0",
-        "secret",
+        secret,
         TlsServerOptions {
             cert_pem: pki.server_cert.clone().into_bytes(),
             key_pem: pki.server_key.clone().into_bytes(),
             client_ca_pem: Some(pki.ca.clone().into_bytes()),
         },
     )
-    .unwrap();
-    let (runner, client) = NetworkControlClient::attach_tls(
+    .unwrap()
+}
+
+fn attach(
+    pki: &TestPki,
+    server: &ControlServer,
+    secret: &str,
+    client_cert: bool,
+) -> (Arc<RemoteTestRunner>, NetworkControlClient) {
+    NetworkControlClient::attach(
         RemoteTestRunner::new(vec!["true".into()]),
         server.addr(),
-        "runner-tls",
-        "secret",
+        "runner-1",
+        secret,
         TlsClientOptions {
             ca_pem: pki.ca.clone().into_bytes(),
-            client_cert_pem: Some(pki.client_cert.clone().into_bytes()),
-            client_key_pem: Some(pki.client_key.clone().into_bytes()),
+            client_cert_pem: client_cert.then(|| pki.client_cert.clone().into_bytes()),
+            client_key_pem: client_cert.then(|| pki.client_key.clone().into_bytes()),
             server_name: "localhost".into(),
         },
     )
-    .unwrap();
-    wait_until(|| runner.control_connected(), "tls connection");
-    assert_eq!(server.push(vec![grant()]).unwrap(), 1);
-    wait_until(|| runner.control_version() == 1, "tls version");
+    .unwrap()
+}
+
+#[test]
+fn network_control_pushes_versions_and_reconnects() {
+    let pki = test_pki();
+    let server = server(&pki, "secret");
+    let (runner, client) = attach(&pki, &server, "secret", true);
+    wait_until(|| runner.control_connected(), "initial connection");
+    let grant = grant();
+    assert_eq!(server.push(vec![grant]).unwrap(), 1);
+    assert_eq!(runner.control_version(), 1);
+
+    assert_eq!(server.disconnect_sessions(), 1);
+    wait_until(|| !runner.control_connected(), "disconnect");
+    let dir = tempfile::tempdir().unwrap();
+    let error = runner
+        .run_command(&["true".into()], dir.path(), Duration::from_secs(5))
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("control channel is disconnected"),
+        "{error}"
+    );
+
+    assert_eq!(server.push(Vec::new()).unwrap(), 2);
+    wait_until(|| runner.control_connected(), "reconnect");
+    wait_until(|| runner.control_version() == 2, "catch-up version");
     drop(client);
     drop(server);
 }
 
 #[test]
-fn network_control_tls_rejects_a_client_without_a_certificate() {
+fn network_control_rejects_a_wrong_secret_and_fails_closed() {
     let pki = test_pki();
-    let server = ControlServer::bind_tls(
-        "127.0.0.1:0",
-        "secret",
-        TlsServerOptions {
-            cert_pem: pki.server_cert.clone().into_bytes(),
-            key_pem: pki.server_key.clone().into_bytes(),
-            client_ca_pem: Some(pki.ca.clone().into_bytes()),
-        },
-    )
-    .unwrap();
-    let (runner, client) = NetworkControlClient::attach_tls(
-        RemoteTestRunner::new(vec!["true".into()]),
-        server.addr(),
-        "runner-no-cert",
-        "secret",
-        TlsClientOptions {
-            ca_pem: pki.ca.clone().into_bytes(),
-            client_cert_pem: None,
-            client_key_pem: None,
-            server_name: "localhost".into(),
-        },
-    )
-    .unwrap();
+    let server = server(&pki, "right");
+    let (runner, client) = attach(&pki, &server, "wrong", true);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!runner.control_connected());
+    let dir = tempfile::tempdir().unwrap();
+    let error = runner
+        .run_command(&["true".into()], dir.path(), Duration::from_secs(5))
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("control channel is disconnected"),
+        "{error}"
+    );
+    drop(client);
+    drop(server);
+}
+
+#[test]
+fn network_control_stop_fails_closed() {
+    let pki = test_pki();
+    let server = server(&pki, "secret");
+    let (runner, client) = attach(&pki, &server, "secret", true);
+    wait_until(|| runner.control_connected(), "initial connection");
+    server.stop();
+    wait_until(|| !runner.control_connected(), "server stop");
+    let dir = tempfile::tempdir().unwrap();
+    let error = runner
+        .run_command(&["true".into()], dir.path(), Duration::from_secs(5))
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("control channel is disconnected"),
+        "{error}"
+    );
+    drop(client);
+}
+
+#[test]
+fn network_control_rejects_a_client_without_a_certificate() {
+    let pki = test_pki();
+    let server = server(&pki, "secret");
+    let (runner, client) = attach(&pki, &server, "secret", false);
     std::thread::sleep(Duration::from_millis(500));
     assert!(!runner.control_connected());
     let dir = tempfile::tempdir().unwrap();

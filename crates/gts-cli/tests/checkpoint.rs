@@ -1,4 +1,4 @@
-use gts_app::App;
+use gts_kernel::App;
 use gts_model::{ActorIdentity, ActorRole, Profile, RunKind};
 use serde_json::Value;
 use std::fs;

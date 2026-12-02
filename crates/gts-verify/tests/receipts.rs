@@ -1,8 +1,8 @@
-use gts_app::{App, TestRunner, WorkerGrantRequest};
 use gts_evidence::{CommandOutput, EvidenceError};
 use gts_identity::{
     WorkerReceipt, WorkerReceiptClaim, generate_keys, public_key_pem, sign_worker_receipt,
 };
+use gts_kernel::{App, TestRunner, WorkerGrantRequest};
 use gts_model::{ActorIdentity, ActorRole, ObservationData, Profile, RunKind, RunnerKind};
 use std::path::Path;
 use std::sync::Arc;
@@ -169,7 +169,7 @@ fn fixture(root: &Path, options: Options) -> gts_verify::BundleVerification {
     .unwrap();
     app.add_test(
         &meta,
-        gts_app::NewTest {
+        gts_kernel::NewTest {
             text: "grouping unit test".into(),
             node: Some("N-001".into()),
             verifies: vec!["FR-001".into()],

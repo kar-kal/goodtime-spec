@@ -1,5 +1,5 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use gts_app::{App, AppError, NewTest, PolicyKey};
+use gts_kernel::{App, AppError, NewTest, PolicyKey};
 use gts_model::{
     ActorIdentity, ActorRole, DEFAULT_EFFECT_TIMEOUT_SECS, DEFAULT_TEST_TIMEOUT_SECS,
     DeliveryDefinition, Event, Profile, RunKind, RunnerKind, SemanticDisposition, Verdict,
@@ -1147,7 +1147,7 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 actor,
             } => {
                 let strategy =
-                    gts_app::WorktreeConflictStrategy::parse(strategy).map_err(map_app)?;
+                    gts_kernel::WorktreeConflictStrategy::parse(strategy).map_err(map_app)?;
                 let report = app
                     .reconcile_worktree_with_strategy(&actor.identity(), node, session, strategy)
                     .map_err(map_app)?;
@@ -1447,16 +1447,16 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
         } => {
             let event = match (lease, lease_use) {
                 (Some(lease), Some(proof)) => {
-                    let lease: gts_app::WorkLease = read_json(lease)?;
-                    let proof: gts_app::WorkLeaseUse = read_json(proof)?;
+                    let lease: gts_kernel::WorkLease = read_json(lease)?;
+                    let proof: gts_kernel::WorkLeaseUse = read_json(proof)?;
                     app.start_with_lease(
                         &actor.identity(),
                         node,
-                        gts_app::WorkLeaseExecution { lease, proof },
+                        gts_kernel::WorkLeaseExecution { lease, proof },
                     )
                 }
                 (None, None) => app.start(&actor.identity(), node),
-                _ => Err(gts_app::AppError::Rejected(
+                _ => Err(gts_kernel::AppError::Rejected(
                     "--lease and --lease-use must be supplied together".into(),
                 )),
             }
@@ -1488,7 +1488,7 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 let (grant, _) = app
                     .enroll_worker(
                         &actor.identity(),
-                        gts_app::WorkerGrantRequest {
+                        gts_kernel::WorkerGrantRequest {
                             principal: principal.clone(),
                             worker_public_key,
                             actions,
@@ -1517,7 +1517,7 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 reason,
                 actor,
             } => {
-                let grant: gts_app::WorkerGrant = read_json(grant)?;
+                let grant: gts_kernel::WorkerGrant = read_json(grant)?;
                 let event = app
                     .revoke_worker(&actor.identity(), &grant.claim.grant_id, reason)
                     .map_err(map_app)?;
@@ -1536,7 +1536,7 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 reason,
                 actor,
             } => {
-                let lease: gts_app::WorkLease = read_json(lease)?;
+                let lease: gts_kernel::WorkLease = read_json(lease)?;
                 let event = app
                     .revoke_work_lease(&actor.identity(), &lease, reason)
                     .map_err(map_app)?;
@@ -1566,7 +1566,7 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 let lease = app
                     .issue_work_lease(
                         &actor.identity(),
-                        gts_app::WorkLeaseRequest {
+                        gts_kernel::WorkLeaseRequest {
                             node: node.clone(),
                             worker: worker.clone(),
                             worker_session: worker_session.clone(),
@@ -1609,7 +1609,7 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                             code: 1,
                             message: format!("{}: {error}", path.display()),
                         })?;
-                    let attestation: gts_app::ReviewAttestation = serde_json::from_str(&text)
+                    let attestation: gts_kernel::ReviewAttestation = serde_json::from_str(&text)
                         .map_err(|error| CliError {
                             code: 1,
                             message: format!("{}: {error}", path.display()),
@@ -2085,7 +2085,7 @@ fn split(value: &str) -> Vec<String> {
 fn bundle_trusts(
     bundles: Vec<PathBuf>,
     public_keys: Vec<PathBuf>,
-) -> Result<Vec<gts_app::BundleTrust>, CliError> {
+) -> Result<Vec<gts_kernel::BundleTrust>, CliError> {
     if bundles.len() != public_keys.len() {
         return Err(CliError {
             code: 2,
@@ -2095,7 +2095,7 @@ fn bundle_trusts(
     Ok(bundles
         .into_iter()
         .zip(public_keys)
-        .map(|(bundle, public_key)| gts_app::BundleTrust { bundle, public_key })
+        .map(|(bundle, public_key)| gts_kernel::BundleTrust { bundle, public_key })
         .collect())
 }
 

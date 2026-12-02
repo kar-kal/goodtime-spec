@@ -16,7 +16,6 @@ path = "src/bin/gts-worker.rs"
 [dependencies]
 clap.workspace = true
 ed25519-dalek.workspace = true
-gts-app = { path = "../gts-app" }
 gts-broker = { path = "../gts-broker" }
 gts-evidence = { path = "../gts-evidence" }
 gts-host-protocol = { path = "../gts-host-protocol" }

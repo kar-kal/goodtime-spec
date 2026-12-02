@@ -1,4 +1,4 @@
-use gts_app::App;
+use gts_kernel::App;
 use gts_model::{ActorIdentity, ActorRole, DeliveryDefinition, Profile, RunKind, Verdict};
 use std::fs;
 use std::process::Command;
@@ -41,7 +41,7 @@ fn delivered_with(root: &std::path::Path, signed_review: bool, leased: bool) -> 
         let lease = app
             .issue_work_lease(
                 &meta,
-                gts_app::WorkLeaseRequest {
+                gts_kernel::WorkLeaseRequest {
                     node: "N-001".into(),
                     worker: "worker@example".into(),
                     worker_session: object.session.clone(),
@@ -56,7 +56,7 @@ fn delivered_with(root: &std::path::Path, signed_review: bool, leased: bool) -> 
         app.start_with_lease(
             &object,
             "N-001",
-            gts_app::WorkLeaseExecution { lease, proof },
+            gts_kernel::WorkLeaseExecution { lease, proof },
         )
         .unwrap();
     } else {
