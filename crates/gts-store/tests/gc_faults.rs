@@ -16,16 +16,7 @@ fn artifact_gc_restore_failure_preserves_the_only_trash_copy() {
         created: now(),
     });
     store.init(&graph).unwrap();
-    let helper = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join(format!(
-            "gts-store-gc-helper{}",
-            std::env::consts::EXE_SUFFIX
-        ));
+    let helper = env!("CARGO_BIN_EXE_gts-store-gc-helper");
     let status = Command::new(helper)
         .arg(root)
         .env("GTS_STORE_FAULT_POINT", "before-journal")
@@ -80,16 +71,7 @@ fn artifact_gc_checkpoint_faults_keep_files_and_events_consistent() {
             created: now(),
         });
         store.init(&graph).unwrap();
-        let helper = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join(format!(
-                "gts-store-gc-helper{}",
-                std::env::consts::EXE_SUFFIX
-            ));
+        let helper = env!("CARGO_BIN_EXE_gts-store-gc-helper");
         let status = Command::new(helper)
             .arg(root)
             .env("GTS_STORE_FAULT_POINT", point)
