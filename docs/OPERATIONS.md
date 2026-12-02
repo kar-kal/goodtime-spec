@@ -200,6 +200,19 @@ GTS_JOURNAL_IO_FAULT=disk-full cargo test -p gts-runtime --test worker
 Modes: `disk-full`, `read-only`, `fsync`, `rename`, `dir-sync`. Injected failures
 must never be acknowledged as successful commits.
 
+## Block-image and build evidence
+
+```bash
+./tools/powerloss_image.sh
+python3 tools/cross_platform_hashes.py --output dist/hashes/macos.json
+```
+
+The image check crashes the store after the journal write, force-detaches an
+APFS image, reattaches it, and accepts only the original state with zero events
+or the committed state with one event; a journal residue or mixed state fails.
+This is not a physical power-cut test. CI collects one hash artifact per
+platform, without claiming cross-platform binary equality.
+
 ## Known limitations
 
 - True device power loss is not tested; process-crash and fsync-boundary faults

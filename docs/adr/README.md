@@ -25,7 +25,7 @@ the canonical status index; `docs/architecture.md` is the current synthesis.
 | Software trust hardening | 0097–0098 | signed checkpoints, external anchors, and witness quorum |
 | Remote operations | 0099–0100 | PostgreSQL remote store and networked control channel |
 | Tenant and release identity | 0101–0102 | container isolation and Sigstore keyless release |
-| Fault hardening | 0103 | store/journal I/O fault injection; VM/block-layer is a follow-up |
+| Fault hardening | 0103–0104 | store/journal I/O faults, block-image reattach, and cross-platform hashes |
 
 ## Superseded decisions
 

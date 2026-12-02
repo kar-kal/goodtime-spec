@@ -291,13 +291,19 @@ version/ACK/reconnect behavior.
 Exit evidence: tenant containers cannot read sibling data or resolve sibling
 services; release artifacts carry OIDC-bound Sigstore bundles.
 
-## Gate 17 — Fault and platform hardening (in progress)
+## Gate 17 — Fault and platform hardening (passed)
 
 - Inject store and worker journal fsync, disk-full, and read-only failures.
   (Implemented: `GTS_STORE_IO_FAULT`, `GTS_JOURNAL_IO_FAULT`, and fail-closed
   regression tests.)
-- Add VM/block-layer power-loss evidence.
+- Add VM/block-layer power-loss evidence. (Implemented as a macOS APFS image
+  crash + forced detach/reattach check; real VM/device power loss remains a
+  documented residual risk.)
 - Complete Windows runtime test parity and cross-platform hash collection.
+  (Implemented: Windows CI matrix plus per-platform build hash artifacts.)
+
+Exit evidence: fsync/disk-full/read-only injection, image reattach recovery,
+Windows CI, and cross-platform hash artifacts.
 
 ## Future work
 

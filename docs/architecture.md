@@ -49,7 +49,7 @@
   control channel, a networked HMAC control transport, run/node scopes, signed
   execution receipts, remote workspace handles, kernel
   test/effect composition, a crash-consistent worker journal with status
-  reporting and fsync-boundary fault evidence, remote-capable bundle sinks and
+  reporting, fsync/I/O fault evidence, and block-image reattach checks, remote-capable bundle sinks and
   archive inventory, pooled worker health, audit export, and process-group
   cleanup.
 - `gts-cli`: thin binary entry point into the runtime.
