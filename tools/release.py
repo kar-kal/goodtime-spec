@@ -124,6 +124,36 @@ def build_binary() -> Path:
     return ROOT / "target" / "release" / name
 
 
+BINARY_NAMES = ("gts", "gts-verify", "gts-identity", "gts-worker")
+
+
+def build_binaries() -> dict[str, Path]:
+    run(
+        [
+            "cargo",
+            "build",
+            "--release",
+            "-p",
+            "goodtime-spec",
+            "-p",
+            "gts-verify",
+            "-p",
+            "gts-identity",
+            "-p",
+            "gts-runtime",
+        ],
+        capture=False,
+    )
+    suffix = ".exe" if os.name == "nt" else ""
+    binaries = {}
+    for name in BINARY_NAMES:
+        path = ROOT / "target" / "release" / f"{name}{suffix}"
+        if not path.is_file():
+            raise SystemExit(f"binary not found: {path}")
+        binaries[name] = path
+    return binaries
+
+
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -232,23 +262,23 @@ def normalized_info(name: str, size: int, executable: bool) -> tarfile.TarInfo:
     return info
 
 
-def write_tar(path: Path, payload: dict[str, bytes], executable: str) -> None:
+def write_tar(path: Path, payload: dict[str, bytes], executables: set[str]) -> None:
     with path.open("wb") as raw:
         with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as compressed:
             with tarfile.open(fileobj=compressed, mode="w") as archive:
                 for name in sorted(payload):
                     data = payload[name]
-                    info = normalized_info(name, len(data), name == executable)
+                    info = normalized_info(name, len(data), name in executables)
                     archive.addfile(info, io.BytesIO(data))
 
 
-def write_zip(path: Path, payload: dict[str, bytes], executable: str) -> None:
+def write_zip(path: Path, payload: dict[str, bytes], executables: set[str]) -> None:
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for name in sorted(payload):
             info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.create_system = 3
-            info.external_attr = (0o755 if name == executable else 0o644) << 16
+            info.external_attr = (0o755 if name in executables else 0o644) << 16
             archive.writestr(info, payload[name])
 
 
@@ -256,6 +286,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=ROOT / "dist/release")
     parser.add_argument("--binary", type=Path)
+    parser.add_argument("--full", action="store_true")
+    parser.add_argument("--binaries-dir", type=Path)
     parser.add_argument("--version")
     parser.add_argument("--commit")
     parser.add_argument("--tree")
@@ -306,9 +338,21 @@ def main() -> int:
     if archive_format == "auto":
         archive_format = "zip" if "windows" in target else "tar.gz"
     executable = "gts.exe" if "windows" in target else "gts"
-    binary = args.binary or build_binary()
-    if not binary.is_file():
-        raise SystemExit(f"binary not found: {binary}")
+    suffix = ".exe" if "windows" in target else ""
+    if args.full and args.binary:
+        raise SystemExit("--full and --binary are mutually exclusive")
+    if args.full:
+        binaries = build_binaries() if args.binaries_dir is None else {
+            name: args.binaries_dir / f"{name}{suffix}" for name in BINARY_NAMES
+        }
+        for name, path in binaries.items():
+            if not path.is_file():
+                raise SystemExit(f"binary not found: {path}")
+        binary = binaries["gts"]
+    else:
+        binary = args.binary or build_binary()
+        if not binary.is_file():
+            raise SystemExit(f"binary not found: {binary}")
     final_package = args.output / version / target
     if final_package.exists():
         raise SystemExit(f"release package already exists: {final_package}")
@@ -316,12 +360,28 @@ def main() -> int:
     package = Path(tempfile.mkdtemp(prefix=".release-", dir=final_package.parent))
     atexit.register(lambda: shutil.rmtree(package, ignore_errors=True))
 
-    payload: dict[str, bytes] = {
-        executable: binary.read_bytes(),
+    if args.full:
+        payload: dict[str, bytes] = {}
+        executables: set[str] = set()
+        for name, path in binaries.items():
+            archive_name = f"bin/{name}{suffix}"
+            payload[archive_name] = path.read_bytes()
+            executables.add(archive_name)
+        skill_root = ROOT / "skills" / "goodtime-spec"
+        for path in sorted(skill_root.rglob("*")):
+            if path.is_file():
+                payload[f"share/goodtime-spec/{path.relative_to(skill_root).as_posix()}"] = asset_text(path)
+        payload["install.sh"] = asset_text(ROOT / "install.sh")
+        payload["install.ps1"] = asset_text(ROOT / "install.ps1")
+        executables.add("install.sh")
+    else:
+        payload = {executable: binary.read_bytes()}
+        executables = {executable}
+    payload.update({
         "README.md": asset_text(ROOT / "README.md"),
         "LICENSE-MIT": asset_text(ROOT / "LICENSE-MIT"),
         "LICENSE-APACHE": asset_text(ROOT / "LICENSE-APACHE"),
-    }
+    })
     if args.bundle:
         payload["evidence/bundle.tar.gz"] = args.bundle.read_bytes()
         payload["evidence/public.pem"] = args.public_key.read_bytes()
@@ -332,15 +392,15 @@ def main() -> int:
         destination = package / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(data)
-        if name == executable and os.name != "nt":
+        if name in executables and os.name != "nt":
             destination.chmod(0o755)
 
     archive_name = f"goodtime-spec-{version}-{target}.{archive_format}"
     archive_path = package / archive_name
     if archive_format == "zip":
-        write_zip(archive_path, payload, executable)
+        write_zip(archive_path, payload, executables)
     else:
-        write_tar(archive_path, payload, executable)
+        write_tar(archive_path, payload, executables)
 
     files = []
     for name in sorted(payload):

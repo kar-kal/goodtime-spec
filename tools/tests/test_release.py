@@ -86,6 +86,54 @@ class ReleasePackagingTests(unittest.TestCase):
                     self.assertEqual(member.uid, 0)
                     self.assertEqual(member.gid, 0)
 
+    def test_full_layout_includes_all_binaries_and_skill(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            binaries = root / "binaries"
+            binaries.mkdir()
+            for name in ("gts", "gts-verify", "gts-identity", "gts-worker"):
+                (binaries / name).write_bytes(f"fake {name}\n".encode())
+            output = root / "release"
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--output",
+                    str(output),
+                    "--full",
+                    "--binaries-dir",
+                    str(binaries),
+                    "--version",
+                    "1.2.3",
+                    "--commit",
+                    "a" * 40,
+                    "--tree",
+                    "b" * 40,
+                    "--target",
+                    "test-target",
+                    "--format",
+                    "tar.gz",
+                    "--source-date-epoch",
+                    "0",
+                    "--allow-dirty",
+                    "--allow-source-override",
+                ],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            package = output / "1.2.3" / "test-target"
+            archive_path = next(package.glob("*.tar.gz"))
+            with tarfile.open(archive_path, "r:gz") as archive:
+                names = set(archive.getnames())
+            for name in ("bin/gts", "bin/gts-verify", "bin/gts-identity", "bin/gts-worker"):
+                self.assertIn(name, names)
+            self.assertIn("share/goodtime-spec/SKILL.md", names)
+            self.assertIn("share/goodtime-spec/references/commands.md", names)
+            self.assertIn("install.sh", names)
+            self.assertIn("install.ps1", names)
+
     def test_zip_is_deterministic(self):
         with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
             left = self.run_release(Path(first), fmt="zip")

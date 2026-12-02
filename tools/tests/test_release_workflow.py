@@ -44,7 +44,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(text.count("actions/upload-artifact"), 1)
 
         steps = parse_steps(text)
-        self.assertEqual(len(steps), 10)
+        self.assertEqual(len(steps), 11)
         actions = [step.get("uses") for step in steps if step.get("uses")]
         self.assertEqual(
             actions,
@@ -62,6 +62,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             [
                 "Verify",
                 "Build release candidate",
+                "Install smoke",
                 "Install cosign",
                 "Sign release artifacts keyless",
                 "Verify keyless signatures",
@@ -78,7 +79,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(verify.get("shell"), "bash")
         self.assertEqual(
             build.get("run"),
-            "python3 tools/release.py --output dist/release",
+            "python3 tools/release.py --output dist/release --full",
         )
         self.assertEqual(build.get("shell"), "bash")
         self.assertIn("tools/sigstore_release.py sign", sign.get("run", ""))

@@ -374,7 +374,7 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "goodtime-spec"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ed25519-dalek",
  "gts-host-protocol",
@@ -389,7 +389,7 @@ dependencies = [
 
 [[package]]
 name = "gts-artifact"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gts-model",
  "sha2 0.10.9",
@@ -399,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "gts-broker"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gts-capability",
  "gts-host-protocol",
@@ -414,7 +414,7 @@ dependencies = [
 
 [[package]]
 name = "gts-capability"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "fs2",
  "getrandom 0.2.17",
@@ -428,7 +428,7 @@ dependencies = [
 
 [[package]]
 name = "gts-evidence"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "glob",
  "gts-artifact",
@@ -446,7 +446,7 @@ dependencies = [
 
 [[package]]
 name = "gts-host-protocol"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gts-model",
  "serde",
@@ -456,7 +456,7 @@ dependencies = [
 
 [[package]]
 name = "gts-identity"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "ed25519-dalek",
@@ -473,7 +473,7 @@ dependencies = [
 
 [[package]]
 name = "gts-kernel"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -502,7 +502,7 @@ dependencies = [
 
 [[package]]
 name = "gts-model"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gts-identity",
  "serde",
@@ -514,7 +514,7 @@ dependencies = [
 
 [[package]]
 name = "gts-nexus"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gts-model",
  "serde",
@@ -524,7 +524,7 @@ dependencies = [
 
 [[package]]
 name = "gts-proof"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ed25519-dalek",
  "gts-model",
@@ -536,7 +536,7 @@ dependencies = [
 
 [[package]]
 name = "gts-runtime"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "ed25519-dalek",
@@ -560,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "gts-store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "fs2",
  "gts-model",
@@ -574,7 +574,7 @@ dependencies = [
 
 [[package]]
 name = "gts-verify"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "ed25519-dalek",
@@ -600,7 +600,7 @@ dependencies = [
 
 [[package]]
 name = "gts-workflow"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gts-model",
  "serde",

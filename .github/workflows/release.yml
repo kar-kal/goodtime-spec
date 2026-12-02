@@ -30,7 +30,24 @@ jobs:
         run: ./tools/verify.sh
       - name: Build release candidate
         shell: bash
-        run: python3 tools/release.py --output dist/release
+        run: python3 tools/release.py --output dist/release --full
+      - name: Install smoke
+        shell: bash
+        run: |
+          set -eu
+          package=$(find dist/release -mindepth 2 -maxdepth 2 -type d | head -1)
+          PREFIX="$RUNNER_TEMP/gts-prefix" AGENTS_SKILLS_DIR="$RUNNER_TEMP/gts-skill" sh "$package/install.sh"
+          BIN="$RUNNER_TEMP/gts-prefix/bin"
+          for name in gts gts-verify gts-identity; do
+            exe="$BIN/$name"
+            [ -x "$exe" ] || exe="$BIN/$name.exe"
+            "$exe" --help >/dev/null
+          done
+          worker="$BIN/gts-worker"
+          [ -x "$worker" ] || worker="$BIN/gts-worker.exe"
+          "$worker" --help >/dev/null
+          test -f "$RUNNER_TEMP/gts-skill/SKILL.md"
+          test -f "$RUNNER_TEMP/gts-skill/references/commands.md"
       - name: Install cosign
         uses: sigstore/cosign-installer@v3
       - name: Sign release artifacts keyless
