@@ -30,6 +30,7 @@ fn parallel_worktrees_isolate_edits_and_reconcile_into_main_tree() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     git(root, &["init"]);
+    git(root, &["config", "core.autocrlf", "false"]);
     git(root, &["config", "user.name", "Test"]);
     git(root, &["config", "user.email", "test@example.com"]);
     fs::write(root.join("README.md"), "# base\n").unwrap();
@@ -113,6 +114,7 @@ fn worktree_conflict_fails_closed_then_resolves_via_isolated_sync() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     git(root, &["init"]);
+    git(root, &["config", "core.autocrlf", "false"]);
     git(root, &["config", "user.name", "Test"]);
     git(root, &["config", "user.email", "test@example.com"]);
     fs::write(root.join("shared.txt"), "base\n").unwrap();
@@ -225,6 +227,7 @@ fn worktree_conflict_resolves_with_explicit_strategy() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     git(root, &["init"]);
+    git(root, &["config", "core.autocrlf", "false"]);
     git(root, &["config", "user.name", "Test"]);
     git(root, &["config", "user.email", "test@example.com"]);
     fs::write(root.join("shared.txt"), "base\n").unwrap();

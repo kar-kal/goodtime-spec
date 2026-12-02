@@ -219,7 +219,9 @@ fn remote_worker_cancel_active_stops_inflight_requests() {
     let runner = Arc::new(RemoteTestRunner::new(vec![
         "sh".into(),
         "-c".into(),
-        format!("touch {}; exec sleep 5", marker.display()),
+        "touch \"$1\"; exec sleep 5".into(),
+        "sh".into(),
+        shell_path(&marker),
     ]));
     let worker = runner.clone();
     let root = dir.path().to_path_buf();
@@ -262,7 +264,9 @@ fn remote_worker_can_cancel_one_request() {
     let runner = Arc::new(RemoteTestRunner::new(vec![
         "sh".into(),
         "-c".into(),
-        format!("touch {}; exec sleep 5", marker.display()),
+        "touch \"$1\"; exec sleep 5".into(),
+        "sh".into(),
+        shell_path(&marker),
     ]));
     let worker = runner.clone();
     let root = dir.path().to_path_buf();

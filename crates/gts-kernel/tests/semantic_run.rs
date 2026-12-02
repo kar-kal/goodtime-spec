@@ -52,7 +52,7 @@ fn semantic_count(app: &App) -> usize {
 fn report_script() -> &'static str {
     r#"import json
 json.dump({"frs":["FR-001"],"mutants":[{"mutant":"app.py:2:return","file":"app.py","line":2,"status":"killed"}]}, open("dist/report.json","w"))
-print("gate ok")
+import sys; sys.stdout.buffer.write(b"gate ok\n")
 "#
 }
 
