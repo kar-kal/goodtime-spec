@@ -1,7 +1,7 @@
 //! Framed TCP control channel with HMAC authentication and grant versions.
 
-use crate::worker::{ControlUpdate, RemoteTestRunner, hex_encode};
 use gts_identity::WorkerGrant;
+use gts_runtime::worker::{ControlUpdate, RemoteTestRunner, hex_encode};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::{

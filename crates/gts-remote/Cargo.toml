@@ -1,0 +1,31 @@
+[package]
+name = "gts-remote"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "gts_remote"
+path = "src/lib.rs"
+
+[dependencies]
+gts-artifact = { path = "../gts-artifact" }
+gts-identity = { path = "../gts-identity" }
+gts-kernel = { path = "../gts-kernel" }
+gts-model = { path = "../gts-model" }
+gts-nexus = { path = "../gts-nexus" }
+gts-runtime = { path = "../gts-runtime" }
+gts-store = { path = "../gts-store" }
+getrandom.workspace = true
+postgres = "0.19"
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+gts-app = { path = "../gts-app" }
+gts-verify = { path = "../gts-verify" }
+rcgen = "0.14"
+tempfile.workspace = true

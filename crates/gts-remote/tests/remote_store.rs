@@ -1,7 +1,7 @@
 use gts_app::App;
 use gts_kernel::StorePort;
 use gts_model::{ActorIdentity, ActorRole, Profile, RunKind};
-use gts_runtime::remote_store::{
+use gts_remote::remote_store::{
     InMemoryRemoteBackend, RemoteObject, RemoteStore, RemoteStoreBackend,
 };
 use gts_store::StoreError;

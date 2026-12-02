@@ -499,16 +499,22 @@ pub fn parse_events(text: &str, run_id: &str) -> Result<EventLog, StoreError> {
 }
 
 fn maybe_fault(point: &str) -> Result<(), StoreError> {
+    #[cfg(debug_assertions)]
     if std::env::var_os("GTS_STORE_FAULT_POINT").as_deref() == Some(std::ffi::OsStr::new(point)) {
         return Err(StoreError::Io(format!("injected store fault at {point}")));
     }
+    #[cfg(not(debug_assertions))]
+    let _ = point;
     Ok(())
 }
 
 fn maybe_crash(point: &str) {
+    #[cfg(debug_assertions)]
     if std::env::var_os("GTS_CRASH_POINT").as_deref() == Some(std::ffi::OsStr::new(point)) {
         std::process::exit(99);
     }
+    #[cfg(not(debug_assertions))]
+    let _ = point;
 }
 
 fn restore_detail(result: Result<(), String>) -> String {
@@ -605,21 +611,29 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
 }
 
 fn io_fault(stage: &str) -> Result<(), StoreError> {
-    let mode = std::env::var("GTS_STORE_IO_FAULT").ok();
-    let injected = matches!(
-        (mode.as_deref(), stage),
-        (Some("disk-full"), "write")
-            | (Some("read-only"), "write")
-            | (Some("fsync"), "fsync")
-            | (Some("rename"), "rename")
-            | (Some("dir-sync"), "dir-sync")
-    );
-    if injected {
-        Err(StoreError::Io(format!(
-            "injected {mode:?} fault at {stage}"
-        )))
-    } else {
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = stage;
         Ok(())
+    }
+    #[cfg(debug_assertions)]
+    {
+        let mode = std::env::var("GTS_STORE_IO_FAULT").ok();
+        let injected = matches!(
+            (mode.as_deref(), stage),
+            (Some("disk-full"), "write")
+                | (Some("read-only"), "write")
+                | (Some("fsync"), "fsync")
+                | (Some("rename"), "rename")
+                | (Some("dir-sync"), "dir-sync")
+        );
+        if injected {
+            Err(StoreError::Io(format!(
+                "injected {mode:?} fault at {stage}"
+            )))
+        } else {
+            Ok(())
+        }
     }
 }
 

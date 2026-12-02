@@ -17,7 +17,6 @@ path = "src/bin/gts-worker.rs"
 clap.workspace = true
 ed25519-dalek.workspace = true
 gts-app = { path = "../gts-app" }
-gts-artifact = { path = "../gts-artifact" }
 gts-broker = { path = "../gts-broker" }
 gts-evidence = { path = "../gts-evidence" }
 gts-host-protocol = { path = "../gts-host-protocol" }
@@ -29,8 +28,6 @@ gts-store = { path = "../gts-store" }
 getrandom.workspace = true
 libc.workspace = true
 sha2.workspace = true
-postgres = "0.19"
-rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -38,4 +35,3 @@ thiserror.workspace = true
 [dev-dependencies]
 gts-verify = { path = "../gts-verify" }
 tempfile.workspace = true
-rcgen = "0.14"

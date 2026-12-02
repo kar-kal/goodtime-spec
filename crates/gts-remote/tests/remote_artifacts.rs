@@ -1,5 +1,5 @@
 use gts_kernel::ArtifactPort;
-use gts_runtime::remote_artifacts::{InMemoryRemoteArtifactBackend, RemoteArtifacts};
+use gts_remote::remote_artifacts::{InMemoryRemoteArtifactBackend, RemoteArtifacts};
 use std::io::Read;
 use std::sync::Arc;
 

@@ -1,5 +1,5 @@
 use gts_kernel::TestRunner;
-use gts_runtime::control_net::{
+use gts_remote::control_net::{
     ControlServer, NetworkControlClient, TlsClientOptions, TlsServerOptions,
 };
 use gts_runtime::worker::RemoteTestRunner;

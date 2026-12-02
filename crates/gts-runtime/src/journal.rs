@@ -374,19 +374,27 @@ fn journal_fault(point: &str) {
 }
 
 fn io_fault(stage: &str) -> Result<(), String> {
-    let mode = std::env::var("GTS_JOURNAL_IO_FAULT").ok();
-    let injected = matches!(
-        (mode.as_deref(), stage),
-        (Some("disk-full"), "write")
-            | (Some("read-only"), "write")
-            | (Some("fsync"), "fsync")
-            | (Some("rename"), "rename")
-            | (Some("dir-sync"), "dir-sync")
-    );
-    if injected {
-        Err(format!("injected {mode:?} fault at {stage}"))
-    } else {
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = stage;
         Ok(())
+    }
+    #[cfg(debug_assertions)]
+    {
+        let mode = std::env::var("GTS_JOURNAL_IO_FAULT").ok();
+        let injected = matches!(
+            (mode.as_deref(), stage),
+            (Some("disk-full"), "write")
+                | (Some("read-only"), "write")
+                | (Some("fsync"), "fsync")
+                | (Some("rename"), "rename")
+                | (Some("dir-sync"), "dir-sync")
+        );
+        if injected {
+            Err(format!("injected {mode:?} fault at {stage}"))
+        } else {
+            Ok(())
+        }
     }
 }
 

@@ -649,7 +649,6 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "thiserror",
- "zeroize",
 ]
 
 [[package]]
@@ -749,15 +748,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gts-port"
-version = "0.1.0"
-dependencies = [
- "gts-model",
- "gts-workflow",
- "thiserror",
-]
-
-[[package]]
 name = "gts-proof"
 version = "0.1.0"
 dependencies = [
@@ -770,6 +760,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "gts-remote"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.2.17",
+ "gts-app",
+ "gts-artifact",
+ "gts-identity",
+ "gts-kernel",
+ "gts-model",
+ "gts-nexus",
+ "gts-runtime",
+ "gts-store",
+ "gts-verify",
+ "postgres",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
 name = "gts-runtime"
 version = "0.1.0"
 dependencies = [
@@ -777,7 +790,6 @@ dependencies = [
  "ed25519-dalek",
  "getrandom 0.2.17",
  "gts-app",
- "gts-artifact",
  "gts-broker",
  "gts-evidence",
  "gts-host-protocol",
@@ -788,9 +800,6 @@ dependencies = [
  "gts-store",
  "gts-verify",
  "libc",
- "postgres",
- "rcgen",
- "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
