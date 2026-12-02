@@ -77,3 +77,40 @@ fn checkpoint_io_faults_never_expose_mixed_state() {
         assert!(!debris, "temp debris at {point}");
     }
 }
+
+#[test]
+fn io_faults_leave_the_previous_state_intact() {
+    for mode in ["disk-full", "fsync", "read-only"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let store = Store::new(root);
+        let original = initial();
+        store.init(&original).unwrap();
+        let helper = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join(format!(
+                "gts-store-crash-helper{}",
+                std::env::consts::EXE_SUFFIX
+            ));
+        let status = Command::new(helper)
+            .arg(root)
+            .env("GTS_STORE_IO_FAULT", mode)
+            .env_remove("GTS_STORE_FAULT_POINT")
+            .env_remove("GTS_CRASH_POINT")
+            .env("GTS_HELPER_NAME", "should-not-commit")
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(2), "io fault {mode}");
+        let recovered = store.load().unwrap();
+        assert_eq!(recovered.graph, original, "graph at {mode}");
+        assert!(recovered.events.events.is_empty(), "events at {mode}");
+        assert!(
+            !root.join(".goodtime").join(JOURNAL_FILE).exists(),
+            "journal at {mode}"
+        );
+    }
+}

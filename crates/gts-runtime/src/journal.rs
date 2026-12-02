@@ -107,6 +107,7 @@ impl Journal {
     }
 
     fn write_atomic(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+        io_fault("write")?;
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -120,6 +121,7 @@ impl Journal {
                 .map_err(|error| format!("journal temp: {error}"))?;
             file.write_all(bytes)
                 .map_err(|error| format!("journal write: {error}"))?;
+            io_fault("fsync")?;
             journal_fault("before-file-sync");
             file.sync_all()
                 .map_err(|error| format!("journal write: {error}"))
@@ -129,6 +131,7 @@ impl Journal {
             return Err(error);
         }
         journal_fault("after-file-sync");
+        io_fault("rename")?;
         std::fs::rename(&temp, path).map_err(|error| format!("journal rename: {error}"))?;
         journal_fault("after-rename");
         self.sync_dir()?;
@@ -370,7 +373,25 @@ fn journal_fault(point: &str) {
     }
 }
 
+fn io_fault(stage: &str) -> Result<(), String> {
+    let mode = std::env::var("GTS_JOURNAL_IO_FAULT").ok();
+    let injected = matches!(
+        (mode.as_deref(), stage),
+        (Some("disk-full"), "write")
+            | (Some("read-only"), "write")
+            | (Some("fsync"), "fsync")
+            | (Some("rename"), "rename")
+            | (Some("dir-sync"), "dir-sync")
+    );
+    if injected {
+        Err(format!("injected {mode:?} fault at {stage}"))
+    } else {
+        Ok(())
+    }
+}
+
 fn sync_directory(path: &Path) -> Result<(), String> {
+    io_fault("dir-sync")?;
     #[cfg(unix)]
     {
         std::fs::File::open(path)

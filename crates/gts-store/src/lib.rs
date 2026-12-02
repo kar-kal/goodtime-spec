@@ -585,6 +585,7 @@ fn is_sha256_hex(value: &str) -> bool {
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    io_fault("write")?;
     let parent = path
         .parent()
         .ok_or_else(|| StoreError::Io("path has no parent".into()))?;
@@ -593,15 +594,37 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
         .map_err(|error| StoreError::Io(error.to_string()))?;
     std::io::Write::write_all(&mut temp, bytes)
         .map_err(|error| StoreError::Io(error.to_string()))?;
+    io_fault("fsync")?;
     temp.as_file()
         .sync_all()
         .map_err(|error| StoreError::Io(error.to_string()))?;
+    io_fault("rename")?;
     temp.persist(path)
         .map_err(|error| StoreError::Io(error.error.to_string()))?;
     sync_dir(parent)
 }
 
+fn io_fault(stage: &str) -> Result<(), StoreError> {
+    let mode = std::env::var("GTS_STORE_IO_FAULT").ok();
+    let injected = matches!(
+        (mode.as_deref(), stage),
+        (Some("disk-full"), "write")
+            | (Some("read-only"), "write")
+            | (Some("fsync"), "fsync")
+            | (Some("rename"), "rename")
+            | (Some("dir-sync"), "dir-sync")
+    );
+    if injected {
+        Err(StoreError::Io(format!(
+            "injected {mode:?} fault at {stage}"
+        )))
+    } else {
+        Ok(())
+    }
+}
+
 fn sync_dir(path: &Path) -> Result<(), StoreError> {
+    io_fault("dir-sync")?;
     #[cfg(not(unix))]
     let _ = path;
     #[cfg(unix)]

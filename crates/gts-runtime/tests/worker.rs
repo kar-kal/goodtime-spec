@@ -1422,3 +1422,71 @@ fn journal_fsync_fault_matrix_never_replays_side_effects() {
         assert_eq!(temporary, 0, "{point}: temp debris");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn journal_io_faults_fail_closed_without_replaying_side_effects() {
+    use std::os::unix::fs::PermissionsExt;
+    for mode in ["disk-full", "fsync", "read-only"] {
+        let workspace = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let journal = state.path().join("journal");
+        let count = workspace.path().join("count");
+        let script = state.path().join("io-fault-worker.sh");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nGTS_JOURNAL_IO_FAULT={mode} exec '{}' --journal-dir '{}'\n",
+                env!("CARGO_BIN_EXE_gts-worker"),
+                journal.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let argv = vec![
+            "sh".into(),
+            "-c".into(),
+            format!("printf x >> {}; printf ok", count.display()),
+        ];
+        let first = RemoteTestRunner::new(vec![script.display().to_string()]);
+        let error = first
+            .run_command_with_id(
+                11,
+                &argv,
+                workspace.path(),
+                std::time::Duration::from_secs(5),
+            )
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("disconnected"),
+            "{mode}: {error}"
+        );
+        assert_eq!(std::fs::read_to_string(&count).unwrap(), "x", "{mode}");
+        drop(first);
+
+        let second = RemoteTestRunner::new(vec![
+            env!("CARGO_BIN_EXE_gts-worker").into(),
+            "--journal-dir".into(),
+            journal.display().to_string(),
+        ]);
+        let replay = second.run_command_with_id(
+            11,
+            &argv,
+            workspace.path(),
+            std::time::Duration::from_secs(5),
+        );
+        let error = replay.unwrap_err();
+        assert!(
+            error.to_string().contains("started but no response"),
+            "{mode}: {error}"
+        );
+        assert_eq!(std::fs::read_to_string(&count).unwrap(), "x", "{mode}");
+        drop(second);
+        let temporary = std::fs::read_dir(&journal)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .count();
+        assert_eq!(temporary, 0, "{mode}: temp debris");
+    }
+}
