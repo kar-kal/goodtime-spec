@@ -1,10 +1,12 @@
-use gts_artifact::ArtifactStore;
-use gts_kernel::{App, BundleTrust};
+use gts_artifact::{ArtifactError, ArtifactInventory, ArtifactStore};
+use gts_kernel::{App, ArtifactPort, BundleTrust, LocalArtifacts};
 use gts_model::{
     ActorIdentity, ActorRole, DeliveryDefinition, EventBody, Profile, RunGraph, RunKind, Verdict,
 };
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 trait RenewExt {
     fn cycle_renew(
@@ -57,7 +59,10 @@ fn delivered(root: &Path, name: &str) -> App {
 }
 
 fn delivered_with_content(root: &Path, name: &str, content: &str) -> App {
-    let app = App::open(root);
+    delivered_with_app(App::open(root), root, name, content)
+}
+
+fn delivered_with_app(app: App, root: &Path, name: &str, content: &str) -> App {
     let meta = actor(ActorRole::Meta, "meta-1");
     let object = actor(ActorRole::Object, "object-1");
     let review = actor(ActorRole::Review, "review-1");
@@ -143,6 +148,80 @@ fn review_hash(app: &App) -> String {
             _ => None,
         })
         .unwrap()
+}
+
+struct RecordingArtifacts {
+    inner: LocalArtifacts,
+    deleted: Mutex<Vec<String>>,
+}
+
+impl RecordingArtifacts {
+    fn new(root: &Path) -> Self {
+        Self {
+            inner: LocalArtifacts::new(root),
+            deleted: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl ArtifactPort for RecordingArtifacts {
+    fn put_bytes(&self, bytes: &[u8]) -> Result<String, ArtifactError> {
+        self.inner.put_bytes(bytes)
+    }
+
+    fn read(&self, hash: &str) -> Result<Vec<u8>, ArtifactError> {
+        self.inner.read(hash)
+    }
+
+    fn inventory(&self) -> Result<ArtifactInventory, ArtifactError> {
+        self.inner.inventory()
+    }
+
+    fn path(&self, hash: &str) -> PathBuf {
+        self.inner.path(hash)
+    }
+
+    fn size(&self, hash: &str) -> Result<u64, ArtifactError> {
+        self.inner.size(hash)
+    }
+
+    fn open(&self, hash: &str) -> Result<(Box<dyn Read + Send>, u64), ArtifactError> {
+        self.inner.open(hash)
+    }
+
+    fn delete(&self, hash: &str) -> Result<(), ArtifactError> {
+        self.deleted.lock().unwrap().push(hash.into());
+        self.inner.delete(hash)
+    }
+}
+
+#[test]
+fn retention_gc_physically_deletes_through_the_artifact_port() {
+    let (_dir, root, external) = layout();
+    let artifacts = Arc::new(RecordingArtifacts::new(&root));
+    let app = delivered_with_app(
+        App::open(&root).with_artifacts(artifacts.clone()),
+        &root,
+        "first",
+        "# Setup\n",
+    );
+    let trust = signed_bundle(&app, &external, "first");
+    app.cycle_close(&actor(ActorRole::Operator, "operator-1"), "first delivered")
+        .unwrap();
+    app.cycle_renew(
+        &actor(ActorRole::Operator, "operator-1"),
+        "second",
+        RunKind::Docs,
+        Profile::Standard,
+    )
+    .unwrap();
+    let report = app
+        .artifact_gc_apply(&actor(ActorRole::Operator, "operator-1"), &[trust], "gc")
+        .unwrap();
+    let deleted = artifacts.deleted.lock().unwrap();
+    for hash in &report.pruned {
+        assert!(deleted.contains(hash), "missing delete for {hash}");
+    }
 }
 
 #[test]

@@ -2,10 +2,14 @@
 
 use crate::worker::{ControlUpdate, RemoteTestRunner, hex_encode};
 use gts_identity::WorkerGrant;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+use rustls::{
+    ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection, StreamOwned,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -15,6 +19,53 @@ use std::time::{Duration, Instant};
 const PROTOCOL: &str = "goodtime-spec.control/v1";
 const MAX_FRAME_BYTES: usize = 1024 * 1024;
 const ACK_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// PEM material for a TLS server. Supplying `client_ca_pem` enables mutual TLS.
+#[derive(Clone)]
+pub struct TlsServerOptions {
+    pub cert_pem: Vec<u8>,
+    pub key_pem: Vec<u8>,
+    pub client_ca_pem: Option<Vec<u8>>,
+}
+
+/// PEM material for a TLS client. Supplying a client certificate and key
+/// enables mutual TLS.
+#[derive(Clone)]
+pub struct TlsClientOptions {
+    pub ca_pem: Vec<u8>,
+    pub client_cert_pem: Option<Vec<u8>>,
+    pub client_key_pem: Option<Vec<u8>>,
+    pub server_name: String,
+}
+
+#[derive(Clone)]
+struct TlsClient {
+    config: Arc<ClientConfig>,
+    server_name: ServerName<'static>,
+}
+
+trait ControlStream: Read + Write + Send {}
+impl<T: Read + Write + Send> ControlStream for T {}
+
+struct Framed {
+    reader: BufReader<Box<dyn ControlStream>>,
+}
+
+impl Framed {
+    fn new(stream: Box<dyn ControlStream>) -> Self {
+        Self {
+            reader: BufReader::new(stream),
+        }
+    }
+
+    fn read(&mut self) -> Result<Frame, String> {
+        read_frame(&mut self.reader)
+    }
+
+    fn write(&mut self, frame: &Frame) -> Result<(), String> {
+        write_frame(self.reader.get_mut(), frame)
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -83,6 +134,23 @@ pub struct ControlServer {
 
 impl ControlServer {
     pub fn bind(addr: impl ToSocketAddrs, secret: impl Into<String>) -> Result<Self, String> {
+        Self::bind_with_tls(addr, secret, None)
+    }
+
+    pub fn bind_tls(
+        addr: impl ToSocketAddrs,
+        secret: impl Into<String>,
+        options: TlsServerOptions,
+    ) -> Result<Self, String> {
+        let config = tls_server_config(&options)?;
+        Self::bind_with_tls(addr, secret, Some(config))
+    }
+
+    fn bind_with_tls(
+        addr: impl ToSocketAddrs,
+        secret: impl Into<String>,
+        tls: Option<Arc<ServerConfig>>,
+    ) -> Result<Self, String> {
         let secret = secret.into();
         if secret.is_empty() {
             return Err("control secret must not be empty".into());
@@ -112,7 +180,22 @@ impl ControlServer {
                 match listener.accept() {
                     Ok((stream, _)) => {
                         let session_state = accept_state.clone();
-                        thread::spawn(move || serve_session(stream, session_state));
+                        let tls = tls.clone();
+                        thread::spawn(move || {
+                            let _ = stream.set_nonblocking(false);
+                            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                            let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+                            let stream: Box<dyn ControlStream> = match tls {
+                                Some(config) => match ServerConnection::new(config) {
+                                    Ok(connection) => {
+                                        Box::new(StreamOwned::new(connection, stream))
+                                    }
+                                    Err(_) => return,
+                                },
+                                None => Box::new(stream),
+                            };
+                            serve_session(Framed::new(stream), session_state);
+                        });
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(20));
@@ -233,6 +316,27 @@ impl NetworkControlClient {
         runner_id: impl Into<String>,
         secret: impl Into<String>,
     ) -> Result<(Arc<RemoteTestRunner>, Self), String> {
+        Self::attach_with_tls(runner, addr, runner_id, secret, None)
+    }
+
+    pub fn attach_tls(
+        runner: RemoteTestRunner,
+        addr: SocketAddr,
+        runner_id: impl Into<String>,
+        secret: impl Into<String>,
+        options: TlsClientOptions,
+    ) -> Result<(Arc<RemoteTestRunner>, Self), String> {
+        let tls = tls_client(&options)?;
+        Self::attach_with_tls(runner, addr, runner_id, secret, Some(tls))
+    }
+
+    fn attach_with_tls(
+        runner: RemoteTestRunner,
+        addr: SocketAddr,
+        runner_id: impl Into<String>,
+        secret: impl Into<String>,
+        tls: Option<TlsClient>,
+    ) -> Result<(Arc<RemoteTestRunner>, Self), String> {
         let runner_id = runner_id.into();
         let secret = secret.into();
         if runner_id.is_empty() || secret.is_empty() {
@@ -252,6 +356,7 @@ impl NetworkControlClient {
                     &updates,
                     &mut applied,
                     &thread_stop,
+                    tls.as_ref(),
                 );
                 send_disconnect(&updates, applied);
                 if result.is_ok() {
@@ -290,27 +395,32 @@ fn client_session(
     updates: &mpsc::Sender<ControlUpdate>,
     applied: &mut u64,
     stop: &AtomicBool,
+    tls: Option<&TlsClient>,
 ) -> Result<(), String> {
-    let mut stream =
-        TcpStream::connect(addr).map_err(|error| format!("control connect: {error}"))?;
+    let stream = TcpStream::connect(addr).map_err(|error| format!("control connect: {error}"))?;
     stream
         .set_read_timeout(Some(Duration::from_secs(1)))
         .map_err(|error| error.to_string())?;
     stream
         .set_write_timeout(Some(Duration::from_secs(5)))
         .map_err(|error| error.to_string())?;
+    let stream: Box<dyn ControlStream> = match tls {
+        Some(tls) => {
+            let connection = ClientConnection::new(tls.config.clone(), tls.server_name.clone())
+                .map_err(|error| format!("control tls: {error}"))?;
+            Box::new(StreamOwned::new(connection, stream))
+        }
+        None => Box::new(stream),
+    };
+    let mut framed = Framed::new(stream);
     let hello_nonce = nonce();
-    write_frame(
-        &mut stream,
-        &Frame::Hello {
-            protocol: PROTOCOL.into(),
-            runner_id: runner_id.into(),
-            applied_version: *applied,
-            nonce: hello_nonce.clone(),
-        },
-    )?;
-    let mut reader = BufReader::new(stream.try_clone().map_err(|error| error.to_string())?);
-    let challenge = read_frame(&mut reader)?;
+    framed.write(&Frame::Hello {
+        protocol: PROTOCOL.into(),
+        runner_id: runner_id.into(),
+        applied_version: *applied,
+        nonce: hello_nonce.clone(),
+    })?;
+    let challenge = framed.read()?;
     let Frame::Challenge {
         nonce: challenge_nonce,
     } = challenge
@@ -321,8 +431,8 @@ fn client_session(
         secret,
         &format!("{runner_id}\n{hello_nonce}\n{challenge_nonce}\n{applied}"),
     );
-    write_frame(&mut stream, &Frame::Authenticate { mac })?;
-    let snapshot = read_frame(&mut reader)?;
+    framed.write(&Frame::Authenticate { mac })?;
+    let snapshot = framed.read()?;
     let (version, grants) = match snapshot {
         Frame::Snapshot { version, grants } => (version, grants),
         Frame::Error { message } => return Err(message),
@@ -333,16 +443,13 @@ fn client_session(
     }
     let reconnect = version == *applied;
     apply_update(updates, applied, version, grants, reconnect)?;
-    write_frame(
-        &mut stream,
-        &Frame::Ack {
-            version,
-            ok: true,
-            error: None,
-        },
-    )?;
+    framed.write(&Frame::Ack {
+        version,
+        ok: true,
+        error: None,
+    })?;
     while !stop.load(Ordering::Relaxed) {
-        let frame = match read_frame(&mut reader) {
+        let frame = match framed.read() {
             Ok(frame) => frame,
             Err(error)
                 if error.contains("timed out")
@@ -356,34 +463,25 @@ fn client_session(
         match frame {
             Frame::Update { version, grants } => {
                 if version <= *applied {
-                    write_frame(
-                        &mut stream,
-                        &Frame::Ack {
-                            version,
-                            ok: true,
-                            error: None,
-                        },
-                    )?;
+                    framed.write(&Frame::Ack {
+                        version,
+                        ok: true,
+                        error: None,
+                    })?;
                     continue;
                 }
                 match apply_update(updates, applied, version, grants, false) {
-                    Ok(()) => write_frame(
-                        &mut stream,
-                        &Frame::Ack {
-                            version,
-                            ok: true,
-                            error: None,
-                        },
-                    )?,
+                    Ok(()) => framed.write(&Frame::Ack {
+                        version,
+                        ok: true,
+                        error: None,
+                    })?,
                     Err(error) => {
-                        write_frame(
-                            &mut stream,
-                            &Frame::Ack {
-                                version,
-                                ok: false,
-                                error: Some(error.clone()),
-                            },
-                        )?;
+                        framed.write(&Frame::Ack {
+                            version,
+                            ok: false,
+                            error: Some(error.clone()),
+                        })?;
                         return Err(error);
                     }
                 }
@@ -440,16 +538,8 @@ fn send_disconnect(updates: &mpsc::Sender<ControlUpdate>, applied: u64) {
     }
 }
 
-fn serve_session(stream: TcpStream, state: Arc<ServerState>) {
-    let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-    let mut writer = match stream.try_clone() {
-        Ok(writer) => writer,
-        Err(_) => return,
-    };
-    let mut reader = BufReader::new(stream);
-    let hello = match read_frame(&mut reader) {
+fn serve_session(mut framed: Framed, state: Arc<ServerState>) {
+    let hello = match framed.read() {
         Ok(Frame::Hello {
             protocol,
             runner_id,
@@ -461,17 +551,15 @@ fn serve_session(stream: TcpStream, state: Arc<ServerState>) {
     };
     let (runner_id, _applied_version, hello_nonce) = hello;
     let challenge_nonce = nonce();
-    if write_frame(
-        &mut writer,
-        &Frame::Challenge {
+    if framed
+        .write(&Frame::Challenge {
             nonce: challenge_nonce.clone(),
-        },
-    )
-    .is_err()
+        })
+        .is_err()
     {
         return;
     }
-    let mac = match read_frame(&mut reader) {
+    let mac = match framed.read() {
         Ok(Frame::Authenticate { mac }) => mac,
         _ => return,
     };
@@ -480,12 +568,9 @@ fn serve_session(stream: TcpStream, state: Arc<ServerState>) {
         &format!("{runner_id}\n{hello_nonce}\n{challenge_nonce}\n{_applied_version}"),
     );
     if !constant_time_eq(&mac, &expected) {
-        let _ = write_frame(
-            &mut writer,
-            &Frame::Error {
-                message: "control authentication failed".into(),
-            },
-        );
+        let _ = framed.write(&Frame::Error {
+            message: "control authentication failed".into(),
+        });
         return;
     }
     let session_id = next_session_id();
@@ -499,11 +584,11 @@ fn serve_session(stream: TcpStream, state: Arc<ServerState>) {
         }
         Err(_) => return,
     };
-    if write_frame(&mut writer, &Frame::Snapshot { version, grants }).is_err() {
+    if framed.write(&Frame::Snapshot { version, grants }).is_err() {
         remove_session(&state, &runner_id, session_id);
         return;
     }
-    match read_frame(&mut reader) {
+    match framed.read() {
         Ok(Frame::Ack {
             version: ack_version,
             ok: true,
@@ -523,10 +608,10 @@ fn serve_session(stream: TcpStream, state: Arc<ServerState>) {
         let Frame::Update { version, .. } = &frame else {
             break;
         };
-        if write_frame(&mut writer, &frame).is_err() {
+        if framed.write(&frame).is_err() {
             break;
         }
-        let ack = match read_frame(&mut reader) {
+        let ack = match framed.read() {
             Ok(Frame::Ack {
                 version: ack_version,
                 ok,
@@ -599,7 +684,87 @@ fn constant_time_eq(left: &str, right: &str) -> bool {
     diff == 0
 }
 
-fn write_frame(stream: &mut TcpStream, frame: &Frame) -> Result<(), String> {
+fn ensure_crypto_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+fn certs_from_pem(pem: &[u8]) -> Result<Vec<CertificateDer<'static>>, String> {
+    let mut reader = std::io::Cursor::new(pem);
+    let certs = rustls_pemfile::certs(&mut reader)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("control tls certificate: {error}"))?;
+    if certs.is_empty() {
+        return Err("control tls certificate: no certificates in PEM".into());
+    }
+    Ok(certs)
+}
+
+fn private_key_from_pem(pem: &[u8]) -> Result<PrivateKeyDer<'static>, String> {
+    let mut reader = std::io::Cursor::new(pem);
+    rustls_pemfile::private_key(&mut reader)
+        .map_err(|error| format!("control tls private key: {error}"))?
+        .ok_or_else(|| "control tls private key: no key in PEM".into())
+}
+
+fn roots_from_pem(pem: &[u8]) -> Result<RootCertStore, String> {
+    let mut roots = RootCertStore::empty();
+    let (added, _) = roots.add_parsable_certificates(certs_from_pem(pem)?);
+    if added == 0 {
+        return Err("control tls CA: no parsable certificates".into());
+    }
+    Ok(roots)
+}
+
+fn tls_server_config(options: &TlsServerOptions) -> Result<Arc<ServerConfig>, String> {
+    ensure_crypto_provider();
+    let certs = certs_from_pem(&options.cert_pem)?;
+    let key = private_key_from_pem(&options.key_pem)?;
+    let builder = ServerConfig::builder();
+    let config = match &options.client_ca_pem {
+        Some(ca) => {
+            let roots = Arc::new(roots_from_pem(ca)?);
+            let verifier = rustls::server::WebPkiClientVerifier::builder(roots)
+                .build()
+                .map_err(|error| format!("control tls client verifier: {error}"))?;
+            builder
+                .with_client_cert_verifier(verifier)
+                .with_single_cert(certs, key)
+                .map_err(|error| format!("control tls server certificate: {error}"))?
+        }
+        None => builder
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .map_err(|error| format!("control tls server certificate: {error}"))?,
+    };
+    Ok(Arc::new(config))
+}
+
+fn tls_client(options: &TlsClientOptions) -> Result<TlsClient, String> {
+    ensure_crypto_provider();
+    let roots = roots_from_pem(&options.ca_pem)?;
+    let builder = ClientConfig::builder().with_root_certificates(roots);
+    let config = match (&options.client_cert_pem, &options.client_key_pem) {
+        (Some(cert), Some(key)) => {
+            let certs = certs_from_pem(cert)?;
+            let key = private_key_from_pem(key)?;
+            builder
+                .with_client_auth_cert(certs, key)
+                .map_err(|error| format!("control tls client certificate: {error}"))?
+        }
+        (None, None) => builder.with_no_client_auth(),
+        _ => {
+            return Err("control tls client certificate and key must be supplied together".into());
+        }
+    };
+    let server_name = ServerName::try_from(options.server_name.clone())
+        .map_err(|error| format!("control tls server name: {error}"))?;
+    Ok(TlsClient {
+        config: Arc::new(config),
+        server_name,
+    })
+}
+
+fn write_frame<W: Write + ?Sized>(stream: &mut W, frame: &Frame) -> Result<(), String> {
     let mut bytes = serde_json::to_vec(frame).map_err(|error| error.to_string())?;
     bytes.push(b'\n');
     stream
@@ -607,7 +772,7 @@ fn write_frame(stream: &mut TcpStream, frame: &Frame) -> Result<(), String> {
         .map_err(|error| format!("control write: {error}"))
 }
 
-fn read_frame(reader: &mut BufReader<TcpStream>) -> Result<Frame, String> {
+fn read_frame<R: BufRead + ?Sized>(reader: &mut R) -> Result<Frame, String> {
     let mut text = String::new();
     let read = reader
         .read_line(&mut text)

@@ -153,6 +153,14 @@ pub trait ArtifactPort: Send + Sync {
     fn size(&self, hash: &str) -> Result<u64, ArtifactError>;
 
     fn open(&self, hash: &str) -> Result<(Box<dyn Read + Send>, u64), ArtifactError>;
+
+    /// Physically remove an artifact. Implementations that cannot delete
+    /// remote bytes may keep the default unsupported error.
+    fn delete(&self, hash: &str) -> Result<(), ArtifactError> {
+        Err(ArtifactError::Io(format!(
+            "artifact deletion is not supported: {hash}"
+        )))
+    }
 }
 
 pub struct LocalArtifacts {
@@ -190,6 +198,14 @@ impl ArtifactPort for LocalArtifacts {
         std::fs::metadata(self.store.path(hash))
             .map(|metadata| metadata.len())
             .map_err(|error| ArtifactError::Io(error.to_string()))
+    }
+
+    fn delete(&self, hash: &str) -> Result<(), ArtifactError> {
+        match std::fs::remove_file(self.store.path(hash)) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(ArtifactError::Io(error.to_string())),
+        }
     }
 
     fn open(&self, hash: &str) -> Result<(Box<dyn Read + Send>, u64), ArtifactError> {

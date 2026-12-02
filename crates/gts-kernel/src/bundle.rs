@@ -780,12 +780,22 @@ impl App {
             EventBody::ArtifactsPruned { trash_path, .. } => trash_path.clone(),
             _ => None,
         };
+        let mut cleanup_warning = receipt.cleanup_warning;
+        for hash in &pruned {
+            if let Err(error) = self.artifacts.delete(hash) {
+                let warning = format!("artifact {hash} was not physically deleted: {error}");
+                cleanup_warning = Some(match cleanup_warning {
+                    Some(existing) => format!("{existing}; {warning}"),
+                    None => warning,
+                });
+            }
+        }
         Ok(ArtifactGcReport {
             pruned,
             reason: reason.into(),
             event_seq: event.seq,
             trash_path,
-            cleanup_warning: receipt.cleanup_warning,
+            cleanup_warning,
         })
     }
 }
