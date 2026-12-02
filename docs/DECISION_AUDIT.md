@@ -128,6 +128,9 @@ tests are the current evidence for the affected claims.
 | Store and journal I/O faults fail closed without replaying side effects | `io_faults_leave_the_previous_state_intact`; `journal_io_faults_fail_closed_without_replaying_side_effects` | PASS |
 | Block-image reattach never exposes mixed state | `tools/powerloss_image.sh` | PASS |
 | A killed Linux guest VM leaves a recoverable ext4 store | `tools/linux_vm_powerloss.sh` | PASS |
+| Linux, macOS, and Windows CI pass on a clean runner | GitHub Actions run 46852448302 | PASS |
+| Release artifacts sign and verify with GitHub OIDC | GitHub Actions run 46866934436; local cosign | PASS |
+| Dependency advisories are clear after the crypto refresh | `./tools/dependency_audit.sh` | PASS |
 | Cross-platform build hashes are recorded | `test_release_hashes` | PASS |
 | Authority store crash and I/O faults recover committed state | `real_process_crash_matrix_recovers_committed_state`; `checkpoint_io_faults_never_expose_mixed_state` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |

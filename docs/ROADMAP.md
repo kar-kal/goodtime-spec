@@ -304,7 +304,9 @@ services; release artifacts carry OIDC-bound Sigstore bundles.
   (Implemented: Windows CI matrix plus per-platform build hash artifacts.)
 
 Exit evidence: fsync/disk-full/read-only injection, image reattach recovery,
-Windows CI, and cross-platform hash artifacts.
+Linux guest VM kill recovery, a green Linux/macOS/Windows CI matrix, tenant
+container execution, keyless Sigstore release artifacts, and cross-platform
+hash artifacts.
 
 ## Future work
 
