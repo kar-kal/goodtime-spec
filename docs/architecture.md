@@ -34,7 +34,6 @@
   replaceable kernel ports; bundle entries stream from workspace and artifact
   sources with per-entry hash verification, and bundle output is delegated to a
   destination port.
-- `gts-remote`: optional remote store, TLS control channel, and remote artifact adapters; not linked into the default `gts` binary.
 - `gts-runtime`: CLI dispatch, plugin-host framing, broker composition, remote
   pooled persistent test/command worker protocol with bounded responses,
   per-request cancellation, durable bounded idempotent replay, transport retries,
@@ -43,9 +42,8 @@
   derived worker registry, multi-run authority composition over isolated roots,
   an evaluated trust-anchor path for hardware keys and SSO, a typed SDK over the host protocol, CLI authority management, per-tenant
   container isolation, Sigstore keyless release verification, Windows-target CI,
-  reproducible release measurement, a dependency policy, a versioned grant
-  control channel, run/node scopes, signed
-  execution receipts, remote workspace handles, kernel
+  reproducible release measurement, a dependency policy, a versioned grant control channel,
+  run/node scopes, signed execution receipts, remote workspace handles, kernel
   test/effect composition, a crash-consistent worker journal with status
   reporting, fsync/I/O fault evidence, and block-image reattach checks, remote-capable bundle sinks
   and archive inventory, pooled worker health, audit export, and process-group

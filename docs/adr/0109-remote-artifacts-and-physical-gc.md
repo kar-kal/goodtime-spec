@@ -1,6 +1,6 @@
 # ADR-0109: Remote artifacts and physical GC
 
-- Status: accepted
+- Status: superseded by ADR-0111
 - Date: 2026-12-02
 - Validation: PASS
 

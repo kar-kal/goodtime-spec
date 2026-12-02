@@ -1,6 +1,6 @@
 # ADR-0108: TLS and mutual TLS for the control channel
 
-- Status: accepted
+- Status: superseded by ADR-0111
 - Date: 2026-12-02
 - Validation: PASS
 

@@ -7,7 +7,7 @@
 ## Scope and method
 
 This model covers the local authority, remote worker execution, evidence
-bundles, the verifier, the remote store adapter, and the release pipeline. It
+bundles, the verifier, and the release pipeline. It
 is threat-driven rather than exhaustive: each threat names the assets it
 affects, the trust boundary it crosses, the mitigation, and the residual risk.
 
@@ -20,7 +20,7 @@ affects, the trust boundary it crosses, the mitigation, and the residual risk.
 | Worker private keys and grants | Authorize remote execution and bind receipts. |
 | Evidence bundles | Carry state, events, workspace, artifacts, and signatures for offline verification. |
 | Capability tokens and approvals | Gate delivery, effects, leases, and artifact GC. |
-| Tenant/run roots and remote store state | Isolate concurrent runs and tenants. |
+| Tenant/run roots | Isolate concurrent runs and tenants. |
 | Worker journal | Prevents duplicate side effects after crashes. |
 | Release binaries and SBOM | Supply-chain integrity and reproducibility. |
 
@@ -30,11 +30,10 @@ affects, the trust boundary it crosses, the mitigation, and the residual risk.
 - Workers, authenticated by token, signed response key, or enrolled grant.
 - Plugins and SDK clients, constrained by host capabilities.
 - External verifier, which trusts only bundle contents and supplied keys.
-- Remote store backend, which owns tenant state durability and CAS.
 - Release CI and the manual upload step.
 
 Boundaries: CLI/SDK to broker, broker to kernel, kernel to worker transport,
-kernel to remote store, bundle to verifier, and CI to release artifact.
+bundle to verifier, and CI to release artifact.
 
 ## Threats and mitigations
 
@@ -84,12 +83,11 @@ kernel to remote store, bundle to verifier, and CI to release artifact.
 - Impact: one tenant reads or mutates another tenant's state, artifacts, or
   evidence.
 - Mitigations: isolated `runs/<slug>` roots, shared authority only, slug/symlink
-  checks, tenant-scoped remote store keys, tenant validation, per-run
-  capabilities and event logs.
+  checks, tenant validation, per-run capabilities and event logs.
 - Residual: the local single-host mode is filesystem-only; production isolation
   uses one non-root container per tenant with separate data mounts and internal
   networks.
-- Evidence: `multi_run_authority_*`, `remote_store_isolates_*`, ADR-0090/0091.
+- Evidence: `multi_run_authority_*`, ADR-0090.
 
 ### T5b. History rewrite after authority key theft
 
@@ -175,14 +173,13 @@ kernel to remote store, bundle to verifier, and CI to release artifact.
 ## Out of scope
 
 - Compromised hardware/firmware, side channels, and physical access.
-- Network transport security for a future remote authority service.
 - SSO/HSM/TPM implementations and attestation.
 - Multi-tenant OS/network isolation and quotas.
 - Real power-loss hardware testing.
 
 ## Review triggers
 
-- New transport, remote store backend, or multi-tenant service.
+- A new transport, remote store backend, or multi-tenant service is reintroduced.
 - Hardware key or SSO integration.
 - Release publication automation.
 - Any incident that invalidates an assumption above.

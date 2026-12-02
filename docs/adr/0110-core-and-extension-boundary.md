@@ -1,6 +1,6 @@
 # ADR-0110: Core binary and extension boundary
 
-- Status: accepted
+- Status: accepted (superseded in part by ADR-0111)
 - Date: 2026-12-02
 - Validation: PASS
 
@@ -25,6 +25,9 @@ of code with no production caller and one boundary problem:
 | Keep remote modules in `gts-runtime` | Single crate | PostgreSQL/rustls in every binary | Rejected |
 | Feature flags in one crate | No new crate | Cargo feature combinations and test duplication | Deferred |
 | Delete remote functionality | Smallest tree | Loses executed remote evidence | Rejected |
+
+> ADR-0111 later removed the `gts-remote` crate; the core boundary and
+> dead-code removals below still hold.
 
 ## Decision
 

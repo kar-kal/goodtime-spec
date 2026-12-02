@@ -1,6 +1,6 @@
 # ADR-0099: PostgreSQL remote store backend
 
-- Status: accepted
+- Status: superseded by ADR-0111
 - Date: 2026-12-02
 - Validation: PASS
 

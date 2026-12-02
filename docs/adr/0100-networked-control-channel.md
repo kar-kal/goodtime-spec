@@ -1,6 +1,6 @@
 # ADR-0100: Networked control channel with HMAC and reconnect
 
-- Status: accepted
+- Status: superseded by ADR-0111
 - Date: 2026-12-02
 - Validation: PASS
 

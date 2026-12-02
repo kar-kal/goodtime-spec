@@ -201,11 +201,9 @@ evidence is explicitly out of scope for this gate and remains a revisit trigger.
   distribution. (Implemented: derived `WorkerRegistryReport`, trusted grant
   issuers in kernel and verifier, rotation-window checks, `gts workers`, and an
   active-grant distribution payload.)
-- Support multi-run/multi-tenant authority state and remote store adapters.
+- Support multi-run/multi-tenant authority state.
   (Implemented: `MultiRunAuthority` shares one anchor across isolated
-  `runs/<slug>` roots; `RemoteStore` provides tenant-scoped versioned state with
-  CAS, validation, and remote archives over a backend trait. Network backends
-  remain a later adapter.)
+  `runs/<slug>` roots. Remote store adapters were later removed by ADR-0111.)
 - Keep local single-run mode as the default.
 - Evaluate hardware-backed keys and platform SSO as optional trust anchors.
   (Evaluated in `docs/TRUST_ANCHOR_EVALUATION.md` and ADR-0092: software
@@ -272,16 +270,14 @@ hardware witnesses remain future work.
 - Add witness quorum for checkpoints. (Implemented: witness signatures, threshold
   verification, duplicate rejection, CLI witness creation, and bundle fields.)
 
-## Gate 15 — Remote operations (passed)
+## Gate 15 — Remote operations (superseded by ADR-0111)
 
-- Add a durable PostgreSQL remote store backend. (Implemented: tenant/key rows,
-  `FOR UPDATE` CAS, integration test, and CI service container.)
-- Add a network control channel with authentication. (Implemented: framed TCP
-  HMAC challenge-response, TLS/mTLS transport, version/ACK push, reconnect
-  snapshots, and fail-closed disconnect tests.)
+- A durable PostgreSQL remote store and networked control channel were built,
+  then removed as an unused extension. Remote worker execution and signed
+  grants remain in the core runtime.
 
-Exit evidence: a durable Postgres store and a networked control channel with
-version/ACK/reconnect behavior.
+Exit evidence retained only as design history; the current tree has no remote
+store or network control channel.
 
 ## Gate 16 — Tenant isolation and release identity (passed)
 
@@ -293,11 +289,13 @@ services; release artifacts carry OIDC-bound Sigstore bundles.
 
 ## Maintenance — Core and extension boundary (passed)
 
-- Move remote store, TLS control, and remote artifacts into optional `gts-remote`.
-- Remove the unused `gts-port` crate and stateless HMAC authority.
+- Remove `gts-app`, `gts-port`, the plaintext control transport, and the unused
+  stateless HMAC authority.
+- Remove the `gts-remote` extension after it proved to have no product entry.
 - Compile crash/I/O fault hooks only in debug builds.
 
-Exit evidence: default `gts` has no PostgreSQL/rustls dependency; workspace tests pass.
+Exit evidence: default `gts` and the workspace have no PostgreSQL/rustls/rcgen
+dependency; workspace tests pass.
 
 ## Gate 17 — Fault and platform hardening (passed)
 

@@ -69,30 +69,6 @@ gts --worker-command gts-worker \
 `gts journal --dir evidence/journal` reports responses, started markers,
 expired tombstones, limits, and temporary files.
 
-## Networked control channel
-
-Use the API in an authority service:
-
-```rust
-let server = ControlServer::bind("127.0.0.1:7447", secret)?;
-server.push(active_grants)?;
-```
-
-Runner side:
-
-```rust
-let (runner, _client) = NetworkControlClient::attach(
-    runner, server.addr(), "runner-a", secret,
-    TlsClientOptions { ca_pem, client_cert_pem, client_key_pem, server_name })?;
-```
-
-HMAC authenticates the handshake inside TLS, versions are ACKed, and a lost
-connection cancels in-flight requests until reconnect. The server uses
-`ControlServer::bind` with its certificate, key, and optional client CA;
-supplying a client CA enables mutual TLS. Certificates and the HMAC secret are
-distributed out of band. There is no plaintext control transport. Keep `_client` alive for the lifetime of
-the runner.
-
 ## Multi-run authority
 
 ```bash
@@ -168,19 +144,6 @@ that tenant A cannot see tenant B's mount or DNS name. The check runs in CI;
 local macOS without Docker can run the native `container` variant; CI still
 uses Docker Compose.
 
-## Remote artifacts and GC
-
-```rust
-let artifacts = RemoteArtifacts::new(Arc::new(backend), "tenant-a")?;
-let app = App::open(root).with_artifacts(Arc::new(artifacts));
-```
-
-Artifact GC keeps its dry-run and capability gate. After the `ArtifactsPruned`
-event commits, the kernel calls `ArtifactPort::delete` for every pruned hash.
-Local artifacts delete idempotently; `RemoteArtifacts` deletes through
-`RemoteArtifactBackend`. A failed delete is reported in
-`ArtifactGcReport::cleanup_warning` rather than silently succeeding.
-
 ## Backup and restore
 
 - Back up the entire run root, including `.goodtime`, workspace, and the
@@ -242,9 +205,8 @@ hash artifact per platform, without claiming cross-platform binary equality.
   are covered.
 - Hardware-backed keys and SSO are evaluated but not implemented; software
   Ed25519 keys remain the default.
-- Remote store adapter ships with an in-memory and PostgreSQL backend;
-  `RemoteArtifacts` supports tenant-scoped physical deletion, but a production
-  object-store backend and CLI wiring remain future work.
+- Remote store, control-channel, and remote artifact adapters are not part of
+  the current tree; remote worker execution and signed grants remain.
 - Non-local SDK transport authentication is not implemented.
 - Windows runtime tests run in CI; local macOS testing compiles the Windows
   target but does not execute it.
@@ -255,7 +217,7 @@ hash artifact per platform, without claiming cross-platform binary equality.
 |---|---|
 | Gate failure | `gts check` / `gts next` |
 | Key or artifact warning | `gts doctor` |
-| Worker pool/control state | `gts doctor` with remote worker flags |
+| Worker pool state | `gts doctor` with remote worker flags |
 | Journal growth or replay refusal | `gts journal --dir <path>` |
 | Audit snapshot | `gts audit --output <path>` |
 | Registry/revocation | `gts workers` |

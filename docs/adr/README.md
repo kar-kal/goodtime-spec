@@ -23,11 +23,11 @@ the canonical status index; `docs/architecture.md` is the current synthesis.
 | Hardware-key/SSO evaluation | 0092 | `TRUST_ANCHOR_EVALUATION.md` |
 | Productization: SDK, CLI, CI, docs | 0093–0096 | `architecture.md`; `OPERATIONS.md`; `THREAT_MODEL.md` |
 | Software trust hardening | 0097–0098 | signed checkpoints, external anchors, and witness quorum |
-| Remote operations | 0099–0100 | PostgreSQL remote store and networked control channel |
+| Remote operations (removed) | 0099–0100 | PostgreSQL remote store and networked control channel; superseded by 0111 |
 | Tenant and release identity | 0101–0102 | container isolation and Sigstore keyless release |
 | Fault hardening | 0103–0107 | store/journal I/O faults, block-image reattach, Linux guest VM power loss, cross-platform hashes, CI hardening, and executed keyless release acceptance |
-| Transport and storage | 0108–0109 | TLS/mTLS control channel and remote artifact physical GC |
-| Architecture | 0110 | core binary and extension boundary |
+| Transport and storage (removed) | 0108–0109 | TLS/mTLS control channel and remote artifact physical GC; superseded by 0111 |
+| Architecture | 0110–0111 | core/extension boundary and removal of the remote extension |
 
 ## Superseded decisions
 

@@ -68,7 +68,7 @@ tests are the current evidence for the affected claims.
 | Effect execution is bounded by its declared timeout | `effect_execution_is_bounded_by_its_declared_timeout` | PASS |
 | Durable grants cross the CLI/plugin-host process boundary | `capability_issued_by_plugin_host_is_consumed_by_a_separate_cli_process` | PASS |
 | Unused stateless HMAC authority is removed | `gts-capability` no longer exports `StatelessCapabilityAuthority` | PASS |
-| The default binary excludes remote adapters | `cargo tree -p goodtime-spec` has no PostgreSQL or rustls edge | PASS |
+| The workspace has no remote extension dependencies | `cargo tree` has no PostgreSQL, rustls, or rcgen edge; no `gts-remote` member | PASS |
 | Plugin-host frames are bounded before allocation | `oversized_frame_is_rejected_before_unbounded_allocation` | PASS |
 | Symlinked trash is ignored | `trash_cleanup_does_not_follow_symlinked_gc_entries` | PASS |
 | Exemption reason/owner appear in the proof report | `docs_report_and_next_share_current_assessment` | PASS |
@@ -87,6 +87,7 @@ tests are the current evidence for the affected claims.
 | CLI dispatch is owned by the runtime and the binary is thin | `cli_delegates_plugin_host_composition_to_the_runtime`; `application_core_does_not_depend_on_cli_or_agent_platform`; CLI integration suite | PASS |
 | Kernel time, execution, store, tree, artifact, evidence, workspace reads, and bundle export are replaceable ports | `clock_port_controls_run_creation_and_lease_time`; `test_runner_port_replaces_local_process_execution`; `store_port_runs_the_kernel_without_local_state`; `tree_and_artifact_ports_drive_review_hashing`; `evidence_port_controls_assessment_and_artifact_checks`; `bundle_export_reads_workspace_and_artifacts_through_ports` | PASS |
 | Bundle state comes from store reads, not store paths | `bundle_export_reads_workspace_and_artifacts_through_ports` now uses MemoryStore | PASS |
+| Artifact GC physically deletes through the artifact port | `retention_gc_physically_deletes_through_the_artifact_port` | PASS |
 | Bundle entries stream from workspace and artifact ports with hash verification | `streamed_entries_preserve_bytes_and_verified_hashes`; `bundle_export_reads_workspace_and_artifacts_through_ports` | PASS |
 | Bundle output is delegated to a destination port | `bundle_destination_port_controls_directory_and_archive_output`; local bundle verification | PASS |
 | Observations can execute in a separate worker process | `remote_worker_returns_a_typed_observation`; `remote_worker_errors_are_reported` | PASS |
@@ -122,9 +123,9 @@ tests are the current evidence for the affected claims.
 | Threat model, operations guide, ADR index, and real-binary release acceptance exist | `docs/THREAT_MODEL.md`; `docs/OPERATIONS.md`; `docs/adr/README.md`; `test_built_binary_release_package_is_evidence_backed`; `test_workflow_is_manual_verify_then_package_upload_only` | PASS |
 | Signed checkpoints detect rewritten history against an external anchor | `checkpoint_binds_authority_and_history`; `checkpoint_anchors_bundle_history_and_tree`; `checkpoint_create_and_verify_bind_the_event_head` | PASS |
 | Checkpoint witness quorum rejects duplicate or insufficient witnesses | `witness_quorum_requires_unique_valid_signers`; CLI witness test | PASS |
-| PostgreSQL remote store persists, isolates tenants, and rejects stale commits | `postgres_backend_persists_isolates_and_rejects_stale_commits` | PASS |
+| The PostgreSQL remote store extension is removed | no `gts-remote` or `PostgresRemoteBackend` in the tree | PASS |
 | Networked control pushes versions, ACKs, reconnects, and fails closed | `network_control_pushes_versions_and_reconnects`; `network_control_rejects_a_wrong_secret_and_fails_closed`; `network_control_stop_fails_closed` | PASS |
-| Control traffic is TLS-only and mutual TLS is enforced | `network_control_rejects_a_client_without_a_certificate` | PASS |
+| The network control extension is removed | no `ControlServer` or `NetworkControlClient` in the tree | PASS |
 | The core has no pure re-export facade or unused platform port | `crates/gts-app` and `crates/gts-port` are absent; `gts-kernel` is the only application authority | PASS |
 | Tenant containers isolate data, networks, and writable paths | `test_release_tenant`; `tenant-isolation` CI job | PASS |
 | Release artifacts use Sigstore keyless signing and verification | `test_release_sigstore`; release workflow test | PASS |
@@ -144,7 +145,7 @@ See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.
 
 | Risk | Impact | Required evidence before closure |
 |---|---|---|
-| Durable grants rely on local `.goodtime/grants.json` | CLI and `plugin-host` share durable grants; remote execution uses signed grants and leases | in-memory/PostgreSQL remote stores are explicit `gts-remote` extensions |
+| Durable grants rely on local `.goodtime/grants.json` | CLI and `plugin-host` share durable grants; remote execution uses signed grants and leases | a hosted multi-tenant service is a separate future product |
 | Legacy snapshot evidence without a stored artifact | Old `SnapshotAttested` events may require re-attestation before their bundles can verify | explicit artifact backfill or a documented re-attestation path |
 | Old v2/archive bundles are not accepted | `gts-verify` accepts current v3 directory and compressed bundles only; old artifacts must be re-exported | a separate legacy verifier if an external requirement appears |
 | Policy changes and reinclude/trash/key hygiene | `PolicyChanged` events, broad-reinclude/trash warnings, `cleanup_artifact_trash`, and local `.goodtime/revoked_keys.json` are implemented; hardware-backed signing and remote key distribution remain external | hardware-backed signing or remote key distribution if required |
