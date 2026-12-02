@@ -150,6 +150,18 @@ for their recorded issue window. Re-enroll workers after a rotation if their
 runner pins the current authority key. The registry (`gts workers`) shows active
 and revoked grants.
 
+## Tenant containers
+
+```bash
+cargo build --release -p goodtime-spec
+./deploy/tenant/check.sh
+```
+
+Each tenant gets its own data directory, internal Docker network, read-only
+root filesystem, dropped capabilities, and non-root UID. `check.sh` verifies
+that tenant A cannot see tenant B's mount or DNS name. The check runs in CI;
+local macOS without Docker only runs the static manifest tests.
+
 ## Backup and restore
 
 - Back up the entire run root, including `.goodtime`, workspace, and the
@@ -172,7 +184,8 @@ and revoked grants.
 1. Run `./tools/verify.sh` on the supported matrix.
 2. Run `./tools/reproducible.sh` and record both hashes.
 3. Build the candidate with `python3 tools/release.py --output dist/release`.
-4. Upload the resulting artifact manually after review.
+4. Sign and verify artifacts with Sigstore keyless cosign in CI.
+5. Upload the resulting artifact manually after review.
 
 The release workflow is `workflow_dispatch` only, has `contents: read`, and
 uploads artifacts only. It does not publish releases, push tags, or deploy.

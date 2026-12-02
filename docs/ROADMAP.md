@@ -283,6 +283,14 @@ hardware witnesses remain future work.
 Exit evidence: a durable Postgres store and a networked control channel with
 version/ACK/reconnect behavior.
 
+## Gate 16 — Tenant isolation and release identity (passed)
+
+- Add per-tenant process/container isolation with cross-tenant checks.
+- Add Sigstore keyless release signing and verification.
+
+Exit evidence: tenant containers cannot read sibling data or resolve sibling
+services; release artifacts carry OIDC-bound Sigstore bundles.
+
 ## Future work
 
 - Replaceable remote/container execution backends and stateless remote capability tokens.

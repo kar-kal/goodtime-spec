@@ -85,8 +85,9 @@ kernel to remote store, bundle to verifier, and CI to release artifact.
 - Mitigations: isolated `runs/<slug>` roots, shared authority only, slug/symlink
   checks, tenant-scoped remote store keys, tenant validation, per-run
   capabilities and event logs.
-- Residual: filesystem permissions and host isolation are the boundary; a host
-  user who can read the base directory can read multiple tenants.
+- Residual: the local single-host mode is filesystem-only; production isolation
+  uses one non-root container per tenant with separate data mounts and internal
+  networks.
 - Evidence: `multi_run_authority_*`, `remote_store_isolates_*`, ADR-0090/0091.
 
 ### T5b. History rewrite after authority key theft
@@ -133,7 +134,7 @@ kernel to remote store, bundle to verifier, and CI to release artifact.
 
 - Impact: users run a binary not backed by reviewed evidence.
 - Mitigations: release workflow is `workflow_dispatch` only, `contents: read`,
-  uploads artifacts only, forbids `gh release`/publish/push/deploy, and the
+  `id-token: write` for Sigstore keyless signing, uploads artifacts only, forbids `gh release`/publish/push/deploy, and the
   acceptance test packages the actual built binary with a manifest and sums.
 - Residual: a human can still upload the wrong artifact manually; the workflow
   deliberately has no publish credentials.

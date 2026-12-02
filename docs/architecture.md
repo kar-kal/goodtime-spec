@@ -43,8 +43,9 @@
   enrollment grants with live and push revocation, authority trust anchors, a
   derived worker registry, multi-run authority composition over isolated roots,
   a versioned remote store adapter with in-memory and PostgreSQL backends, an evaluated trust-anchor path for hardware
-  keys and SSO, a typed SDK over the host protocol, CLI authority management, Windows-target
-  CI, reproducible release measurement, a dependency policy, a versioned grant
+  keys and SSO, a typed SDK over the host protocol, CLI authority management, per-tenant
+  container isolation, Sigstore keyless release verification, Windows-target CI,
+  reproducible release measurement, a dependency policy, a versioned grant
   control channel, a networked HMAC control transport, run/node scopes, signed
   execution receipts, remote workspace handles, kernel
   test/effect composition, a crash-consistent worker journal with status
