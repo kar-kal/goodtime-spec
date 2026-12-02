@@ -43,7 +43,7 @@ needs a deployment boundary, not only a namespace convention.
 
 ## Assumptions
 
-- A1: Docker/Compose is available in CI and production.
+- A1: Docker/Compose is available in CI and production; macOS can use the native `container` CLI.
 - A2: The host data directories are created with the container UID/GID.
 - A3: Internal Docker networks do not provide cross-service DNS.
 
@@ -63,7 +63,8 @@ needs a deployment boundary, not only a namespace convention.
 | V-1 | Both tenants have separate mounts, networks, and hardening | Static manifest test | `test_release_tenant` | PASS |
 | V-2 | Cross-tenant, read-only, and DNS checks exist | Script inspection test | `test_cross_tenant_and_read_only_checks_are_present` | PASS |
 | V-3 | Container check is wired into CI | CI job inspection | `tenant-isolation` job | PASS |
-| V-4 | The workspace still passes | Full verification | `./tools/verify.sh` | PASS |
+| V-4 | macOS native containers isolate the same tenants, including DNS | `deploy/tenant/check_apple.sh` | `apple container isolation: ok`; sibling name lookup fails both ways | PASS |
+| V-5 | The workspace still passes | Full verification | `./tools/verify.sh` | PASS |
 
 ## Revisit triggers
 

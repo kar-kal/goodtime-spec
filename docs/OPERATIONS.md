@@ -155,12 +155,15 @@ and revoked grants.
 ```bash
 cargo build --release -p goodtime-spec
 ./deploy/tenant/check.sh
+# macOS native container alternative
+./deploy/tenant/check_apple.sh
 ```
 
 Each tenant gets its own data directory, internal Docker network, read-only
 root filesystem, dropped capabilities, and non-root UID. `check.sh` verifies
 that tenant A cannot see tenant B's mount or DNS name. The check runs in CI;
-local macOS without Docker only runs the static manifest tests.
+local macOS without Docker can run the native `container` variant; CI still
+uses Docker Compose.
 
 ## Backup and restore
 
