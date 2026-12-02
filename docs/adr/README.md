@@ -22,7 +22,7 @@ the canonical status index; `docs/architecture.md` is the current synthesis.
 | Trust, registry, multi-run, remote store | 0089–0091 | `architecture.md` trust and scale sections |
 | Hardware-key/SSO evaluation | 0092 | `TRUST_ANCHOR_EVALUATION.md` |
 | Productization: SDK, CLI, CI, docs | 0093–0096 | `architecture.md`; `OPERATIONS.md`; `THREAT_MODEL.md` |
-| Software trust hardening | 0097 | signed checkpoints and external anchors; witness quorum is a follow-up |
+| Software trust hardening | 0097–0098 | signed checkpoints, external anchors, and witness quorum |
 
 ## Superseded decisions
 

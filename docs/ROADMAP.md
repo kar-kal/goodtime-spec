@@ -258,12 +258,19 @@ Do not start a later gate while an earlier gate has a failing or unverified
 acceptance check. Stop only for a real blocker, an owner decision, or a
 high-impact action that requires approval.
 
-## Gate 14 — Software trust hardening (in progress)
+## Gate 14 — Software trust hardening (passed)
 
 - Add signed checkpoints and external anchors to detect rewritten history with
   software keys. (Implemented: checkpoint signing, `gts checkpoint create/verify`,
   verifier prefix/tree/Merkle binding, and `checkpoint_ok`.)
-- Add witness quorum for checkpoints.
+
+Exit evidence: a rewritten event head conflicts with a signed checkpoint, and a
+2-of-3 witness quorum rejects insufficient or duplicate signers.
+
+Status: passed at the software-key level. FROST, transparency logs, and
+hardware witnesses remain future work.
+- Add witness quorum for checkpoints. (Implemented: witness signatures, threshold
+  verification, duplicate rejection, CLI witness creation, and bundle fields.)
 
 ## Future work
 

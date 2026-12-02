@@ -89,9 +89,19 @@ gts-verify dist/proof.tar.gz --root . \
   --checkpoint /srv/anchors/run-001/248.json
 ```
 
+Witness a checkpoint with independently held keys:
+
+```bash
+gts checkpoint witness --checkpoint /srv/anchors/run-001/248.json \
+  --key witness-a.pk8.pem --principal witness-a --output witness-a.json
+gts-verify dist/proof.tar.gz --root . \
+  --checkpoint /srv/anchors/run-001/248.json \
+  --witness witness-a.json --witness witness-b.json --witness-threshold 2
+```
+
 Write checkpoints outside the run workspace so they do not change the tree they
 bind. Publish them to storage the authority cannot rewrite; an anchor only
-helps if it is independent.
+helps if it is independent. Count only unique, valid witnesses.
 
 ## Evidence and delivery
 

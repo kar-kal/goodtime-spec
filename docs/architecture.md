@@ -54,7 +54,8 @@
 
 Signed checkpoints can anchor the event prefix and tree outside the authority's
 sole control; `gts-verify --checkpoint` checks the prefix and, when the bundle
-is exactly at that seq, the tree/Merkle root.
+is exactly at that seq, the tree/Merkle root. Independent software witnesses can
+co-sign a checkpoint and satisfy a configurable threshold.
 
 See `THREAT_MODEL.md` for assets, threats, and residual risks, and
 `OPERATIONS.md` for runbooks and release acceptance.

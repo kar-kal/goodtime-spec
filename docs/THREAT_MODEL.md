@@ -92,7 +92,7 @@ kernel to remote store, bundle to verifier, and CI to release artifact.
 ### T5b. History rewrite after authority key theft
 
 - Impact: attacker re-signs a different event chain and tree.
-- Mitigations: signed checkpoints, external anchors, later witness quorum.
+- Mitigations: signed checkpoints, external anchors, and independent witness quorum.
 - Residual: a forgery before the first external anchor is not detectable; the
   anchor store must be independent.
 - Evidence: `checkpoint_binds_authority_and_history`, `checkpoint_anchors_bundle_history_and_tree`,
