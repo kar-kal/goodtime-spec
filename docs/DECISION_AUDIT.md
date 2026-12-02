@@ -121,6 +121,7 @@ tests are the current evidence for the affected claims.
 | Threat model, operations guide, ADR index, and real-binary release acceptance exist | `docs/THREAT_MODEL.md`; `docs/OPERATIONS.md`; `docs/adr/README.md`; `test_built_binary_release_package_is_evidence_backed`; `test_workflow_is_manual_verify_then_package_upload_only` | PASS |
 | Signed checkpoints detect rewritten history against an external anchor | `checkpoint_binds_authority_and_history`; `checkpoint_anchors_bundle_history_and_tree`; `checkpoint_create_and_verify_bind_the_event_head` | PASS |
 | Checkpoint witness quorum rejects duplicate or insufficient witnesses | `witness_quorum_requires_unique_valid_signers`; CLI witness test | PASS |
+| PostgreSQL remote store persists, isolates tenants, and rejects stale commits | `postgres_backend_persists_isolates_and_rejects_stale_commits` | PASS |
 | Authority store crash and I/O faults recover committed state | `real_process_crash_matrix_recovers_committed_state`; `checkpoint_io_faults_never_expose_mixed_state` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 

@@ -42,7 +42,7 @@
   worker token authentication, signed authority/worker identity, action-scoped
   enrollment grants with live and push revocation, authority trust anchors, a
   derived worker registry, multi-run authority composition over isolated roots,
-  a versioned remote store adapter, an evaluated trust-anchor path for hardware
+  a versioned remote store adapter with in-memory and PostgreSQL backends, an evaluated trust-anchor path for hardware
   keys and SSO, a typed SDK over the host protocol, CLI authority management, Windows-target
   CI, reproducible release measurement, a dependency policy, a versioned grant
   control channel, run/node scopes, signed execution receipts, remote workspace handles, kernel

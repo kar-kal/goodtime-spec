@@ -23,6 +23,7 @@ the canonical status index; `docs/architecture.md` is the current synthesis.
 | Hardware-key/SSO evaluation | 0092 | `TRUST_ANCHOR_EVALUATION.md` |
 | Productization: SDK, CLI, CI, docs | 0093–0096 | `architecture.md`; `OPERATIONS.md`; `THREAT_MODEL.md` |
 | Software trust hardening | 0097–0098 | signed checkpoints, external anchors, and witness quorum |
+| Remote operations | 0099 | PostgreSQL remote store; network control channel is a follow-up |
 
 ## Superseded decisions
 
