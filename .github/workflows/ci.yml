@@ -21,6 +21,23 @@ jobs:
         run: ./tools/verify.sh
       - name: Release build
         run: cargo build --release -p goodtime-spec
+      - name: Record release hash
+        shell: bash
+        run: python3 tools/cross_platform_hashes.py --output dist/hashes/${{ matrix.os }}.json
+      - name: Upload release hash
+        uses: actions/upload-artifact@v4
+        with:
+          name: hashes-${{ matrix.os }}
+          path: dist/hashes/*.json
+          if-no-files-found: error
+
+  powerloss-image:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Block image reattach
+        run: ./tools/powerloss_image.sh
 
   tenant-isolation:
     runs-on: ubuntu-latest
