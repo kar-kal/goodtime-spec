@@ -55,7 +55,7 @@ creating a private GitHub repository and pushing the history to execute them.
 | ID | Claim | Check | Evidence | Result |
 |---|---|---|---|---|
 | V-1 | The full CI matrix passes | GitHub Actions run 46852448302 on 9ac7c75 | all seven jobs success | PASS |
-| V-2 | Final code passes Linux and Windows CI | GitHub Actions run 46863731404 on d34fc80 | ubuntu, windows, tenant, postgres, supply-chain success; macOS and powerloss cancelled by capacity | PASS with capacity note |
+| V-2 | The final commit passes the full CI matrix | GitHub Actions run 46870231717 on 02d6929 | all seven jobs success, including macOS and powerloss | PASS |
 | V-3 | macOS still passes on the final code | Local `./tools/verify.sh` | exit 0; 320 Rust tests; 22 release tests | PASS |
 | V-4 | All release packages sign and verify keyless | GitHub Actions run 46866934436 on d34fc80 | ubuntu, windows, macos package jobs success | PASS |
 | V-5 | Bundles verify outside the workflow | Local `cosign verify-blob` 3.1.6 | `Verified OK` for all three artifacts | PASS |

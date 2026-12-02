@@ -62,7 +62,7 @@ write race, and worker tests that ignored the per-command timeout.
 |---|---|---|---|---|
 | V-1 | No known dependency advisories remain | `./tools/dependency_audit.sh` | `advisories ok, bans ok, licenses ok, sources ok` | PASS |
 | V-2 | The workspace passes locally | Full verification | `./tools/verify.sh` exit 0; 320 Rust tests; 22 release tests | PASS |
-| V-3 | Linux, macOS, and Windows CI pass | GitHub Actions run 46852448302 | all seven jobs success | PASS |
+| V-3 | Linux, macOS, and Windows CI pass | GitHub Actions run 46870231717 | all seven jobs success | PASS |
 | V-4 | Windows worker and artifact behavior is exercised | Windows CI job | worker, artifact, worktree, and bounded tests pass | PASS |
 
 ## Revisit triggers
