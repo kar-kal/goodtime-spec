@@ -12,8 +12,10 @@ retain authorization, idempotency, workflow, and evidence policy.
 
 ## Configuration
 
-Add the local adapter package to the project's `opencode.jsonc`. Define the
-review agent explicitly; OpenCode does not provide a built-in `review` agent.
+The release installer places this adapter at
+`~/.agents/skills/goodtime-spec/opencode`. Source checkouts can point at
+`/absolute/path/to/goodtime-spec/adapters/opencode` instead. Define the review
+agent explicitly; OpenCode does not provide a built-in `review` agent.
 
 ```jsonc
 {
