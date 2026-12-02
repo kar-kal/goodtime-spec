@@ -9,7 +9,8 @@ pub use diagnostics::{
     ProofReport, ProofRequirementEntry,
 };
 pub use gts_identity::{
-    ReviewAttestation, WorkLease, WorkLeaseExecution, WorkLeaseUse, WorkerGrant,
+    Checkpoint, CheckpointClaim, ReviewAttestation, WorkLease, WorkLeaseExecution, WorkLeaseUse,
+    WorkerGrant,
 };
 pub use gts_verify::BundleVerification;
 pub use lease::{WorkLeaseRequest, WorkerGrantRequest};

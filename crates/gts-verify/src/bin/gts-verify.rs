@@ -14,6 +14,8 @@ struct Cli {
     public_key: Option<PathBuf>,
     #[arg(long)]
     authority_key: Option<PathBuf>,
+    #[arg(long)]
+    checkpoint: Option<PathBuf>,
     #[arg(long, default_value = ".")]
     root: PathBuf,
     #[arg(long)]
@@ -22,14 +24,24 @@ struct Cli {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let result = match cli.authority_key.as_deref() {
-        Some(authority) => gts_verify::Verifier::new(&cli.root).verify_trusted(
-            &cli.bundle,
-            cli.public_key.as_deref(),
-            authority,
-        ),
-        None => verify_bundle(&cli.root, &cli.bundle, cli.public_key.as_deref()),
-    };
+    let result =
+        match (cli.authority_key.as_deref(), cli.checkpoint.as_deref()) {
+            (Some(authority), Some(checkpoint)) => gts_verify::Verifier::new(&cli.root)
+                .verify_trusted_with_checkpoint(
+                    &cli.bundle,
+                    cli.public_key.as_deref(),
+                    authority,
+                    checkpoint,
+                ),
+            (Some(authority), None) => gts_verify::Verifier::new(&cli.root).verify_trusted(
+                &cli.bundle,
+                cli.public_key.as_deref(),
+                authority,
+            ),
+            (None, Some(checkpoint)) => gts_verify::Verifier::new(&cli.root)
+                .verify_with_checkpoint(&cli.bundle, cli.public_key.as_deref(), checkpoint),
+            (None, None) => verify_bundle(&cli.root, &cli.bundle, cli.public_key.as_deref()),
+        };
     match result {
         Ok(report) => {
             let text = if cli.json {

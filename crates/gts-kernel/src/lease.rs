@@ -4,10 +4,11 @@ use super::*;
 use chrono::{SecondsFormat, Utc};
 use ed25519_dalek::SigningKey;
 use gts_identity::{
-    AuthorityRotation, WorkLease, WorkLeaseClaim, WorkLeaseExecution, WorkerGrant,
-    WorkerGrantClaim, generate_keys, public_key_pem, sign_authority_rotation, sign_work_lease,
-    sign_worker_grant, signing_key_from_pem, verify_authority_rotation, verify_work_lease,
-    verify_work_lease_use, verify_worker_grant, verifying_key_from_pem,
+    AuthorityRotation, Checkpoint, CheckpointClaim, WorkLease, WorkLeaseClaim, WorkLeaseExecution,
+    WorkerGrant, WorkerGrantClaim, generate_keys, public_key_pem, sign_authority_rotation,
+    sign_checkpoint, sign_work_lease, sign_worker_grant, signing_key_from_pem,
+    verify_authority_rotation, verify_work_lease, verify_work_lease_use, verify_worker_grant,
+    verifying_key_from_pem,
 };
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -253,6 +254,27 @@ impl App {
             },
             false,
         )
+    }
+
+    pub fn checkpoint(&self) -> Result<Checkpoint, AppError> {
+        let snapshot = self.snapshot()?;
+        let last = snapshot
+            .events
+            .events
+            .last()
+            .ok_or_else(|| reject("checkpoint requires at least one event"))?;
+        let tree = self.tree.capture(&self.root, &snapshot.graph.scope)?;
+        let authority = self.load_or_create_authority_key()?;
+        let claim = CheckpointClaim {
+            run_id: snapshot.graph.run.id,
+            seq: last.seq,
+            event_head: last.hash.clone(),
+            tree_sha256: tree.tree_sha256,
+            merkle_root: gts_proof::merkle_root(&tree.files),
+            authority_public_key: public_key_pem(&authority.verifying_key())?,
+            issued_at: self.clock.now(),
+        };
+        Ok(sign_checkpoint(&authority, claim)?)
     }
 
     pub fn worker_registry(&self) -> Result<WorkerRegistryReport, AppError> {

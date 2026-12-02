@@ -15,6 +15,102 @@ pub const WORK_LEASE_USE_SCHEMA: &str = "goodtime-spec/work-lease-use/v1";
 pub const AUTHORITY_ROTATION_SCHEMA: &str = "goodtime-spec/authority-rotation/v1";
 pub const WORKER_GRANT_SCHEMA: &str = "goodtime-spec/worker-grant/v1";
 pub const WORKER_RECEIPT_SCHEMA: &str = "goodtime-spec/worker-receipt/v1";
+pub const CHECKPOINT_SCHEMA: &str = "goodtime-spec/checkpoint/v1";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckpointClaim {
+    pub run_id: String,
+    pub seq: u64,
+    pub event_head: String,
+    pub tree_sha256: String,
+    pub merkle_root: String,
+    pub authority_public_key: String,
+    pub issued_at: String,
+}
+
+impl CheckpointClaim {
+    pub fn validate(&self) -> Result<(), IdentityError> {
+        if self.run_id.trim().is_empty() {
+            return Err(IdentityError::Invalid("checkpoint run_id is empty".into()));
+        }
+        if self.seq == 0 {
+            return Err(IdentityError::Invalid(
+                "checkpoint seq must be positive".into(),
+            ));
+        }
+        for (label, value) in [
+            ("event_head", &self.event_head),
+            ("tree_sha256", &self.tree_sha256),
+            ("merkle_root", &self.merkle_root),
+        ] {
+            if value.len() != 64
+                || !value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            {
+                return Err(IdentityError::Invalid(format!(
+                    "checkpoint {label} must be 64 lowercase hex characters"
+                )));
+            }
+        }
+        if self.issued_at.trim().is_empty() {
+            return Err(IdentityError::Invalid(
+                "checkpoint issued_at is empty".into(),
+            ));
+        }
+        verifying_key_from_pem(&self.authority_public_key)?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checkpoint {
+    pub schema: String,
+    pub claim: CheckpointClaim,
+    pub signature: String,
+}
+
+#[derive(Serialize)]
+struct SignedCheckpoint<'a> {
+    schema: &'a str,
+    claim: &'a CheckpointClaim,
+}
+
+pub fn sign_checkpoint(
+    authority_key: &SigningKey,
+    claim: CheckpointClaim,
+) -> Result<Checkpoint, IdentityError> {
+    claim.validate()?;
+    let signed = SignedCheckpoint {
+        schema: CHECKPOINT_SCHEMA,
+        claim: &claim,
+    };
+    let payload =
+        serde_json::to_vec(&signed).map_err(|error| IdentityError::Encoding(error.to_string()))?;
+    let signature = authority_key.sign(&payload);
+    Ok(Checkpoint {
+        schema: CHECKPOINT_SCHEMA.into(),
+        claim,
+        signature: hex_encode(&signature.to_bytes()),
+    })
+}
+
+pub fn verify_checkpoint(checkpoint: &Checkpoint) -> Result<(), IdentityError> {
+    if checkpoint.schema != CHECKPOINT_SCHEMA {
+        return Err(IdentityError::Invalid(
+            "unsupported checkpoint schema".into(),
+        ));
+    }
+    checkpoint.claim.validate()?;
+    let verifying = verifying_key_from_pem(&checkpoint.claim.authority_public_key)?;
+    let signed = SignedCheckpoint {
+        schema: CHECKPOINT_SCHEMA,
+        claim: &checkpoint.claim,
+    };
+    let payload =
+        serde_json::to_vec(&signed).map_err(|error| IdentityError::Encoding(error.to_string()))?;
+    verify_signature(&verifying, &payload, &checkpoint.signature, "checkpoint")
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum IdentityError {
@@ -1107,6 +1203,29 @@ mod tests {
         let foreign = verifying_key_from_pem(&generate_keys().unwrap().public_pem).unwrap();
         let error = verify_worker_grant_trusted(&grant, &[foreign]).unwrap_err();
         assert!(error.to_string().contains("not trusted"), "{error}");
+    }
+
+    #[test]
+    fn checkpoint_binds_authority_and_history() {
+        let authority = generate_keys().unwrap();
+        let key = signing_key_from_pem(&authority.private_pem).unwrap();
+        let checkpoint = sign_checkpoint(
+            &key,
+            CheckpointClaim {
+                run_id: "001-demo".into(),
+                seq: 7,
+                event_head: "a".repeat(64),
+                tree_sha256: "b".repeat(64),
+                merkle_root: "c".repeat(64),
+                authority_public_key: authority.public_pem.clone(),
+                issued_at: "2026-12-02T00:00:00Z".into(),
+            },
+        )
+        .unwrap();
+        verify_checkpoint(&checkpoint).unwrap();
+        let mut tampered = checkpoint.clone();
+        tampered.claim.event_head = "d".repeat(64);
+        assert!(verify_checkpoint(&tampered).is_err());
     }
 
     #[test]

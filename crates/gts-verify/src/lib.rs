@@ -42,6 +42,7 @@ pub struct BundleVerification {
     pub delivery_ok: bool,
     pub signature_ok: Option<bool>,
     pub authority_ok: Option<bool>,
+    pub checkpoint_ok: Option<bool>,
     pub run_id: Option<String>,
     pub graph_sha256: Option<String>,
     pub events_sha256: Option<String>,
@@ -66,7 +67,7 @@ impl Verifier {
         bundle: &Path,
         public_key: Option<&Path>,
     ) -> Result<BundleVerification, VerifyError> {
-        self.verify_internal_public(bundle, public_key, None, None)
+        self.verify_internal_public(bundle, public_key, None, None, None)
     }
 
     pub fn verify_trusted(
@@ -75,7 +76,32 @@ impl Verifier {
         public_key: Option<&Path>,
         authority_key: &Path,
     ) -> Result<BundleVerification, VerifyError> {
-        self.verify_internal_public(bundle, public_key, Some(authority_key), None)
+        self.verify_internal_public(bundle, public_key, Some(authority_key), None, None)
+    }
+
+    pub fn verify_with_checkpoint(
+        &self,
+        bundle: &Path,
+        public_key: Option<&Path>,
+        checkpoint: &Path,
+    ) -> Result<BundleVerification, VerifyError> {
+        self.verify_internal_public(bundle, public_key, None, None, Some(checkpoint))
+    }
+
+    pub fn verify_trusted_with_checkpoint(
+        &self,
+        bundle: &Path,
+        public_key: Option<&Path>,
+        authority_key: &Path,
+        checkpoint: &Path,
+    ) -> Result<BundleVerification, VerifyError> {
+        self.verify_internal_public(
+            bundle,
+            public_key,
+            Some(authority_key),
+            None,
+            Some(checkpoint),
+        )
     }
 
     fn verify_internal_public(
@@ -84,10 +110,15 @@ impl Verifier {
         public_key: Option<&Path>,
         authority_key: Option<&Path>,
         manifest_bytes: Option<&[u8]>,
+        checkpoint: Option<&Path>,
     ) -> Result<BundleVerification, VerifyError> {
         let bundle = resolve(&self.root, bundle);
         let public_key = public_key.map(|path| resolve(&self.root, path));
         let authority_key = authority_key.map(|path| resolve(&self.root, path));
+        let checkpoint = match checkpoint {
+            Some(path) => Some(read_checkpoint(&resolve(&self.root, path))?),
+            None => None,
+        };
         if bundle.is_file() {
             if manifest_bytes.is_some() {
                 return Err(VerifyError::Invalid(
@@ -104,6 +135,7 @@ impl Verifier {
                 public_key.as_deref(),
                 authority_key.as_deref(),
                 &manifest_bytes,
+                checkpoint.as_ref(),
             );
         }
         let manifest_bytes = match manifest_bytes {
@@ -115,6 +147,7 @@ impl Verifier {
             public_key.as_deref(),
             authority_key.as_deref(),
             manifest_bytes,
+            checkpoint.as_ref(),
         )
     }
 
@@ -124,7 +157,7 @@ impl Verifier {
         public_key: Option<&Path>,
         manifest_bytes: &[u8],
     ) -> Result<BundleVerification, VerifyError> {
-        self.verify_internal_public(bundle, public_key, None, Some(manifest_bytes))
+        self.verify_internal_public(bundle, public_key, None, Some(manifest_bytes), None)
     }
 
     fn verify_internal(
@@ -133,6 +166,7 @@ impl Verifier {
         public_key: Option<&Path>,
         authority_key: Option<&Path>,
         manifest_bytes: &[u8],
+        checkpoint: Option<&gts_identity::Checkpoint>,
     ) -> Result<BundleVerification, VerifyError> {
         let manifest: BundleManifest = serde_json::from_slice(manifest_bytes)?;
         let expected_authority = match authority_key {
@@ -551,6 +585,25 @@ impl Verifier {
             }
         }
 
+        let checkpoint_ok = match checkpoint {
+            Some(checkpoint) => {
+                let valid = match verify_checkpoint_for_bundle(
+                    checkpoint,
+                    &graph,
+                    &events,
+                    &manifest,
+                    expected_authority.as_ref(),
+                ) {
+                    Ok(()) => true,
+                    Err(error) => {
+                        problems.push(format!("checkpoint invalid: {error}"));
+                        false
+                    }
+                };
+                Some(valid)
+            }
+            None => None,
+        };
         let manifest_ok = problems.is_empty();
         let assessment = if manifest_ok {
             assess_with_tree(&graph, &events, workspace, tree.clone())?
@@ -564,6 +617,7 @@ impl Verifier {
             delivery_ok: assessment.ok,
             signature_ok,
             authority_ok,
+            checkpoint_ok,
             run_id: Some(manifest.run_id.clone()),
             graph_sha256: Some(manifest.graph_sha256),
             events_sha256: Some(manifest.events_sha256),
@@ -608,6 +662,50 @@ fn resolve(root: &Path, path: &Path) -> PathBuf {
     } else {
         root.join(path)
     }
+}
+
+fn read_checkpoint(path: &Path) -> Result<gts_identity::Checkpoint, VerifyError> {
+    let bytes = read_regular_file(path, 1024 * 1024)?;
+    serde_json::from_slice(&bytes)
+        .map_err(|error| VerifyError::Invalid(format!("checkpoint: {error}")))
+}
+
+fn verify_checkpoint_for_bundle(
+    checkpoint: &gts_identity::Checkpoint,
+    graph: &gts_model::RunGraph,
+    events: &gts_model::EventLog,
+    manifest: &gts_proof::BundleManifest,
+    expected_authority: Option<&ed25519_dalek::VerifyingKey>,
+) -> Result<(), String> {
+    gts_identity::verify_checkpoint(checkpoint).map_err(|error| error.to_string())?;
+    if checkpoint.claim.run_id != graph.run.id {
+        return Err("checkpoint run does not match bundle".into());
+    }
+    let event = events
+        .events
+        .iter()
+        .find(|event| event.seq == checkpoint.claim.seq)
+        .ok_or_else(|| "checkpoint seq is not present in the bundle".to_string())?;
+    if event.hash != checkpoint.claim.event_head {
+        return Err("checkpoint event head does not match the bundle".into());
+    }
+    if let Some(expected) = expected_authority {
+        let issuer = gts_identity::verifying_key_from_pem(&checkpoint.claim.authority_public_key)
+            .map_err(|error| error.to_string())?;
+        if issuer != *expected {
+            return Err("checkpoint authority key does not match the trusted key".into());
+        }
+    }
+    let bundle_seq = events.events.last().map(|event| event.seq).unwrap_or(0);
+    if bundle_seq == checkpoint.claim.seq {
+        if checkpoint.claim.tree_sha256 != manifest.tree_sha256 {
+            return Err("checkpoint tree does not match the bundle".into());
+        }
+        if checkpoint.claim.merkle_root != manifest.merkle_root {
+            return Err("checkpoint Merkle root does not match the bundle".into());
+        }
+    }
+    Ok(())
 }
 
 fn grant_issuer_trusted(

@@ -253,6 +253,10 @@ enum Command {
         #[arg(long)]
         output: Option<PathBuf>,
     },
+    Checkpoint {
+        #[command(subcommand)]
+        command: CheckpointCommand,
+    },
     Workers,
     Status,
     DeliveryCheck,
@@ -637,6 +641,19 @@ enum WorkerCommand {
         reason: String,
         #[command(flatten)]
         actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum CheckpointCommand {
+    Create {
+        #[arg(long)]
+        output: PathBuf,
+    },
+    Verify {
+        checkpoint: PathBuf,
+        #[arg(long = "authority-key")]
+        authority_key: Option<PathBuf>,
     },
 }
 
@@ -1801,6 +1818,64 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
                 None => emit(cli.json, &value)?,
             }
         }
+        Command::Checkpoint { command } => match command {
+            CheckpointCommand::Create { output } => {
+                let checkpoint = app.checkpoint().map_err(map_app)?;
+                write_json_new(output, &checkpoint)?;
+                emit(
+                    cli.json,
+                    &serde_json::json!({
+                        "path": output.display().to_string(),
+                        "run_id": checkpoint.claim.run_id,
+                        "seq": checkpoint.claim.seq,
+                        "event_head": checkpoint.claim.event_head,
+                    }),
+                )?;
+            }
+            CheckpointCommand::Verify {
+                checkpoint,
+                authority_key,
+            } => {
+                let checkpoint: gts_identity::Checkpoint = read_json(checkpoint)?;
+                gts_identity::verify_checkpoint(&checkpoint).map_err(|error| CliError {
+                    code: 1,
+                    message: format!("FAIL: {error}"),
+                })?;
+                if let Some(path) = authority_key {
+                    let pem = std::fs::read_to_string(path).map_err(|error| CliError {
+                        code: 1,
+                        message: format!("{}: {error}", path.display()),
+                    })?;
+                    let expected =
+                        gts_identity::verifying_key_from_pem(&pem).map_err(|error| CliError {
+                            code: 1,
+                            message: error.to_string(),
+                        })?;
+                    let actual = gts_identity::verifying_key_from_pem(
+                        &checkpoint.claim.authority_public_key,
+                    )
+                    .map_err(|error| CliError {
+                        code: 1,
+                        message: error.to_string(),
+                    })?;
+                    if expected != actual {
+                        return Err(CliError {
+                            code: 1,
+                            message: "FAIL: checkpoint authority key does not match".into(),
+                        });
+                    }
+                }
+                emit(
+                    cli.json,
+                    &serde_json::json!({
+                        "ok": true,
+                        "run_id": checkpoint.claim.run_id,
+                        "seq": checkpoint.claim.seq,
+                        "event_head": checkpoint.claim.event_head,
+                    }),
+                )?;
+            }
+        },
         Command::Workers => emit(cli.json, &app.worker_registry().map_err(map_app)?)?,
         Command::Status => emit(cli.json, &app.status().map_err(map_app)?)?,
         Command::Deliver { actor } => emit_event(
