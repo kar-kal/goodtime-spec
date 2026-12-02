@@ -22,6 +22,28 @@ jobs:
       - name: Release build
         run: cargo build --release -p goodtime-spec
 
+  postgres-store:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: PostgreSQL remote store
+        env:
+          GTS_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
+        run: cargo test -p gts-runtime --test postgres_store
+
   supply-chain:
     runs-on: ubuntu-latest
     steps:

@@ -26,6 +26,7 @@ gts-model = { path = "../gts-model" }
 gts-nexus = { path = "../gts-nexus" }
 gts-store = { path = "../gts-store" }
 libc.workspace = true
+postgres = "0.19"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
