@@ -27,12 +27,21 @@ fn append_command(path: &std::path::Path, text: &str) -> Vec<String> {
 
 fn delayed_worker() -> Vec<String> {
     vec![
-        "sh".into(),
-        "-c".into(),
-        "sleep 0.6; exec \"$1\"".into(),
-        "sh".into(),
-        shell_path(std::path::Path::new(env!("CARGO_BIN_EXE_gts-worker"))),
+        env!("CARGO_BIN_EXE_gts-worker").into(),
+        "--start-delay-ms".into(),
+        "600".into(),
     ]
+}
+
+fn noop_command() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        vec!["cmd".into(), "/c".into(), "exit".into(), "0".into()]
+    }
+    #[cfg(not(windows))]
+    {
+        vec!["true".into()]
+    }
 }
 
 fn graph() -> RunGraph {
@@ -1054,7 +1063,7 @@ fn pool_health_reports_active_idle_and_queued_work() {
         let runner = runner.clone();
         let root = dir.path().to_path_buf();
         std::thread::spawn(move || {
-            runner.run_command(&["true".into()], &root, std::time::Duration::from_secs(5))
+            runner.run_command(&noop_command(), &root, std::time::Duration::from_secs(5))
         })
     };
     wait_until(|| runner.health().pool.active == 1, "first request active");
@@ -1063,7 +1072,7 @@ fn pool_health_reports_active_idle_and_queued_work() {
         let runner = runner.clone();
         let root = dir.path().to_path_buf();
         std::thread::spawn(move || {
-            runner.run_command(&["true".into()], &root, std::time::Duration::from_secs(5))
+            runner.run_command(&noop_command(), &root, std::time::Duration::from_secs(5))
         })
     };
     wait_until(
@@ -1096,7 +1105,7 @@ fn queued_request_can_be_cancelled_before_it_starts() {
         let runner = runner.clone();
         let root = dir.path().to_path_buf();
         std::thread::spawn(move || {
-            runner.run_command(&["true".into()], &root, std::time::Duration::from_secs(5))
+            runner.run_command(&noop_command(), &root, std::time::Duration::from_secs(5))
         })
     };
     wait_until(|| runner.health().pool.active == 1, "first request active");
@@ -1107,7 +1116,7 @@ fn queued_request_can_be_cancelled_before_it_starts() {
         std::thread::spawn(move || {
             runner.run_command_with_id(
                 77,
-                &["true".into()],
+                &noop_command(),
                 &root,
                 std::time::Duration::from_secs(5),
             )

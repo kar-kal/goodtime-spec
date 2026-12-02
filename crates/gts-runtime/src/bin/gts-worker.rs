@@ -20,6 +20,22 @@ const MAX_CACHED_RESPONSES: usize = 1024;
 const MAX_CACHED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_CACHE_ENTRY_BYTES: usize = 4 * 1024 * 1024;
 
+fn start_delay_from_args() -> Result<Option<Duration>, String> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--start-delay-ms" {
+            let value = args
+                .next()
+                .ok_or_else(|| "--start-delay-ms requires a value".to_string())?;
+            let millis = value
+                .parse::<u64>()
+                .map_err(|error| format!("--start-delay-ms: {error}"))?;
+            return Ok(Some(Duration::from_millis(millis)));
+        }
+    }
+    Ok(None)
+}
+
 fn workspace_root_from_args() -> Result<Option<PathBuf>, String> {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -162,6 +178,14 @@ fn journal_from_args() -> Result<Option<JournalConfig>, String> {
 }
 
 fn main() -> ExitCode {
+    match start_delay_from_args() {
+        Ok(Some(delay)) => std::thread::sleep(delay),
+        Ok(None) => {}
+        Err(error) => {
+            eprintln!("worker start delay: {error}");
+            return ExitCode::from(1);
+        }
+    }
     let journal = match journal_from_args() {
         Ok(Some(config)) => match Journal::open(config) {
             Ok(journal) => Some(journal),
