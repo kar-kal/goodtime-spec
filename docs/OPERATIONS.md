@@ -79,6 +79,20 @@ gts authority list --authority-root /srv/authority
 Each run root is isolated; the authority key is shared. Keep the base directory
 owner-only and back it up as a unit.
 
+## Checkpoints and external anchors
+
+```bash
+gts checkpoint create --output /srv/anchors/run-001/248.json
+gts checkpoint verify /srv/anchors/run-001/248.json \
+  --authority-key .goodtime/authority.spki.pem
+gts-verify dist/proof.tar.gz --root . \
+  --checkpoint /srv/anchors/run-001/248.json
+```
+
+Write checkpoints outside the run workspace so they do not change the tree they
+bind. Publish them to storage the authority cannot rewrite; an anchor only
+helps if it is independent.
+
 ## Evidence and delivery
 
 ```bash

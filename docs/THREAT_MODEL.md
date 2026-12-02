@@ -89,6 +89,15 @@ kernel to remote store, bundle to verifier, and CI to release artifact.
   user who can read the base directory can read multiple tenants.
 - Evidence: `multi_run_authority_*`, `remote_store_isolates_*`, ADR-0090/0091.
 
+### T5b. History rewrite after authority key theft
+
+- Impact: attacker re-signs a different event chain and tree.
+- Mitigations: signed checkpoints, external anchors, later witness quorum.
+- Residual: a forgery before the first external anchor is not detectable; the
+  anchor store must be independent.
+- Evidence: `checkpoint_binds_authority_and_history`, `checkpoint_anchors_bundle_history_and_tree`,
+  ADR-0097.
+
 ### T6. Bundle tampering or substitution
 
 - Impact: verifier accepts altered state or wrongly attributes execution.

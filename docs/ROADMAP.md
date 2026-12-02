@@ -258,6 +258,13 @@ Do not start a later gate while an earlier gate has a failing or unverified
 acceptance check. Stop only for a real blocker, an owner decision, or a
 high-impact action that requires approval.
 
+## Gate 14 — Software trust hardening (in progress)
+
+- Add signed checkpoints and external anchors to detect rewritten history with
+  software keys. (Implemented: checkpoint signing, `gts checkpoint create/verify`,
+  verifier prefix/tree/Merkle binding, and `checkpoint_ok`.)
+- Add witness quorum for checkpoints.
+
 ## Future work
 
 - Replaceable remote/container execution backends and stateless remote capability tokens.
