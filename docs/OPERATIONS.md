@@ -169,11 +169,24 @@ uses Docker Compose.
 4. Sign and verify artifacts with Sigstore keyless cosign in CI.
 5. Upload the resulting artifact manually after review.
 6. Create a GitHub Release manually and attach the verified archives,
-   `.sigstore.json` bundles, and `SHA256SUMS`.
+   `.sigstore.json` bundles, `SHA256SUMS`, `install.sh`, and `install.ps1`.
+7. Run the release smoke test: extract the archive, run `install.sh` into a
+   temporary prefix, and check `gts`, `gts-verify`, `gts-identity`,
+   `gts-worker`, and the installed skill.
 
 The release workflow is `workflow_dispatch` only, has `contents: read`, and
 uploads workflow artifacts. It does not create tags, releases, or deployments;
 the final GitHub Release is a deliberate manual step.
+
+## One-line install
+
+```bash
+curl -fsSL https://github.com/kar-kal/goodtime-spec/releases/latest/download/install.sh | sh
+```
+
+The installer verifies the archive checksum, optionally verifies the Sigstore
+bundle when `cosign` is available, installs the four binaries, and copies the
+skill to `~/.agents/skills/goodtime-spec`.
 
 ## First-run acceptance
 

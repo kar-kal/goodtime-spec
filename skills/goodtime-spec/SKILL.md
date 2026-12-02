@@ -14,13 +14,20 @@ Drive the `gts` binary as the **single source of truth** for workflow and assura
 
 ## 0. Preflight (Fail Closed)
 
-Before any declaration or state change, verify `gts` is installed and runnable:
+Before any declaration or state change, verify the release tools are installed:
 
 ```bash
 gts --version
+gts-verify --version
+gts-identity --version
 ```
 
-- If `gts` is missing or exits non-zero, **stop immediately** and ask the user to install `gts` (`cargo install --path crates/gts-cli`) or fall back to a prompt-only workflow.
+- If `gts` is missing, **stop immediately** and ask the user to install the
+  release (`install.sh`, or `cargo install --path crates/gts-cli` from source).
+- `gts-verify` is required for independent verification; `gts-identity` is
+  required for signed review claims (Strict profiles).
+- Never fall back silently to a prompt-only workflow when the runtime is
+  missing; state that the run is not verifiable.
 - **Never** maintain a `PLAN.md` status table or duplicate workflow state in Markdown. `run.nexus` owns declarations; `.goodtime/events.ndjson` owns facts; `reviews/*.md` are review artifacts only.
 
 ## 1. Roles and Hard Boundaries
@@ -82,18 +89,56 @@ Write `reviews/<NODE>.md` covering acceptance evidence, root cause, strongest ob
    - `gts approve`
    - `gts effect execute` (exact prepared digest + approved gate)
    - `gts deliver`
-3. Optionally export and sign an independently verifiable bundle:
-   - `gts export --compress`
-   - `gts sign-bundle`
-   - `gts verify-bundle`
+3. Export and independently verify the bundle:
+   - `gts export --output dist/bundle`
+   - `gts export --output dist/bundle.tar.gz --compress`
+   - `gts-verify dist/bundle --root .`
+   - `gts-verify dist/bundle.tar.gz --root .`
+   - Optional: `gts checkpoint create --output dist/checkpoint.json`, then
+     `gts-verify ... --checkpoint dist/checkpoint.json`
+   - `gts sign-bundle` / `gts verify-bundle` are the in-runtime variants; prefer
+     `gts-verify` for the independent check.
 
-## 3. Lifecycle & Recovery
+## 3. Signed Review and Independent Verification
+
+Strict profiles can require a signed review attestation:
+
+```bash
+gts-identity keygen --private review.pk8.pem --public review.spki.pem
+# Build a claim JSON with the report and tree hashes, then:
+gts-identity sign-review --key review.pk8.pem --claim claim.json --out review.json
+gts review N-001 --verdict pass --report reviews/N-001.md \
+  --attestation review.json --actor review --actor-session review-1
+```
+
+After delivery, verify the exported bundle outside the producing process:
+
+```bash
+gts-verify dist/bundle --root .
+```
+
+For checkpoints and witnesses, see `gts checkpoint create/verify/witness`.
+
+## 4. Lifecycle & Recovery
 
 - Escalations & revisions: `gts escalate`, `gts escalation resolve`, `gts plan revise`
 - Session control: `gts session cancel`, `gts session timeout`
 - Post-delivery changes or next milestone: `gts reopen`, `gts cycle close`, `gts cycle renew`
 - Policy, scope, and artifact GC: `gts policy set`, `gts scope set`, `gts artifact plan`, `gts artifact prune`
 
-## 4. Reference
+## 5. Worker and Authority Commands
+
+Only use these when the run explicitly needs a worker or multi-run authority:
+
+- `gts worker enroll/revoke`
+- `gts workers`
+- `gts lease issue/rotate/revoke`
+- `gts authority create/list`
+- `gts journal --dir <DIR>`
+- `gts audit --output <PATH>`
+
+Keep worker private keys out of the workspace and never put them in a bundle.
+
+## 6. Reference
 
 - Full subcommand flags and signatures: [references/commands.md](references/commands.md)

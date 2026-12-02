@@ -1,7 +1,15 @@
 # gts CLI Command Reference
 
 All mutating commands require `--actor <meta|object|review|operator> --actor-session <id>`
-(and optionally `--capability <token>` or global `--root <dir> --json --operation-id <id>`).
+(and optionally `--capability <token>`). Global flags include
+`--root <dir>`, `--json`, and `--operation-id <id>`.
+
+## Install and independent verification
+
+- `install.sh` installs `gts`, `gts-verify`, `gts-identity`, `gts-worker`, and the skill.
+- `gts-verify <bundle-dir|archive> --root <workspace> [--checkpoint <json>] [--witness <json> ...] [--witness-threshold <n>]`
+- `gts-identity keygen --private <pk8.pem> --public <spki.pem>`
+- `gts-identity sign-review --key <pk8.pem> --claim <claim.json> --out <review.json>`
 
 ## Setup & Declarations (`meta` / `operator`)
 
@@ -29,7 +37,7 @@ All mutating commands require `--actor <meta|object|review|operator> --actor-ses
 - `gts produce <NODE-ID>` (`object`)
 - `gts retry <NODE-ID>` (`object`)
 - `gts block <NODE-ID> --reason <TEXT>`
-- `gts effect prepare <NODE-ID> --argv <JSON_ARRAY> --rollback <HINT> [--timeout <SECONDS>]` (`object` / `meta` / `operator`)
+- `gts effect prepare <NODE-ID> --argv <JSON_ARRAY> --rollback <HINT> [--timeout <SECONDS>]`
 - `gts effect execute <EFF-ID> --digest <SHA256> --gate <GATE-ID>` (`operator` / `meta`)
 
 ## Assurance, Evidence & Review (`review` / `meta` / `operator`)
@@ -38,22 +46,23 @@ All mutating commands require `--actor <meta|object|review|operator> --actor-ses
 - `gts observe <TEST-ID>`
 - `gts semantic run --argv <JSON_ARRAY> --report <PATH> [--timeout <SECS>]`
 - `gts semantic record --report <PATH>`
-- `gts semantic review <PROVIDER> --mutant <ID> --as <accepted|equivalent|test_gap|unknown> --reason <TEXT> --reviewed-by <NAME>` (`review`)
+- `gts semantic review <PROVIDER> --mutant <ID> --as <accepted|equivalent|test_gap|unknown> --reason <TEXT> --reviewed-by <NAME>`
 - `gts semantic exempt --frs <FR-IDS> --reason <TEXT> --owner <NAME>`
 - `gts snapshot <NODE-ID> --file <PATH> --summary <TEXT>`
 - `gts federate <NODE-ID> --bundle <PATH> --public-key <SPKI.pem>`
-- `gts review <NODE-ID> [--verdict <pass|fail>] --report <PATH>` (`review`)
+- `gts review <NODE-ID> [--verdict <pass|fail>] --report <PATH> [--attestation <REVIEW.json>]`
 
 ## Diagnostics, Approval, Delivery & Bundles
 
 - `gts status`
 - `gts check`
+- `gts delivery-check`
 - `gts report [--proof]`
 - `gts next`
 - `gts doctor`
-- `gts approve <GATE-ID> --approved-by <NAME>` (`operator` / `meta`)
-- `gts deliver` (`operator` / `meta`)
-- `gts reopen --reason <TEXT>` (`meta` / `operator`)
+- `gts approve <GATE-ID> --approved-by <NAME>`
+- `gts deliver`
+- `gts reopen --reason <TEXT>`
 - `gts export --output <PATH> [--compress]`
 - `gts sign-bundle <BUNDLE> --signing-key <PKCS8.pem>`
 - `gts verify-bundle <BUNDLE> [--public-key <SPKI.pem>]`
@@ -61,6 +70,25 @@ All mutating commands require `--actor <meta|object|review|operator> --actor-ses
 - `gts verify-file <FILE> --public-key <SPKI.pem> [--signature <SIG>]`
 - `gts artifact plan [--bundle <PATH>] [--public-key <SPKI.pem>]`
 - `gts artifact prune [--bundle <PATH>] [--public-key <SPKI.pem>] [--apply] [--reason <TEXT>]`
+
+## Worker, Lease & Authority
+
+- `gts worker enroll --principal <NAME> --worker-key <SPKI.pem> --out <grant.json>`
+- `gts worker revoke --grant <grant.json> --reason <TEXT>`
+- `gts workers`
+- `gts lease issue`, `gts lease rotate`, `gts lease revoke`
+- `gts authority create --authority-root <DIR> --name <NAME> --kind <KIND>`
+- `gts authority list --authority-root <DIR>`
+- `gts journal --dir <JOURNAL-DIR>`
+- `gts audit --output <PATH>`
+
+## Checkpoints, Audit & Plugin Host
+
+- `gts checkpoint create --output <PATH>`
+- `gts checkpoint verify <PATH>`
+- `gts checkpoint witness <PATH> --key <PKCS8.pem> --principal <NAME> --output <PATH>`
+- `gts audit --output <PATH>`
+- `gts plugin-host`
 
 ## Lifecycle & Sessions
 

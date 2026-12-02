@@ -29,11 +29,15 @@ The repository is public, but users had three friction points:
 2. Run the first-run script from `tools/verify.sh`.
 3. Add an `opencode-live` CI job that installs OpenCode CLI 2.4.2 and runs
    `npm --prefix adapters/opencode run test:live` against a local mock provider.
-4. Document the three user entry points: agent skill, CLI, and OpenCode
+4. Package `gts`, `gts-verify`, `gts-identity`, `gts-worker`, the skill, and
+   `install.sh` / `install.ps1` into every release archive.
+5. Add a local installer and a bootstrap `install.sh` for the one-line
+   `releases/latest/download/install.sh` flow.
+6. Document the three user entry points: agent skill, CLI, and OpenCode
    adapter.
-5. Create a GitHub Release manually after CI and attach the signed archives,
-   `.sigstore.json` bundles, and `SHA256SUMS`. The release workflow does not
-   create tags or publish releases.
+7. Create a GitHub Release manually after CI and attach the signed archives,
+   `.sigstore.json` bundles, installers, and `SHA256SUMS`. The release workflow
+   does not create tags or publish releases.
 
 ## Assumptions
 
@@ -58,7 +62,8 @@ The repository is public, but users had three friction points:
 | V-1 | The product path runs end to end | `sh tools/first_run.sh` | `first run: ok`; bundle verifies | PASS |
 | V-2 | The live adapter test executes without a skip | `GTS_LIVE_OPENCODE=1 npm --prefix adapters/opencode run test:live` | 1 passed, 0 skipped | PASS |
 | V-3 | CI runs the live adapter | `opencode-live` job | workflow inspection | PASS |
-| V-4 | The workspace still passes | `./tools/verify.sh` | exit 0 | PASS |
+| V-4 | A release archive installs all tools and the skill | release smoke test | install into a temp prefix; four binaries and skill files present | PASS |
+| V-5 | The workspace still passes | `./tools/verify.sh` | exit 0 | PASS |
 
 ## Revisit triggers
 
