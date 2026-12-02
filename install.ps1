@@ -23,4 +23,5 @@ Copy-Item "$Root\share\goodtime-spec" $SkillDir -Recurse -Force
 & "$BinDir\gts.exe" --version
 Write-Host "installed gts binaries to $BinDir"
 Write-Host "installed skill to $SkillDir"
+Write-Host "installed OpenCode adapter to $SkillDir\opencode"
 Write-Host "add to PATH: $BinDir"

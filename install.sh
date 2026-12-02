@@ -24,6 +24,7 @@ install_local() {
   "$BIN_DIR/gts$EXE" --version
   echo "installed gts binaries to $BIN_DIR"
   echo "installed skill to $SKILL_DIR"
+  echo "installed OpenCode adapter to $SKILL_DIR/opencode"
   case ":$PATH:" in
     *":$BIN_DIR:"*) ;;
     *) echo "add to PATH: export PATH=\"$BIN_DIR:\$PATH\"" ;;

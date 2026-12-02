@@ -48,6 +48,8 @@ jobs:
           "$worker" --help >/dev/null
           test -f "$RUNNER_TEMP/gts-skill/SKILL.md"
           test -f "$RUNNER_TEMP/gts-skill/references/commands.md"
+          test -f "$RUNNER_TEMP/gts-skill/opencode/src/index.ts"
+          test -f "$RUNNER_TEMP/gts-skill/opencode/package.json"
       - name: Install cosign
         uses: sigstore/cosign-installer@v3
       - name: Sign release artifacts keyless
