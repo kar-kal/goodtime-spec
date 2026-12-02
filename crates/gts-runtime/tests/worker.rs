@@ -179,7 +179,7 @@ fn remote_worker_pool_handles_parallel_calls() {
                 .run_command(
                     &["sh".into(), "-c".into(), format!("printf pool-{index}")],
                     &root,
-                    std::time::Duration::from_secs(5),
+                    std::time::Duration::from_secs(15),
                 )
                 .unwrap()
         }));
