@@ -28,24 +28,49 @@ struct Cli {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let result =
-        match (cli.authority_key.as_deref(), cli.checkpoint.as_deref()) {
-            (Some(authority), Some(checkpoint)) => gts_verify::Verifier::new(&cli.root)
-                .verify_trusted_with_checkpoint(
-                    &cli.bundle,
-                    cli.public_key.as_deref(),
-                    authority,
-                    checkpoint,
-                ),
-            (Some(authority), None) => gts_verify::Verifier::new(&cli.root).verify_trusted(
+    let use_witnesses = !cli.witnesses.is_empty() || cli.witness_threshold > 0;
+    let result = match (
+        cli.authority_key.as_deref(),
+        cli.checkpoint.as_deref(),
+        use_witnesses,
+    ) {
+        (Some(authority), Some(checkpoint), true) => gts_verify::Verifier::new(&cli.root)
+            .verify_trusted_with_witnesses(
                 &cli.bundle,
                 cli.public_key.as_deref(),
                 authority,
+                checkpoint,
+                &cli.witnesses,
+                cli.witness_threshold,
             ),
-            (None, Some(checkpoint)) => gts_verify::Verifier::new(&cli.root)
-                .verify_with_checkpoint(&cli.bundle, cli.public_key.as_deref(), checkpoint),
-            (None, None) => verify_bundle(&cli.root, &cli.bundle, cli.public_key.as_deref()),
-        };
+        (Some(authority), Some(checkpoint), false) => gts_verify::Verifier::new(&cli.root)
+            .verify_trusted_with_checkpoint(
+                &cli.bundle,
+                cli.public_key.as_deref(),
+                authority,
+                checkpoint,
+            ),
+        (Some(authority), None, false) => gts_verify::Verifier::new(&cli.root).verify_trusted(
+            &cli.bundle,
+            cli.public_key.as_deref(),
+            authority,
+        ),
+        (None, Some(checkpoint), true) => gts_verify::Verifier::new(&cli.root)
+            .verify_with_witnesses(
+                &cli.bundle,
+                cli.public_key.as_deref(),
+                checkpoint,
+                &cli.witnesses,
+                cli.witness_threshold,
+            ),
+        (None, Some(checkpoint), false) => gts_verify::Verifier::new(&cli.root)
+            .verify_with_checkpoint(&cli.bundle, cli.public_key.as_deref(), checkpoint),
+        (None, None, false) => verify_bundle(&cli.root, &cli.bundle, cli.public_key.as_deref()),
+        _ => {
+            eprintln!("FAIL: checkpoint witnesses require a checkpoint");
+            return ExitCode::from(1);
+        }
+    };
     match result {
         Ok(report) => {
             let text = if cli.json {
