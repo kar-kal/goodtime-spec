@@ -155,7 +155,7 @@ kernel to remote store, bundle to verifier, and CI to release artifact.
 
 - Impact: mixed state or duplicate side effects.
 - Mitigations: fsync/rename store commits, journal atomic writes, started
-  markers, recovery on load, fault matrices.
+  markers, recovery on load, process-crash and I/O-error fault matrices.
 - Residual: real device power loss is unverified; filesystem behavior is
   assumed.
 - Evidence: `real_process_crash_matrix_recovers_committed_state`,

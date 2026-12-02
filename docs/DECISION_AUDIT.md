@@ -125,6 +125,7 @@ tests are the current evidence for the affected claims.
 | Networked control pushes versions, ACKs, reconnects, and fails closed | `network_control_pushes_versions_and_reconnects`; `network_control_rejects_a_wrong_secret_and_fails_closed`; `network_control_stop_fails_closed` | PASS |
 | Tenant containers isolate data, networks, and writable paths | `test_release_tenant`; `tenant-isolation` CI job | PASS |
 | Release artifacts use Sigstore keyless signing and verification | `test_release_sigstore`; release workflow test | PASS |
+| Store and journal I/O faults fail closed without replaying side effects | `io_faults_leave_the_previous_state_intact`; `journal_io_faults_fail_closed_without_replaying_side_effects` | PASS |
 | Authority store crash and I/O faults recover committed state | `real_process_crash_matrix_recovers_committed_state`; `checkpoint_io_faults_never_expose_mixed_state` | PASS |
 | Oversized evidence/report reads fail closed | `oversized_evidence_reads_fail_closed`; `oversized_workspace_evidence_reads_fail_closed` | PASS |
 

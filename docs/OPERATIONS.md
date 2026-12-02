@@ -190,6 +190,16 @@ local macOS without Docker only runs the static manifest tests.
 The release workflow is `workflow_dispatch` only, has `contents: read`, and
 uploads artifacts only. It does not publish releases, push tags, or deploy.
 
+## Fault injection
+
+```bash
+GTS_STORE_IO_FAULT=fsync cargo test -p gts-store --test faults
+GTS_JOURNAL_IO_FAULT=disk-full cargo test -p gts-runtime --test worker
+```
+
+Modes: `disk-full`, `read-only`, `fsync`, `rename`, `dir-sync`. Injected failures
+must never be acknowledged as successful commits.
+
 ## Known limitations
 
 - True device power loss is not tested; process-crash and fsync-boundary faults
