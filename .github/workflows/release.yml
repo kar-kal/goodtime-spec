@@ -5,6 +5,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   package:
@@ -30,6 +31,17 @@ jobs:
       - name: Build release candidate
         shell: bash
         run: python3 tools/release.py --output dist/release
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+      - name: Sign release artifacts keyless
+        shell: bash
+        run: python3 tools/sigstore_release.py sign --dir dist/release
+      - name: Verify keyless signatures
+        shell: bash
+        run: >-
+          python3 tools/sigstore_release.py verify --dir dist/release
+          --identity "https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}"
+          --issuer "https://token.actions.githubusercontent.com"
       - name: Upload release candidate
         uses: actions/upload-artifact@v4
         with:

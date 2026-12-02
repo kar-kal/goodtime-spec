@@ -8,3 +8,5 @@ __pycache__/
 *.pyc
 .release-venv/
 .DS_Store
+deploy/tenant/gts
+deploy/tenant/data/

@@ -34,7 +34,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         permissions = text.split("permissions:", 1)[1].split("jobs:", 1)[0]
         self.assertEqual(
             [line.strip() for line in permissions.splitlines() if line.strip()],
-            ["contents: read"],
+            ["contents: read", "id-token: write"],
         )
         self.assertIn(
             "os: [ubuntu-latest, macos-latest, windows-latest]",
@@ -44,7 +44,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(text.count("actions/upload-artifact"), 1)
 
         steps = parse_steps(text)
-        self.assertEqual(len(steps), 7)
+        self.assertEqual(len(steps), 10)
         actions = [step.get("uses") for step in steps if step.get("uses")]
         self.assertEqual(
             actions,
@@ -53,14 +53,27 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 "dtolnay/rust-toolchain@stable",
                 "actions/setup-python@v5",
                 "actions/setup-node@v4",
+                "sigstore/cosign-installer@v3",
                 "actions/upload-artifact@v4",
             ],
         )
         self.assertEqual(
             [step.get("name") for step in steps if step.get("name")],
-            ["Verify", "Build release candidate", "Upload release candidate"],
+            [
+                "Verify",
+                "Build release candidate",
+                "Install cosign",
+                "Sign release artifacts keyless",
+                "Verify keyless signatures",
+                "Upload release candidate",
+            ],
         )
-        verify, build, upload = steps[-3:]
+        by_name = {step.get("name"): step for step in steps if step.get("name")}
+        verify = by_name["Verify"]
+        build = by_name["Build release candidate"]
+        sign = by_name["Sign release artifacts keyless"]
+        verify_signatures = by_name["Verify keyless signatures"]
+        upload = by_name["Upload release candidate"]
         self.assertEqual(verify.get("run"), "./tools/verify.sh")
         self.assertEqual(verify.get("shell"), "bash")
         self.assertEqual(
@@ -68,6 +81,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "python3 tools/release.py --output dist/release",
         )
         self.assertEqual(build.get("shell"), "bash")
+        self.assertIn("tools/sigstore_release.py sign", sign.get("run", ""))
+        self.assertIn("tools/sigstore_release.py verify", text)
         self.assertEqual(upload.get("uses"), "actions/upload-artifact@v4")
         self.assertEqual(upload.get("path"), "dist/release/**/*")
         self.assertEqual(upload.get("if-no-files-found"), "error")
@@ -77,7 +92,6 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "push:",
             "pull_request:",
             "contents: write",
-            "id-token: write",
             "gh release",
             "release-action",
             "cargo publish",

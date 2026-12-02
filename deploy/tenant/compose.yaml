@@ -1,0 +1,46 @@
+services:
+  tenant-a:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["sleep", "infinity"]
+    user: "${TENANT_UID:-10001}:${TENANT_GID:-10001}"
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ${TENANT_A_DATA:-./data/a}:/data/tenant
+    environment:
+      - GTS_TENANT=tenant-a
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - tenant-a-net
+
+  tenant-b:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["sleep", "infinity"]
+    user: "${TENANT_UID:-10001}:${TENANT_GID:-10001}"
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ${TENANT_B_DATA:-./data/b}:/data/tenant
+    environment:
+      - GTS_TENANT=tenant-b
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - tenant-b-net
+
+networks:
+  tenant-a-net:
+    internal: true
+  tenant-b-net:
+    internal: true
