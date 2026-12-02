@@ -19,7 +19,8 @@ The runtime implements `Code`, `Docs`, `Research`, and `Operation` vertical slic
 - two-phase `Effect Proxy` (`effect prepare` -> hash-bound gate -> single-use `effect execute`);
 - mutation report attestation, docs/research exemptions, and fragility-adaptive dual review;
 - independent review reports with SHA-256 verification and `gts report --proof` causal reports;
-- atomic storage, crash recovery, durable TTL grants in the CLI/broker, stateless HMAC primitives (experimental), and optimistic concurrency;
+- atomic storage, crash recovery, durable TTL grants in the CLI/broker, and optimistic concurrency;
+- optional `gts-remote` crate for PostgreSQL stores, TLS control channels, and remote artifacts;
 - optional OpenCode V2 adapter with `host.worktree` / `host.sandbox` / `host.collector` negotiation;
 - native agent skill (`skills/goodtime-spec/`) verified against the live `gts` CLI.
 

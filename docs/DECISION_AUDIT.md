@@ -49,7 +49,7 @@ separates what is proven now from what is merely intended.
 | Adaptive fragility escalation & ProofReport | prior `Verdict::Fail` escalates node to dual distinct reviewers; `gts report --proof` exports causal proof graph | PASS |
 | Isolated git worktree sharding | parallel `.goodtime/worktrees/` isolation, dirty-tree rejection, clean merge & `tree_sha256` re-anchoring | PASS |
 | Worktree conflict detection & resolution | fail-closed `manual` default, `WorktreeConflictDetected`/`Resolved` events, isolated `sync`, explicit `ours`/`theirs` strategy | PASS |
-| Stateless HMAC tokens, audit & streaming verify | `StatelessCapabilityAuthority`, `PolicyChanged` event, reinclude/trash warnings & cleanup, `.goodtime/revoked_keys.json`, streaming `.tar.gz` verify, OpenCode `worktree_sync` | PASS |
+| Audit and streaming verify (stateless HMAC retired) | `PolicyChanged` event, reinclude/trash warnings & cleanup, `.goodtime/revoked_keys.json`, streaming `.tar.gz` verify, OpenCode `worktree_sync` | PASS |
 
 ## 2026-12-01 full-code audit
 
@@ -67,7 +67,8 @@ tests are the current evidence for the affected claims.
 | Nexus quoted values roundtrip without escaping growth | `quoted_values_preserve_backslashes_quotes_and_newlines` | PASS |
 | Effect execution is bounded by its declared timeout | `effect_execution_is_bounded_by_its_declared_timeout` | PASS |
 | Durable grants cross the CLI/plugin-host process boundary | `capability_issued_by_plugin_host_is_consumed_by_a_separate_cli_process` | PASS |
-| Stateless HMAC secrets are redacted from debug output | `stateless_authority_debug_output_redacts_secrets` | PASS |
+| Unused stateless HMAC authority is removed | `gts-capability` no longer exports `StatelessCapabilityAuthority` | PASS |
+| The default binary excludes remote adapters | `cargo tree -p goodtime-spec` has no PostgreSQL or rustls edge | PASS |
 | Plugin-host frames are bounded before allocation | `oversized_frame_is_rejected_before_unbounded_allocation` | PASS |
 | Symlinked trash is ignored | `trash_cleanup_does_not_follow_symlinked_gc_entries` | PASS |
 | Exemption reason/owner appear in the proof report | `docs_report_and_next_share_current_assessment` | PASS |
@@ -141,7 +142,7 @@ See ADR-0046 for alternatives, assumptions, rollback, and revisit triggers.
 
 | Risk | Impact | Required evidence before closure |
 |---|---|---|
-| Durable grants rely on local `.goodtime/grants.json` | CLI and `plugin-host` now share durable grants; `StatelessCapabilityAuthority` (HMAC-SHA256) remains library-only for remote runners | wire `StatelessCapabilityAuthority` into remote execution backends |
+| Durable grants rely on local `.goodtime/grants.json` | CLI and `plugin-host` share durable grants; remote execution uses signed grants and leases | in-memory/PostgreSQL remote stores are explicit `gts-remote` extensions |
 | Legacy snapshot evidence without a stored artifact | Old `SnapshotAttested` events may require re-attestation before their bundles can verify | explicit artifact backfill or a documented re-attestation path |
 | Old v2/archive bundles are not accepted | `gts-verify` accepts current v3 directory and compressed bundles only; old artifacts must be re-exported | a separate legacy verifier if an external requirement appears |
 | Policy changes and reinclude/trash/key hygiene | `PolicyChanged` events, broad-reinclude/trash warnings, `cleanup_artifact_trash`, and local `.goodtime/revoked_keys.json` are implemented; hardware-backed signing and remote key distribution remain external | hardware-backed signing or remote key distribution if required |

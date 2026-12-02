@@ -291,6 +291,14 @@ version/ACK/reconnect behavior.
 Exit evidence: tenant containers cannot read sibling data or resolve sibling
 services; release artifacts carry OIDC-bound Sigstore bundles.
 
+## Maintenance — Core and extension boundary (passed)
+
+- Move remote store, TLS control, and remote artifacts into optional `gts-remote`.
+- Remove the unused `gts-port` crate and stateless HMAC authority.
+- Compile crash/I/O fault hooks only in debug builds.
+
+Exit evidence: default `gts` has no PostgreSQL/rustls dependency; workspace tests pass.
+
 ## Gate 17 — Fault and platform hardening (passed)
 
 - Inject store and worker journal fsync, disk-full, and read-only failures.

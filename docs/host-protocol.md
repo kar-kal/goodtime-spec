@@ -2,7 +2,7 @@
 
 ## Architecture
 
-The Rust core remains embeddable through `gts-port` traits. External-language
+The Rust core remains embeddable through the `gts-kernel` port traits and the host protocol. External-language
 platforms use the optional `gts-broker` over stdio. Plugins provide platform
 capabilities; they never own workflow or evidence policy.
 

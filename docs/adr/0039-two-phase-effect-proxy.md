@@ -1,6 +1,6 @@
 # ADR-0039: Two-phase Effect Proxy for bounded high-risk side effects
 
-- Status: accepted
+- Status: accepted (the `gts-port` extension was removed by ADR-0110)
 - Date: 2026-12-01
 - Validation: PASS
 

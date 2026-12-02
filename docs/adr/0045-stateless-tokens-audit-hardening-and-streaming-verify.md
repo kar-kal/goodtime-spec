@@ -1,6 +1,6 @@
 # ADR-0045: Stateless HMAC capability tokens, audit hardening, and streaming bundle verification
 
-- Status: accepted
+- Status: accepted (superseded in part by ADR-0110)
 - Date: 2026-12-01
 - Validation: PASS
 
