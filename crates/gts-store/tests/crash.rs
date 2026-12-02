@@ -26,16 +26,7 @@ fn real_process_crash_matrix_recovers_committed_state() {
         let root = dir.path();
         let store = Store::new(root);
         store.init(&initial()).unwrap();
-        let helper = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join(format!(
-                "gts-store-crash-helper{}",
-                std::env::consts::EXE_SUFFIX
-            ));
+        let helper = env!("CARGO_BIN_EXE_gts-store-crash-helper");
         let status = Command::new(helper)
             .arg(root)
             .env("GTS_CRASH_POINT", point)

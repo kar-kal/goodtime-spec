@@ -247,8 +247,8 @@ export class OpenCodeHost {
     }
     const root = await realpath(this.options.workspace)
     const path = await realpath(isAbsolute(report) ? report : resolve(root, report))
-    const rel = relative(root, path)
-    if (rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel) || !rel.startsWith("reviews" + sep)) {
+    const rel = relative(root, path).split(sep).join("/")
+    if (rel === ".." || rel.startsWith("../") || isAbsolute(rel) || !rel.startsWith("reviews/")) {
       throw new Error("review report must be inside reviews/")
     }
     await this.ctx.permission.assert({ sessionID: actor.session, action: "read", resources: [path] })
