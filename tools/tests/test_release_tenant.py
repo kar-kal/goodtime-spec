@@ -29,6 +29,19 @@ class TenantIsolationTests(unittest.TestCase):
         self.assertIn("WORKDIR /data/tenant", text)
         self.assertNotRegex(text, r"(?m)^USER\s+root$")
 
+    def test_apple_container_path_is_isolated(self):
+        text = (TENANT / "check_apple.sh").read_text()
+        self.assertIn("--read-only", text)
+        self.assertIn("tenant-a-net", text)
+        self.assertIn("tenant-b-net", text)
+        self.assertIn("test ! -e /data/tenant-b", text)
+        self.assertIn("test ! -e /data/tenant-a", text)
+        self.assertIn("test ! -w /usr/local/bin", text)
+        self.assertIn("gethostbyname('tenant-b')", text)
+        self.assertIn("gethostbyname('tenant-a')", text)
+        dockerfile = (TENANT / "Dockerfile.apple").read_text()
+        self.assertRegex(dockerfile, r"(?m)^USER\s+10001:10001$")
+
     def test_cross_tenant_and_read_only_checks_are_present(self):
         text = (TENANT / "check.sh").read_text()
         for pattern in (
