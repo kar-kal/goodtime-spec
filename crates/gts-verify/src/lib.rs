@@ -43,6 +43,8 @@ pub struct BundleVerification {
     pub signature_ok: Option<bool>,
     pub authority_ok: Option<bool>,
     pub checkpoint_ok: Option<bool>,
+    pub witness_ok: Option<bool>,
+    pub witness_count: usize,
     pub run_id: Option<String>,
     pub graph_sha256: Option<String>,
     pub events_sha256: Option<String>,
@@ -67,7 +69,7 @@ impl Verifier {
         bundle: &Path,
         public_key: Option<&Path>,
     ) -> Result<BundleVerification, VerifyError> {
-        self.verify_internal_public(bundle, public_key, None, None, None)
+        self.verify_internal_public(bundle, public_key, None, None, None, &[], 0)
     }
 
     pub fn verify_trusted(
@@ -76,7 +78,7 @@ impl Verifier {
         public_key: Option<&Path>,
         authority_key: &Path,
     ) -> Result<BundleVerification, VerifyError> {
-        self.verify_internal_public(bundle, public_key, Some(authority_key), None, None)
+        self.verify_internal_public(bundle, public_key, Some(authority_key), None, None, &[], 0)
     }
 
     pub fn verify_with_checkpoint(
@@ -85,7 +87,7 @@ impl Verifier {
         public_key: Option<&Path>,
         checkpoint: &Path,
     ) -> Result<BundleVerification, VerifyError> {
-        self.verify_internal_public(bundle, public_key, None, None, Some(checkpoint))
+        self.verify_internal_public(bundle, public_key, None, None, Some(checkpoint), &[], 0)
     }
 
     pub fn verify_trusted_with_checkpoint(
@@ -101,9 +103,51 @@ impl Verifier {
             Some(authority_key),
             None,
             Some(checkpoint),
+            &[],
+            0,
         )
     }
 
+    pub fn verify_with_witnesses(
+        &self,
+        bundle: &Path,
+        public_key: Option<&Path>,
+        checkpoint: &Path,
+        witnesses: &[PathBuf],
+        threshold: usize,
+    ) -> Result<BundleVerification, VerifyError> {
+        self.verify_internal_public(
+            bundle,
+            public_key,
+            None,
+            None,
+            Some(checkpoint),
+            witnesses,
+            threshold,
+        )
+    }
+
+    pub fn verify_trusted_with_witnesses(
+        &self,
+        bundle: &Path,
+        public_key: Option<&Path>,
+        authority_key: &Path,
+        checkpoint: &Path,
+        witnesses: &[PathBuf],
+        threshold: usize,
+    ) -> Result<BundleVerification, VerifyError> {
+        self.verify_internal_public(
+            bundle,
+            public_key,
+            Some(authority_key),
+            None,
+            Some(checkpoint),
+            witnesses,
+            threshold,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn verify_internal_public(
         &self,
         bundle: &Path,
@@ -111,6 +155,8 @@ impl Verifier {
         authority_key: Option<&Path>,
         manifest_bytes: Option<&[u8]>,
         checkpoint: Option<&Path>,
+        witnesses: &[PathBuf],
+        threshold: usize,
     ) -> Result<BundleVerification, VerifyError> {
         let bundle = resolve(&self.root, bundle);
         let public_key = public_key.map(|path| resolve(&self.root, path));
@@ -119,6 +165,10 @@ impl Verifier {
             Some(path) => Some(read_checkpoint(&resolve(&self.root, path))?),
             None => None,
         };
+        let witnesses = witnesses
+            .iter()
+            .map(|path| read_witness(&resolve(&self.root, path)))
+            .collect::<Result<Vec<_>, _>>()?;
         if bundle.is_file() {
             if manifest_bytes.is_some() {
                 return Err(VerifyError::Invalid(
@@ -136,6 +186,8 @@ impl Verifier {
                 authority_key.as_deref(),
                 &manifest_bytes,
                 checkpoint.as_ref(),
+                &witnesses,
+                threshold,
             );
         }
         let manifest_bytes = match manifest_bytes {
@@ -148,6 +200,8 @@ impl Verifier {
             authority_key.as_deref(),
             manifest_bytes,
             checkpoint.as_ref(),
+            &witnesses,
+            threshold,
         )
     }
 
@@ -157,9 +211,10 @@ impl Verifier {
         public_key: Option<&Path>,
         manifest_bytes: &[u8],
     ) -> Result<BundleVerification, VerifyError> {
-        self.verify_internal_public(bundle, public_key, None, Some(manifest_bytes), None)
+        self.verify_internal_public(bundle, public_key, None, Some(manifest_bytes), None, &[], 0)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn verify_internal(
         &self,
         bundle: &Path,
@@ -167,6 +222,8 @@ impl Verifier {
         authority_key: Option<&Path>,
         manifest_bytes: &[u8],
         checkpoint: Option<&gts_identity::Checkpoint>,
+        witnesses: &[gts_identity::CheckpointWitness],
+        threshold: usize,
     ) -> Result<BundleVerification, VerifyError> {
         let manifest: BundleManifest = serde_json::from_slice(manifest_bytes)?;
         let expected_authority = match authority_key {
@@ -604,6 +661,8 @@ impl Verifier {
             }
             None => None,
         };
+        let (witness_ok, witness_count) =
+            evaluate_witnesses(checkpoint, witnesses, threshold, &mut problems);
         let manifest_ok = problems.is_empty();
         let assessment = if manifest_ok {
             assess_with_tree(&graph, &events, workspace, tree.clone())?
@@ -618,6 +677,8 @@ impl Verifier {
             signature_ok,
             authority_ok,
             checkpoint_ok,
+            witness_ok,
+            witness_count,
             run_id: Some(manifest.run_id.clone()),
             graph_sha256: Some(manifest.graph_sha256),
             events_sha256: Some(manifest.events_sha256),
@@ -662,6 +723,77 @@ fn resolve(root: &Path, path: &Path) -> PathBuf {
     } else {
         root.join(path)
     }
+}
+
+fn read_witness(path: &Path) -> Result<gts_identity::CheckpointWitness, VerifyError> {
+    let bytes = read_regular_file(path, 1024 * 1024)?;
+    serde_json::from_slice(&bytes)
+        .map_err(|error| VerifyError::Invalid(format!("checkpoint witness: {error}")))
+}
+
+fn evaluate_witnesses(
+    checkpoint: Option<&gts_identity::Checkpoint>,
+    witnesses: &[gts_identity::CheckpointWitness],
+    threshold: usize,
+    problems: &mut Vec<String>,
+) -> (Option<bool>, usize) {
+    if witnesses.is_empty() && threshold == 0 {
+        return (None, 0);
+    }
+    let Some(checkpoint) = checkpoint else {
+        problems.push("checkpoint witnesses require a checkpoint".into());
+        return (Some(false), 0);
+    };
+    if threshold == 0 {
+        problems.push("checkpoint witness threshold must be positive".into());
+        return (Some(false), 0);
+    }
+    let expected = match gts_identity::checkpoint_sha256(checkpoint) {
+        Ok(expected) => expected,
+        Err(error) => {
+            problems.push(format!("checkpoint witness hash: {error}"));
+            return (Some(false), 0);
+        }
+    };
+    let mut principals = std::collections::BTreeSet::new();
+    let mut keys = std::collections::BTreeSet::new();
+    let mut count = 0;
+    for (index, witness) in witnesses.iter().enumerate() {
+        if let Err(error) = gts_identity::verify_checkpoint_witness(witness) {
+            problems.push(format!("checkpoint witness {} invalid: {error}", index + 1));
+            continue;
+        }
+        if witness.claim.checkpoint_sha256 != expected {
+            problems.push(format!(
+                "checkpoint witness {} signs another checkpoint",
+                index + 1
+            ));
+            continue;
+        }
+        if !principals.insert(witness.claim.principal.clone()) {
+            problems.push(format!(
+                "checkpoint witness {} repeats principal {}",
+                index + 1,
+                witness.claim.principal
+            ));
+            continue;
+        }
+        if !keys.insert(witness.claim.witness_public_key.clone()) {
+            problems.push(format!(
+                "checkpoint witness {} repeats a public key",
+                index + 1
+            ));
+            continue;
+        }
+        count += 1;
+    }
+    let ok = count >= threshold;
+    if !ok {
+        problems.push(format!(
+            "checkpoint witness quorum failed: {count} valid of {threshold} required"
+        ));
+    }
+    (Some(ok), count)
 }
 
 fn read_checkpoint(path: &Path) -> Result<gts_identity::Checkpoint, VerifyError> {

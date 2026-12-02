@@ -120,3 +120,126 @@ fn checkpoint_anchors_bundle_history_and_tree() {
             .any(|problem| problem.contains("authority key"))
     );
 }
+
+fn write_witness(
+    dir: &std::path::Path,
+    checkpoint: &gts_identity::Checkpoint,
+    principal: &str,
+    name: &str,
+) -> std::path::PathBuf {
+    let keys = gts_identity::generate_keys().unwrap();
+    let key = gts_identity::signing_key_from_pem(&keys.private_pem).unwrap();
+    let witness = gts_identity::sign_checkpoint_witness(
+        &key,
+        gts_identity::CheckpointWitnessClaim {
+            checkpoint_sha256: gts_identity::checkpoint_sha256(checkpoint).unwrap(),
+            principal: principal.into(),
+            witness_public_key: keys.public_pem,
+            issued_at: gts_model::now(),
+        },
+    )
+    .unwrap();
+    let path = dir.join(format!("{name}.witness.json"));
+    fs::write(&path, serde_json::to_vec_pretty(&witness).unwrap()).unwrap();
+    path
+}
+
+#[test]
+fn witness_quorum_requires_unique_valid_signers() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let app = App::open(root);
+    let meta = actor(ActorRole::Meta, "meta-1");
+    app.init("witness", RunKind::Docs, Profile::Standard)
+        .unwrap();
+    app.add_requirement(&meta, "The guide SHALL exist", "P1")
+        .unwrap();
+    let checkpoint = app.checkpoint().unwrap();
+    let checkpoint_path = state.path().join("checkpoint.json");
+    fs::write(
+        &checkpoint_path,
+        serde_json::to_vec_pretty(&checkpoint).unwrap(),
+    )
+    .unwrap();
+    let proof = root.join("proof");
+    app.export_bundle(&proof).unwrap();
+
+    let witness_a = write_witness(state.path(), &checkpoint, "witness-a", "a");
+    let witness_b = write_witness(state.path(), &checkpoint, "witness-b", "b");
+    let report = gts_verify::Verifier::new(root)
+        .verify_with_witnesses(
+            &proof,
+            None,
+            &checkpoint_path,
+            &[witness_a.clone(), witness_b.clone()],
+            2,
+        )
+        .unwrap();
+    assert_eq!(report.witness_ok, Some(true), "{report:?}");
+    assert_eq!(report.witness_count, 2);
+    assert!(report.manifest_ok, "{report:?}");
+
+    let report = gts_verify::Verifier::new(root)
+        .verify_with_witnesses(
+            &proof,
+            None,
+            &checkpoint_path,
+            &[witness_a.clone(), witness_b.clone()],
+            3,
+        )
+        .unwrap();
+    assert_eq!(report.witness_ok, Some(false), "{report:?}");
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|problem| problem.contains("witness quorum"))
+    );
+
+    let duplicate = write_witness(state.path(), &checkpoint, "witness-a", "duplicate");
+    let report = gts_verify::Verifier::new(root)
+        .verify_with_witnesses(
+            &proof,
+            None,
+            &checkpoint_path,
+            &[witness_a.clone(), duplicate.clone()],
+            2,
+        )
+        .unwrap();
+    assert_eq!(report.witness_ok, Some(false), "{report:?}");
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|problem| problem.contains("repeats principal"))
+    );
+
+    let wrong = {
+        let keys = gts_identity::generate_keys().unwrap();
+        let key = gts_identity::signing_key_from_pem(&keys.private_pem).unwrap();
+        let witness = gts_identity::sign_checkpoint_witness(
+            &key,
+            gts_identity::CheckpointWitnessClaim {
+                checkpoint_sha256: "e".repeat(64),
+                principal: "witness-c".into(),
+                witness_public_key: keys.public_pem,
+                issued_at: gts_model::now(),
+            },
+        )
+        .unwrap();
+        let path = state.path().join("wrong.witness.json");
+        fs::write(&path, serde_json::to_vec_pretty(&witness).unwrap()).unwrap();
+        path
+    };
+    let report = gts_verify::Verifier::new(root)
+        .verify_with_witnesses(&proof, None, &checkpoint_path, &[witness_a, wrong], 2)
+        .unwrap();
+    assert_eq!(report.witness_ok, Some(false), "{report:?}");
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|problem| problem.contains("signs another checkpoint"))
+    );
+}

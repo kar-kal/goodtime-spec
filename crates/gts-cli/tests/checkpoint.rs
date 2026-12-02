@@ -73,6 +73,75 @@ fn checkpoint_create_and_verify_bind_the_event_head() {
     assert_eq!(verified["ok"], true);
     assert_eq!(verified["seq"], 1);
 
+    let witness_a_key = state.path().join("witness-a.pk8.pem");
+    let witness_b_key = state.path().join("witness-b.pk8.pem");
+    let witness_a = gts_identity::generate_keys().unwrap();
+    let witness_b = gts_identity::generate_keys().unwrap();
+    fs::write(&witness_a_key, witness_a.private_pem).unwrap();
+    fs::write(&witness_b_key, witness_b.private_pem).unwrap();
+    let witness_a_path = state.path().join("witness-a.json");
+    let witness_b_path = state.path().join("witness-b.json");
+    for (key, principal, output) in [
+        (&witness_a_key, "witness-a", &witness_a_path),
+        (&witness_b_key, "witness-b", &witness_b_path),
+    ] {
+        run(
+            root,
+            &[
+                "--json",
+                "checkpoint",
+                "witness",
+                checkpoint_path.to_str().unwrap(),
+                "--key",
+                key.to_str().unwrap(),
+                "--principal",
+                principal,
+                "--output",
+                output.to_str().unwrap(),
+            ],
+        );
+    }
+    let witnessed = run(
+        root,
+        &[
+            "--json",
+            "checkpoint",
+            "verify",
+            checkpoint_path.to_str().unwrap(),
+            "--witness",
+            witness_a_path.to_str().unwrap(),
+            "--witness",
+            witness_b_path.to_str().unwrap(),
+            "--witness-threshold",
+            "2",
+        ],
+    );
+    assert_eq!(witnessed["witness_ok"], true);
+    assert_eq!(witnessed["witness_count"], 2);
+
+    let output = Command::new(gts())
+        .arg("--root")
+        .arg(root)
+        .args([
+            "checkpoint",
+            "verify",
+            checkpoint_path.to_str().unwrap(),
+            "--witness",
+            witness_a_path.to_str().unwrap(),
+            "--witness",
+            witness_b_path.to_str().unwrap(),
+            "--witness-threshold",
+            "3",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("witness quorum"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
     let mut tampered = checkpoint;
     tampered["claim"]["event_head"] = Value::String("d".repeat(64));
     let tampered_path = state.path().join("tampered.json");

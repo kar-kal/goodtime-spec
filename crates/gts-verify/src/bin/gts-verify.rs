@@ -16,6 +16,10 @@ struct Cli {
     authority_key: Option<PathBuf>,
     #[arg(long)]
     checkpoint: Option<PathBuf>,
+    #[arg(long = "witness")]
+    witnesses: Vec<PathBuf>,
+    #[arg(long = "witness-threshold", default_value_t = 0)]
+    witness_threshold: usize,
     #[arg(long, default_value = ".")]
     root: PathBuf,
     #[arg(long)]
