@@ -71,6 +71,7 @@ tests are the current evidence for the affected claims.
 | A new user can run the full product path | `sh tools/first_run.sh` | PASS |
 | OpenCode install merges the adapter without duplicating it | `updates_the_existing_plugin_without_duplicating_it`; `preserves_existing_config_and_adds_plugin_and_review_agent` | PASS |
 | Adapter and workspace versions match | `test_release_versions` | PASS |
+| The remote install branch is tested | tools/install_smoke.py; Remote install smoke; PowerShell install smoke | PASS |
 | CLI, worker, and evidence modules have focused submodules | `cli/*.rs`, `worker/*.rs`, `evidence/{lib,runner,assess}.rs`; workspace tests | PASS |
 | Arbitrary parser and archive inputs are property-tested | `arbitrary_text_never_panics`; `arbitrary_paths_are_accepted_only_when_all_components_are_normal` | PASS |
 | Long event chains validate within budget | `ten_thousand_events_validate_without_quadratic_blowup` | PASS |

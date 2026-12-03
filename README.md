@@ -36,7 +36,24 @@ curl -fsSL https://github.com/kar-kal/goodtime-spec/releases/latest/download/ins
 
 The installer places `gts`, `gts-verify`, `gts-identity`, and `gts-worker`
 under `~/.local/bin`, installs the skill under `~/.agents/skills/goodtime-spec`,
-and verifies the release checksum (Sigstore when `cosign` is available).
+and verifies the release with SHA-256 and Sigstore. If `cosign` is not already
+installed, the installer provisions a pinned `cosign` build after verifying its
+checksum; the first install therefore downloads one extra binary. It fails
+closed if neither signature nor checksum verification is possible. Set `GTS_ALLOW_CHECKSUM_ONLY=1` only when a Sigstore check is not
+available; this weakens the download guarantee.
+
+Use `PREFIX` and `AGENTS_SKILLS_DIR` to install somewhere else.
+
+### One command (Windows x86_64, PowerShell 5.1+)
+
+```powershell
+irm https://github.com/kar-kal/goodtime-spec/releases/latest/download/install.ps1 | iex
+```
+
+The PowerShell installer downloads the signed release zip, verifies SHA-256 and
+Sigstore, and installs under `%LOCALAPPDATA%\gts`. The bootstrap script itself is
+not Authenticode-signed; the downloaded release artifacts are verified before
+use. Set `GTS_ALLOW_CHECKSUM_ONLY=1` for the checksum-only fallback.
 
 ### From source
 
@@ -108,7 +125,7 @@ exposes `tools.gts.*`; it does not own policy or evidence.
 Prebuilt, Sigstore-signed archives are attached to GitHub Releases:
 
 ```bash
-gh release download v0.1.4
+gh release download v0.1.5
 sha256sum -c SHA256SUMS
 cosign verify-blob --bundle <archive>.sigstore.json \
   --certificate-identity "https://github.com/kar-kal/goodtime-spec/.github/workflows/release.yml@refs/heads/main" \

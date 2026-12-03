@@ -31,6 +31,7 @@ the canonical status index; `docs/architecture.md` is the current synthesis.
 | Distribution | 0112–0113 | manual releases, first-run acceptance, live adapter CI, and zero-config OpenCode install |
 | Robustness | 0114 | Proptest, load checks, and repository security scanning |
 | Maintainability | 0115 | CLI, worker, and evidence module boundaries |
+| Distribution | 0116 | one-command install bootstrap and clean-room acceptance |
 
 ## Superseded decisions
 

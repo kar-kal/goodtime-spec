@@ -1,6 +1,6 @@
 # ADR-0113: OpenCode zero-config install and version/signing policy
 
-- Status: accepted
+- Status: accepted (installer cosign prerequisite superseded by ADR-0116)
 - Date: 2026-12-03
 - Validation: PASS
 
@@ -26,7 +26,8 @@ workspace version, and the release installers were not signed.
    unrelated keys, and write `opencode.jsonc.bak` before replacing the file.
 3. Install the adapter at `~/.agents/skills/goodtime-spec/opencode`; commands
    use the installed adapter by default and fall back to a source checkout.
-4. Require `cosign` for installer archive verification by default;
+4. Require `cosign` for installer archive verification by default; ADR-0116 later
+   auto-provisions a pinned cosign when it is absent;
    `GTS_ALLOW_CHECKSUM_ONLY=1` is the explicit checksum-only fallback.
 5. Sign `install.sh` and `install.ps1` alongside archives, and test that the
    adapter version equals the workspace version.
