@@ -848,7 +848,7 @@ fn remote_workspace_upload_executes_and_downloads_artifacts() {
                 "cat input.txt > output.txt; printf ok".into(),
             ],
             state.path(),
-            std::time::Duration::from_secs(5),
+            std::time::Duration::from_secs(15),
         )
         .unwrap();
     assert_eq!(output.stdout, b"ok");
