@@ -69,8 +69,8 @@ The v0.1.4 installer was tested only through the local archive branch:
 | V-1 | Remote shell install works without ambient cosign | tools/install_smoke.py | checksum-only local release; binaries and skill installed | PASS |
 | V-2 | A bad checksum fails closed | tools/install_smoke.py | checksum mismatch and no binary installed | PASS |
 | V-3 | Release workflow tests remote install | workflow review | Remote install smoke step | PASS |
-| V-4 | PowerShell local and iex install paths work | Windows release job | PowerShell install smoke step | PASS |
-| V-5 | Published one-liner works on a clean macOS shell | manual clean-PATH test | curl latest install.sh with no cosign on PATH | PASS |
+| V-4 | PowerShell local and iex install paths work | Windows release job | PowerShell install smoke step in run 47086049990 | PASS |
+| V-5 | Published one-liner works on a clean macOS shell | manual clean-PATH test | v0.1.6 latest install with no cosign on PATH: provisioned cosign, Sigstore Verified OK, `gts 0.1.6` | PASS |
 
 ## Revisit triggers
 
