@@ -1,12 +1,12 @@
 import { realpath } from "node:fs/promises"
 import type { Context } from "@opencode/plugin/promise/plugin"
 import type { ToolContext, ToolEditor } from "@opencode/plugin/promise/tool"
-import { OpenCodeHost, type HostOptions } from "./host.js"
+import { OpenCodeHost } from "./host.js"
 import { BrokerRuntime, type ActorIdentity } from "./runtime.js"
 
 type Schema = Record<string, unknown>
 interface ToolSpec { name: string; description: string; properties: Record<string, Schema>; required?: string[]; command?: string }
-export interface RuntimeOptions { binary: string; workspace: string; metaAgent: string; agents: HostOptions["agents"]; allowEvidence: boolean }
+export interface RuntimeOptions { binary: string; workspace: string; allowEvidence: boolean }
 interface Entry { runtime: BrokerRuntime; host: OpenCodeHost }
 
 const string = { type: "string" } as const
@@ -79,7 +79,6 @@ export class RuntimePool {
     })
     const host = new OpenCodeHost(this.ctx, runtime, {
       workspace: this.options.workspace,
-      agents: this.options.agents,
       allowEvidence: this.options.allowEvidence,
     })
     return { runtime, host }
@@ -93,7 +92,6 @@ async function caller(ctx: Context, pool: RuntimePool, options: RuntimeOptions, 
   const parentID = (session as { parentID?: string }).parentID
   const entry = await pool.entry()
   if (typeof parentID !== "string" || parentID.length === 0) {
-    if (context.agent !== options.metaAgent) throw new Error("gts tools require meta agent " + options.metaAgent)
     const directory = (session as { location?: { directory?: unknown } }).location?.directory
     const canonical = typeof directory === "string" ? await realpath(directory).catch(() => "") : ""
     if (canonical !== options.workspace) throw new Error("meta session is outside the configured workspace")

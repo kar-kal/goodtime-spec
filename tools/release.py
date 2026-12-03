@@ -373,9 +373,9 @@ def main() -> int:
                 payload[f"share/goodtime-spec/{path.relative_to(skill_root).as_posix()}"] = asset_text(path)
         adapter_root = ROOT / "adapters" / "opencode"
         for name in ("package.json", "README.md"):
-            payload[f"share/goodtime-spec/opencode/{name}"] = asset_text(adapter_root / name)
+            payload[f"share/goodtime-spec-opencode/{name}"] = asset_text(adapter_root / name)
         for path in sorted((adapter_root / "src").glob("*.ts")):
-            payload[f"share/goodtime-spec/opencode/src/{path.name}"] = asset_text(path)
+            payload[f"share/goodtime-spec-opencode/src/{path.name}"] = asset_text(path)
         payload["install.sh"] = asset_text(ROOT / "install.sh")
         payload["install.ps1"] = asset_text(ROOT / "install.ps1")
         executables.add("install.sh")

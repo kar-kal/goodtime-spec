@@ -9,6 +9,7 @@ pub struct InstallOptions {
     pub adapter: Option<PathBuf>,
     pub binary: Option<PathBuf>,
     pub workspace: PathBuf,
+    pub global: bool,
     pub dry_run: bool,
 }
 
@@ -19,23 +20,31 @@ pub struct InstallReport {
     pub binary: PathBuf,
     pub backup: Option<PathBuf>,
     pub created_plugin: bool,
-    pub created_review_agent: bool,
 }
 
 pub fn install(options: &InstallOptions) -> Result<InstallReport, String> {
-    let workspace = options
-        .workspace
-        .canonicalize()
-        .map_err(|error| format!("workspace: {error}"))?;
+    let workspace = if options.global {
+        None
+    } else {
+        Some(
+            options
+                .workspace
+                .canonicalize()
+                .map_err(|error| format!("workspace: {error}"))?,
+        )
+    };
     let config = match &options.config {
         Some(path) => path.clone(),
-        None => discover_config(&workspace),
+        None => match &workspace {
+            Some(workspace) => discover_config(workspace),
+            None => discover_global_config()?,
+        },
     };
     let adapter = match &options.adapter {
         Some(path) => path
             .canonicalize()
             .map_err(|error| format!("adapter: {error}"))?,
-        None => discover_adapter(&workspace)?,
+        None => discover_adapter(workspace.as_deref())?,
     };
     if !adapter.join("package.json").is_file() || !adapter.join("src/index.ts").is_file() {
         return Err(format!(
@@ -67,8 +76,7 @@ pub fn install(options: &InstallOptions) -> Result<InstallReport, String> {
         return Err(format!("{}: root must be an object", config.display()));
     }
 
-    let created_plugin = upsert_plugin(&mut root, &adapter, &binary, &workspace);
-    let created_review_agent = ensure_review_agent(&mut root);
+    let created_plugin = upsert_plugin(&mut root, &adapter, &binary, workspace.as_deref());
 
     let rendered = serde_json::to_string_pretty(&root)
         .map_err(|error| format!("config serialize: {error}"))?;
@@ -95,7 +103,6 @@ pub fn install(options: &InstallOptions) -> Result<InstallReport, String> {
         binary,
         backup,
         created_plugin,
-        created_review_agent,
     })
 }
 
@@ -109,7 +116,32 @@ fn discover_config(workspace: &Path) -> PathBuf {
     workspace.join("opencode.jsonc")
 }
 
-fn discover_adapter(workspace: &Path) -> Result<PathBuf, String> {
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+fn config_home() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|home| home.join(".config")))
+}
+
+fn discover_global_config() -> Result<PathBuf, String> {
+    let directory = config_home()
+        .ok_or_else(|| "cannot determine the OpenCode config directory".to_string())?
+        .join("opencode");
+    for name in ["opencode.jsonc", "opencode.json"] {
+        let path = directory.join(name);
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
+    Ok(directory.join("opencode.json"))
+}
+
+fn discover_adapter(workspace: Option<&Path>) -> Result<PathBuf, String> {
     if let Ok(value) = std::env::var("GTS_OPENCODE_ADAPTER") {
         let path = PathBuf::from(value);
         if path.is_dir() {
@@ -118,24 +150,37 @@ fn discover_adapter(workspace: &Path) -> Result<PathBuf, String> {
                 .map_err(|error| format!("GTS_OPENCODE_ADAPTER: {error}"));
         }
     }
-    if let Some(home) = std::env::var_os("HOME") {
-        let path = PathBuf::from(home).join(".agents/skills/goodtime-spec/opencode");
+    let mut candidates = Vec::new();
+    if let Some(home) = home_dir() {
+        candidates.push(home.join(".local/share/goodtime-spec/opencode"));
+        candidates.push(home.join(".agents/skills/goodtime-spec/opencode"));
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        candidates.push(
+            PathBuf::from(local)
+                .join("gts")
+                .join("share/goodtime-spec/opencode"),
+        );
+    }
+    if let Some(workspace) = workspace {
+        candidates.push(workspace.join("adapters/opencode"));
+    }
+    for path in candidates {
         if path.is_dir() {
             return path
                 .canonicalize()
-                .map_err(|error| format!("installed adapter: {error}"));
+                .map_err(|error| format!("installed adapter {}: {error}", path.display()));
         }
-    }
-    let path = workspace.join("adapters/opencode");
-    if path.is_dir() {
-        return path
-            .canonicalize()
-            .map_err(|error| format!("workspace adapter: {error}"));
     }
     Err("OpenCode adapter not found; install the release or pass --adapter <path>".into())
 }
 
-fn upsert_plugin(root: &mut Value, adapter: &Path, binary: &Path, workspace: &Path) -> bool {
+fn upsert_plugin(
+    root: &mut Value,
+    adapter: &Path,
+    binary: &Path,
+    workspace: Option<&Path>,
+) -> bool {
     let object = root.as_object_mut().expect("root object checked");
     let plugins = object
         .entry("plugins")
@@ -165,54 +210,31 @@ fn upsert_plugin(root: &mut Value, adapter: &Path, binary: &Path, workspace: &Pa
             .or_insert_with(|| Value::Object(Map::new()));
         if let Some(options) = options.as_object_mut() {
             options.insert("binary".into(), Value::String(binary.display().to_string()));
-            options.insert(
-                "workspace".into(),
-                Value::String(workspace.display().to_string()),
-            );
-            let agents = options.entry("agents").or_insert_with(|| json!({}));
-            if let Some(agents) = agents.as_object_mut() {
-                agents
-                    .entry("meta")
-                    .or_insert_with(|| Value::String("build".into()));
-                agents
-                    .entry("object")
-                    .or_insert_with(|| Value::String("build".into()));
-                agents
-                    .entry("review")
-                    .or_insert_with(|| Value::String("review".into()));
+            if let Some(workspace) = workspace {
+                options.insert(
+                    "workspace".into(),
+                    Value::String(workspace.display().to_string()),
+                );
+            } else {
+                options.remove("workspace");
             }
         }
         false
     } else {
+        let mut options = Map::new();
+        options.insert("binary".into(), Value::String(binary.display().to_string()));
+        if let Some(workspace) = workspace {
+            options.insert(
+                "workspace".into(),
+                Value::String(workspace.display().to_string()),
+            );
+        }
         plugins.push(json!({
             "package": adapter_text,
-            "options": {
-                "binary": binary.display().to_string(),
-                "workspace": workspace.display().to_string(),
-                "agents": { "meta": "build", "object": "build", "review": "review" }
-            }
+            "options": Value::Object(options),
         }));
         true
     }
-}
-
-fn ensure_review_agent(root: &mut Value) -> bool {
-    let object = root.as_object_mut().expect("root object checked");
-    let agents = object.entry("agents").or_insert_with(|| json!({}));
-    let Some(agents) = agents.as_object_mut() else {
-        return false;
-    };
-    if agents.contains_key("review") {
-        return false;
-    }
-    agents.insert(
-        "review".into(),
-        json!({
-            "description": "Review the produced artifact without changing it",
-            "mode": "subagent"
-        }),
-    );
-    true
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -242,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn preserves_existing_config_and_adds_plugin_and_review_agent() {
+    fn preserves_existing_agents_and_adds_only_the_plugin() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let adapter = adapter(root);
@@ -259,18 +281,23 @@ mod tests {
             adapter: Some(adapter),
             binary: Some(binary),
             workspace: root.to_path_buf(),
+            global: false,
             dry_run: false,
         })
         .unwrap();
         assert!(report.created_plugin);
-        assert!(report.created_review_agent);
         assert!(report.backup.is_some());
         let value: Value =
             serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
         assert_eq!(value["model"], "mock/script");
         assert_eq!(value["agents"]["build"]["mode"], "primary");
-        assert_eq!(value["agents"]["review"]["mode"], "subagent");
+        assert!(value["agents"].get("review").is_none());
         assert_eq!(value["plugins"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            value["plugins"][0]["options"]["workspace"],
+            root.canonicalize().unwrap().to_str().unwrap()
+        );
+        assert!(value["plugins"][0]["options"].get("agents").is_none());
     }
 
     #[test]
@@ -291,6 +318,7 @@ mod tests {
             adapter: Some(adapter),
             binary: Some(binary),
             workspace: root.to_path_buf(),
+            global: false,
             dry_run: false,
         })
         .unwrap();
@@ -299,6 +327,32 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
         assert_eq!(value["plugins"].as_array().unwrap().len(), 1);
         assert_eq!(value["plugins"][0]["options"]["allowEvidence"], true);
-        assert_eq!(value["plugins"][0]["options"]["agents"]["review"], "review");
+        assert!(value["plugins"][0]["options"].get("agents").is_none());
+    }
+
+    #[test]
+    fn global_install_omits_the_workspace_and_does_not_create_agents() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let adapter = adapter(root);
+        let binary = root.join("gts");
+        std::fs::write(&binary, "").unwrap();
+        let config = root.join("opencode.json");
+        std::fs::write(&config, "{}").unwrap();
+        let report = install(&InstallOptions {
+            config: Some(config.clone()),
+            adapter: Some(adapter),
+            binary: Some(binary),
+            workspace: root.to_path_buf(),
+            global: true,
+            dry_run: false,
+        })
+        .unwrap();
+        assert!(report.created_plugin);
+        let value: Value =
+            serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+        assert!(value.get("agents").is_none());
+        assert_eq!(value["plugins"].as_array().unwrap().len(), 1);
+        assert!(value["plugins"][0]["options"].get("workspace").is_none());
     }
 }

@@ -9,7 +9,7 @@ import { OpenCodeHost, childMetadata } from "../src/host.js"
 import type { ActorIdentity, BrokerRuntime } from "../src/runtime.js"
 
 const meta: ActorIdentity = { role: "meta", session: "meta-1" }
-const options = { workspace: "/workspace", agents: { object: "build", review: "review" }, allowEvidence: false }
+const options = { workspace: "/workspace", allowEvidence: false }
 
 function fakeContext(session: unknown, messages: unknown[] = []): Context {
   return {
@@ -44,7 +44,7 @@ test("review attestation verifies registered child binding, token, node, verdict
     const workspace = await realpath(root)
     const alias = join(root, "workspace-alias")
     await symlink(root, alias, "dir")
-    const session = { id: "review-1", parentID: "meta-1", agent: "review", location: { directory: alias }, metadata: { gts: { protocol: 1, role: "review", workspace, node: "N-001", runId: "001-demo", round: 1, attestation: "attestation-token" } } }
+    const session = { id: "review-1", parentID: "meta-1", location: { directory: alias }, metadata: { gts: { protocol: 1, role: "review", workspace, node: "N-001", runId: "001-demo", round: 1, attestation: "attestation-token" } } }
     const runtime = {
       invoke: async () => ({ run: "001-demo" }),
       spawn: async () => ({ node: "N-001", round: 1 }),
@@ -60,7 +60,8 @@ test("review attestation verifies registered child binding, token, node, verdict
       }
     }
     ctx.session.create = async (input) => {
-      const value = input as { metadata?: { gts?: unknown } }
+      const value = input as { agent?: unknown; metadata?: { gts?: unknown } }
+      assert.equal(value.agent, undefined)
       assert.equal(value.metadata, undefined)
       return { id: "review-1" }
     }
@@ -87,7 +88,7 @@ test("review attestation verifies registered child binding, token, node, verdict
 test("cancel interrupts the platform child and cancels its broker binding", async () => {
   const root = await mkdtemp(join(tmpdir(), "gts-opencode-"))
   try {
-    const session = { id: "object-1", parentID: "meta-1", agent: "build", location: { directory: root }, metadata: { gts: undefined as unknown } }
+    const session = { id: "object-1", parentID: "meta-1", location: { directory: root }, metadata: { gts: undefined as unknown } }
     let interrupted = ""
     let cancelled: unknown[] = []
     let cancelCalls = 0

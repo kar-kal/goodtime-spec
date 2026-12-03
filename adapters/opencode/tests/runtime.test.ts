@@ -83,8 +83,6 @@ test("adapter runtime negotiates worktree allocation with the real broker", brok
     const pool = new RuntimePool({} as Context, {
       binary,
       workspace: root,
-      metaAgent: "build",
-      agents: { object: "build", review: "review" },
       allowEvidence: false,
     })
     try {
@@ -121,7 +119,7 @@ test("OpenCode host approval uses one exact operator identity with the real brok
         synthetic: async () => {},
       },
     } as unknown as Context
-    const host = new OpenCodeHost(ctx, runtime, { workspace: root, agents: { object: "build", review: "review" }, allowEvidence: false })
+    const host = new OpenCodeHost(ctx, runtime, { workspace: root, allowEvidence: false })
     const challenge = await host.requestApproval(meta, "G-001", "challenge-1")
     await assert.rejects(() => host.approve(meta, "G-001", challenge.token, "approve-1"), /later explicit user message/)
     messages.push({ type: "user", text: "approve " + challenge.token, time: { created: Date.now() + 10 } })

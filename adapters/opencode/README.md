@@ -13,9 +13,12 @@ retain authorization, idempotency, workflow, and evidence policy.
 ## Configuration
 
 The release installer places this adapter at
-`~/.agents/skills/goodtime-spec/opencode`. Source checkouts can point at
-`/absolute/path/to/goodtime-spec/adapters/opencode` instead. Define the review
-agent explicitly; OpenCode does not provide a built-in `review` agent.
+`$PREFIX/share/goodtime-spec/opencode` (default
+`~/.local/share/goodtime-spec/opencode`) and registers the global plugin. Source
+checkouts can point at `/absolute/path/to/goodtime-spec/adapters/opencode`
+instead. No custom OpenCode agent is required: review workers run in child
+sessions with the default agent, and the adapter applies role metadata and
+per-session permissions.
 
 ```jsonc
 {
@@ -26,17 +29,10 @@ agent explicitly; OpenCode does not provide a built-in `review` agent.
       "options": {
         "binary": "/absolute/path/to/goodtime-spec/target/debug/gts",
         "workspace": "/absolute/path/to/project",
-        "agents": { "meta": "build", "object": "build", "review": "review" },
         "allowEvidence": false
       }
     }
-  ],
-  "agents": {
-    "review": {
-      "description": "Review produced artifacts without changing them",
-      "mode": "subagent"
-    }
-  }
+  ]
 }
 ```
 

@@ -20,13 +20,14 @@ TARGET = "aarch64-apple-darwin" if sys.platform == "darwin" else "x86_64-unknown
 def build_package(root: Path) -> Path:
     package = root / "package"
     (package / "bin").mkdir(parents=True)
-    (package / "share/goodtime-spec/opencode").mkdir(parents=True)
+    (package / "share/goodtime-spec").mkdir(parents=True)
+    (package / "share/goodtime-spec-opencode").mkdir(parents=True)
     for name in ("gts", "gts-verify", "gts-identity", "gts-worker"):
         binary = package / "bin" / name
         binary.write_text(f'#!/bin/sh\necho "{name} {VERSION}"\n')
         binary.chmod(0o755)
     (package / "share/goodtime-spec/SKILL.md").write_text("skill\n")
-    (package / "share/goodtime-spec/opencode/package.json").write_text("{}\n")
+    (package / "share/goodtime-spec-opencode/package.json").write_text("{}\n")
     shutil.copy(ROOT / "install.sh", package / "install.sh")
 
     asset_name = f"goodtime-spec-{VERSION}-{TARGET}.tar.gz"
@@ -52,6 +53,7 @@ def run_installer(package: Path, root: Path, *, checksum_only: bool = True) -> s
             "AGENTS_SKILLS_DIR": str(root / "skill"),
             # Keep the test self-contained: no network and no ambient cosign.
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "GTS_NO_OPENCODE": "1",
         }
     )
     if checksum_only:
@@ -84,8 +86,11 @@ def main() -> int:
                 raise SystemExit(f"install smoke: missing {name}")
         if not (skill / "SKILL.md").is_file():
             raise SystemExit("install smoke: missing skill")
-        if not (skill / "opencode" / "package.json").is_file():
+        adapter = prefix / "share" / "goodtime-spec" / "opencode"
+        if not (adapter / "package.json").is_file():
             raise SystemExit("install smoke: missing adapter")
+        if (skill / "opencode").exists():
+            raise SystemExit("install smoke: adapter leaked into the skill directory")
 
         sums = package / "SHA256SUMS"
         sums.write_text(f"{'0' * 64}  goodtime-spec-{VERSION}-{TARGET}.tar.gz\n")

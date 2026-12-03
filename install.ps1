@@ -1,6 +1,7 @@
 param(
     [string]$Prefix = $env:GTS_PREFIX,
-    [string]$SkillDir = $env:GTS_SKILL_DIR
+    [string]$SkillDir = $env:GTS_SKILL_DIR,
+    [string]$AdapterDir = $env:GTS_OPENCODE_ADAPTER_DIR
 )
 
 $ErrorActionPreference = "Stop"
@@ -10,6 +11,7 @@ $Repo = $env:GTS_REPO
 if (-not $Repo) { $Repo = "kar-kal/goodtime-spec" }
 if (-not $Prefix) { $Prefix = Join-Path $env:LOCALAPPDATA "gts" }
 if (-not $SkillDir) { $SkillDir = Join-Path $env:USERPROFILE ".agents\skills\goodtime-spec" }
+if (-not $AdapterDir) { $AdapterDir = Join-Path $Prefix "share\goodtime-spec\opencode" }
 
 $Identity = "https://github.com/$Repo/.github/workflows/release.yml@refs/heads/main"
 $Issuer = "https://token.actions.githubusercontent.com"
@@ -42,11 +44,23 @@ function Install-Local {
         Remove-Item $SkillDir -Recurse -Force
     }
     Copy-Item (Join-Path (Join-Path $Root "share") "goodtime-spec") $SkillDir -Recurse -Force
-    & (Join-Path $BinDir "gts.exe") --version
+    $AdapterParent = Split-Path -Parent $AdapterDir
+    New-Item -ItemType Directory -Force -Path $AdapterParent | Out-Null
+    if (Test-Path $AdapterDir) {
+        Remove-Item $AdapterDir -Recurse -Force
+    }
+    Copy-Item (Join-Path (Join-Path $Root "share") "goodtime-spec-opencode") $AdapterDir -Recurse -Force
+    $Gts = Join-Path $BinDir "gts.exe"
+    & $Gts --version
     if ($LASTEXITCODE -ne 0) { throw "gts.exe --version failed" }
+    if ($env:GTS_NO_OPENCODE -ne "1") {
+        & $Gts opencode install --global --adapter $AdapterDir --binary $Gts | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "could not register the OpenCode plugin" }
+        Write-Host "registered OpenCode plugin in the global config"
+    }
     Write-Host "installed gts binaries to $BinDir"
     Write-Host "installed skill to $SkillDir"
-    Write-Host "installed OpenCode adapter to $(Join-Path $SkillDir 'opencode')"
+    Write-Host "installed OpenCode adapter to $AdapterDir"
     Write-Host "add to PATH: $BinDir"
 }
 

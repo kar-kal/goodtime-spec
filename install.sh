@@ -5,6 +5,7 @@ set -eu
 REPO="${GTS_REPO:-kar-kal/goodtime-spec}"
 PREFIX="${PREFIX:-$HOME/.local}"
 SKILL_DIR="${AGENTS_SKILLS_DIR:-$HOME/.agents/skills/goodtime-spec}"
+ADAPTER_DIR="${GTS_OPENCODE_ADAPTER_DIR:-$PREFIX/share/goodtime-spec/opencode}"
 IDENTITY="https://github.com/${REPO}/.github/workflows/release.yml@refs/heads/main"
 ISSUER="https://token.actions.githubusercontent.com"
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -28,11 +29,13 @@ sha256_file() {
 
 install_local() {
   BIN_DIR="$PREFIX/bin"
-  mkdir -p "$BIN_DIR" "$(dirname "$SKILL_DIR")"
+  mkdir -p "$BIN_DIR" "$(dirname "$SKILL_DIR")" "$(dirname "$ADAPTER_DIR")"
   cp "$SCRIPT_DIR/bin/"* "$BIN_DIR/"
   chmod 755 "$BIN_DIR"/gts* 2>/dev/null || true
   rm -rf "$SKILL_DIR"
   cp -R "$SCRIPT_DIR/share/goodtime-spec" "$SKILL_DIR"
+  rm -rf "$ADAPTER_DIR"
+  cp -R "$SCRIPT_DIR/share/goodtime-spec-opencode" "$ADAPTER_DIR"
 
   case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*) EXE=.exe ;;
@@ -41,7 +44,14 @@ install_local() {
   "$BIN_DIR/gts$EXE" --version
   echo "installed gts binaries to $BIN_DIR"
   echo "installed skill to $SKILL_DIR"
-  echo "installed OpenCode adapter to $SKILL_DIR/opencode"
+  echo "installed OpenCode adapter to $ADAPTER_DIR"
+  if [ "${GTS_NO_OPENCODE:-0}" != "1" ]; then
+    if ! "$BIN_DIR/gts$EXE" opencode install --global --adapter "$ADAPTER_DIR" --binary "$BIN_DIR/gts$EXE" >/dev/null; then
+      echo "could not register the OpenCode plugin; run: gts opencode install --global --adapter \"$ADAPTER_DIR\"" >&2
+      exit 1
+    fi
+    echo "registered OpenCode plugin in the global config"
+  fi
   case ":$PATH:" in
     *":$BIN_DIR:"*) ;;
     *) echo "add to PATH: export PATH=\"$BIN_DIR:\$PATH\"" ;;

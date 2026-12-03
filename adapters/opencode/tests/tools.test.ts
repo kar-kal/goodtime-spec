@@ -8,8 +8,6 @@ import { RuntimePool, registerTools, type RuntimeOptions } from "../src/tools.js
 const options: RuntimeOptions = {
   binary: "unused",
   workspace: "/workspace",
-  metaAgent: "build",
-  agents: { object: "build", review: "review" },
   allowEvidence: false,
 }
 

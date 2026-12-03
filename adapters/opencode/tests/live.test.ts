@@ -167,9 +167,6 @@ test("real OpenCode process executes the thin adapter with a local mock provider
           models: { script: { name: "Script" } },
         },
       },
-      agents: {
-        review: { description: "Review the produced artifact without changing it", mode: "subagent" },
-      },
       permissions: [
         { action: "subagent", resource: "*", effect: "allow" },
         { action: "edit", resource: "*", effect: "allow" },

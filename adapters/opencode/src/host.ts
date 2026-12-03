@@ -25,12 +25,10 @@ export interface WorkerBinding {
   session: string
   metadata: ChildMetadata
   parent: string
-  agent: string
 }
 
 export interface HostOptions {
   workspace: string
-  agents: { object: string; review: string }
   allowEvidence: boolean
 }
 
@@ -45,7 +43,6 @@ interface PendingApproval {
 interface SessionLike {
   id?: unknown
   parentID?: unknown
-  agent?: unknown
   location?: { directory?: unknown }
   metadata?: { gts?: unknown }
 }
@@ -98,13 +95,10 @@ export class OpenCodeHost {
     if (!["object", "review"].includes(role)) throw new Error("worker role must be object or review")
     if (task.trim().length === 0 || node.trim().length === 0) throw new Error("task and node must be non-empty")
     const status = await this.runtime.invoke(actor, "status", {}) as { run: string }
-    const agent = this.options.agents[role]
-    await this.ctx.permission.assert({ sessionID: actor.session, action: "subagent", resources: [agent] })
     const reviews = join(this.options.workspace, "reviews")
     const session = await this.ctx.session.create({
       title: "goodtime-spec " + role,
       parentID: actor.session,
-      agent,
       location: { directory: this.options.workspace },
       permissions: [
         { action: "external_directory", resource: "*", effect: "deny" },
@@ -133,7 +127,7 @@ export class OpenCodeHost {
         attestation: role === "review" ? randomUUID() : null,
       }
       await this.ctx.session.update({ sessionID: session.id, metadata: { gts: metadata as unknown as JsonObject } })
-      binding = { session: session.id, metadata, parent: actor.session, agent }
+      binding = { session: session.id, metadata, parent: actor.session }
       this.workers.set(session.id, binding)
       const prompt = task + (metadata.attestation ? "\n\nReview attestation: " + metadata.attestation + "\nInclude this token, the node id, and the verdict in the review report." : "")
       prompted = true
@@ -158,8 +152,8 @@ export class OpenCodeHost {
     }
     const directory = value.location?.directory
     const canonical = typeof directory === "string" ? await realpath(directory).catch(() => "") : ""
-    if (value.parentID !== binding.parent || value.agent !== binding.agent || canonical !== this.options.workspace) {
-      throw new Error("worker session parent, agent, or workspace changed")
+    if (value.parentID !== binding.parent || canonical !== this.options.workspace) {
+      throw new Error("worker session parent or workspace changed")
     }
     return binding
   }

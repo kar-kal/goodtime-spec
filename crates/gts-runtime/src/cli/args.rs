@@ -285,6 +285,8 @@ pub(crate) enum OpencodeCommand {
         #[arg(long)]
         binary: Option<PathBuf>,
         #[arg(long)]
+        global: bool,
+        #[arg(long)]
         dry_run: bool,
     },
 }

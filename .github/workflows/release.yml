@@ -48,8 +48,14 @@ jobs:
           "$worker" --help >/dev/null
           test -f "$RUNNER_TEMP/gts-skill/SKILL.md"
           test -f "$RUNNER_TEMP/gts-skill/references/commands.md"
-          test -f "$RUNNER_TEMP/gts-skill/opencode/src/index.ts"
-          test -f "$RUNNER_TEMP/gts-skill/opencode/package.json"
+          test ! -e "$RUNNER_TEMP/gts-skill/opencode"
+          adapter="$RUNNER_TEMP/gts-prefix/share/goodtime-spec/opencode"
+          test -f "$adapter/src/index.ts"
+          test -f "$adapter/package.json"
+          config="$HOME/.config/opencode/opencode.json"
+          [ -f "$config" ] || config="$HOME/.config/opencode/opencode.jsonc"
+          test -f "$config"
+          grep -q 'goodtime-spec-opencode' "$config"
       - name: Remote install smoke
         if: runner.os != 'Windows'
         shell: bash
@@ -68,12 +74,14 @@ jobs:
             test -x "$RUNNER_TEMP/gts-remote-prefix/bin/$name"
           done
           test -f "$RUNNER_TEMP/gts-remote-skill/SKILL.md"
-          test -f "$RUNNER_TEMP/gts-remote-skill/opencode/package.json"
+          test ! -e "$RUNNER_TEMP/gts-remote-skill/opencode"
+          test -f "$RUNNER_TEMP/gts-remote-prefix/share/goodtime-spec/opencode/package.json"
       - name: PowerShell install smoke
         if: runner.os == 'Windows'
         shell: powershell
         run: |
           $ErrorActionPreference = "Stop"
+          $env:HOME = $env:USERPROFILE
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches.Groups[1].Value
           $package = Get-ChildItem dist/release -Recurse -Filter gts.exe |
             Where-Object { Test-Path (Join-Path $_.Directory "..\install.ps1") } |
@@ -85,6 +93,12 @@ jobs:
           $skill = Join-Path $env:RUNNER_TEMP "gts-ps-skill"
           & $installer.FullName -Prefix $prefix -SkillDir $skill
           & (Join-Path (Join-Path $prefix "bin") "gts.exe") --version
+          $adapter = Join-Path $prefix "share\goodtime-spec\opencode"
+          if (-not (Test-Path (Join-Path $adapter "src\index.ts"))) { throw "adapter not installed separately" }
+          if (Test-Path (Join-Path $skill "opencode")) { throw "adapter leaked into skill" }
+          $config = Join-Path $env:USERPROFILE ".config\opencode\opencode.json"
+          if (-not (Test-Path $config)) { throw "OpenCode config not written" }
+          if (-not (Select-String -Path $config -Pattern "goodtime-spec-opencode" -Quiet)) { throw "plugin not registered" }
 
           $port = 8765
           $server = Start-Process -FilePath python -ArgumentList @("-m", "http.server", "$port", "--bind", "127.0.0.1", "--directory", $installer.Directory.FullName) -PassThru -WindowStyle Hidden
@@ -100,6 +114,8 @@ jobs:
             Invoke-Expression (Get-Content $remote -Raw)
             & (Join-Path (Join-Path $env:GTS_PREFIX "bin") "gts.exe") --version
             if (-not (Test-Path (Join-Path $env:GTS_SKILL_DIR "SKILL.md"))) { throw "skill not installed" }
+            if (-not (Test-Path (Join-Path (Join-Path $env:GTS_PREFIX "share\goodtime-spec\opencode") "src\index.ts"))) { throw "remote adapter not installed" }
+            if (-not (Select-String -Path $config -Pattern "goodtime-spec-opencode" -Quiet)) { throw "plugin not registered after iex" }
           } finally {
             Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
           }

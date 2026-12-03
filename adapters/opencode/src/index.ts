@@ -12,18 +12,12 @@ export default {
     const options = ctx.options as {
       binary?: string
       workspace?: string
-      agents?: { meta?: string; object?: string; review?: string }
       allowEvidence?: boolean
     }
     const workspace = await realpath(resolve(options.workspace ?? ctx.location.directory))
     const handle = await registerTools(ctx, {
       binary: options.binary ?? "gts",
       workspace,
-      metaAgent: options.agents?.meta ?? "build",
-      agents: {
-        object: options.agents?.object ?? "build",
-        review: options.agents?.review ?? "review",
-      },
       allowEvidence: options.allowEvidence === true,
     })
     return handle.close

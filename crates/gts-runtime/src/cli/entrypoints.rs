@@ -13,6 +13,7 @@ pub(crate) fn dispatch_opencode(
             config,
             adapter,
             binary,
+            global,
             dry_run,
         } => {
             let report = crate::opencode::install(&crate::opencode::InstallOptions {
@@ -20,6 +21,7 @@ pub(crate) fn dispatch_opencode(
                 adapter: adapter.clone(),
                 binary: binary.clone(),
                 workspace: root.to_path_buf(),
+                global: *global,
                 dry_run: *dry_run,
             })
             .map_err(|message| CliError { code: 1, message })?;
@@ -33,7 +35,6 @@ pub(crate) fn dispatch_opencode(
                     "binary": report.binary.display().to_string(),
                     "backup": report.backup.map(|path| path.display().to_string()),
                     "created_plugin": report.created_plugin,
-                    "created_review_agent": report.created_review_agent,
                 }),
             )?;
         }
