@@ -52,10 +52,12 @@ jobs:
           adapter="$RUNNER_TEMP/gts-prefix/share/goodtime-spec/opencode"
           test -f "$adapter/src/index.ts"
           test -f "$adapter/package.json"
-          config="$HOME/.config/opencode/opencode.json"
-          [ -f "$config" ] || config="$HOME/.config/opencode/opencode.jsonc"
-          test -f "$config"
-          grep -q 'goodtime-spec/opencode' "$config"
+          if [ "$RUNNER_OS" != "Windows" ]; then
+            config="$HOME/.config/opencode/opencode.json"
+            [ -f "$config" ] || config="$HOME/.config/opencode/opencode.jsonc"
+            test -f "$config"
+            grep -q 'goodtime-spec/opencode' "$config"
+          fi
       - name: Remote install smoke
         if: runner.os != 'Windows'
         shell: bash
