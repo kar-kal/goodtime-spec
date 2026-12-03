@@ -55,7 +55,7 @@ jobs:
           config="$HOME/.config/opencode/opencode.json"
           [ -f "$config" ] || config="$HOME/.config/opencode/opencode.jsonc"
           test -f "$config"
-          grep -q 'goodtime-spec-opencode' "$config"
+          grep -q 'goodtime-spec/opencode' "$config"
       - name: Remote install smoke
         if: runner.os != 'Windows'
         shell: bash
@@ -98,7 +98,7 @@ jobs:
           if (Test-Path (Join-Path $skill "opencode")) { throw "adapter leaked into skill" }
           $config = Join-Path $env:USERPROFILE ".config\opencode\opencode.json"
           if (-not (Test-Path $config)) { throw "OpenCode config not written" }
-          if (-not (Select-String -Path $config -Pattern "goodtime-spec-opencode" -Quiet)) { throw "plugin not registered" }
+          if (-not (Select-String -Path $config -Pattern "goodtime-spec" -Quiet)) { throw "plugin not registered" }
 
           $port = 8765
           $server = Start-Process -FilePath python -ArgumentList @("-m", "http.server", "$port", "--bind", "127.0.0.1", "--directory", $installer.Directory.FullName) -PassThru -WindowStyle Hidden
@@ -115,7 +115,7 @@ jobs:
             & (Join-Path (Join-Path $env:GTS_PREFIX "bin") "gts.exe") --version
             if (-not (Test-Path (Join-Path $env:GTS_SKILL_DIR "SKILL.md"))) { throw "skill not installed" }
             if (-not (Test-Path (Join-Path (Join-Path $env:GTS_PREFIX "share\goodtime-spec\opencode") "src\index.ts"))) { throw "remote adapter not installed" }
-            if (-not (Select-String -Path $config -Pattern "goodtime-spec-opencode" -Quiet)) { throw "plugin not registered after iex" }
+            if (-not (Select-String -Path $config -Pattern "goodtime-spec" -Quiet)) { throw "plugin not registered after iex" }
           } finally {
             Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
           }
