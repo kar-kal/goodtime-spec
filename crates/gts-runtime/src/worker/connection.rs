@@ -30,8 +30,7 @@ impl WorkerConnection {
         if let Some(token) = auth_token {
             process.env("GTS_WORKER_TOKEN", token);
         }
-        let mut child = process
-            .spawn()
+        let mut child = spawn_worker(&mut process)
             .map_err(|error| EvidenceError::Runner(format!("worker spawn: {error}")))?;
         let stdin = child
             .stdin
@@ -96,6 +95,27 @@ impl WorkerConnection {
                 Err(EvidenceError::Runner("worker disconnected".into()))
             }
         }
+    }
+}
+
+fn spawn_worker(process: &mut Command) -> io::Result<Child> {
+    #[cfg(unix)]
+    {
+        let mut attempt = 0;
+        loop {
+            match process.spawn() {
+                Ok(child) => return Ok(child),
+                Err(error) if error.raw_os_error() == Some(libc::ETXTBSY) && attempt < 10 => {
+                    attempt += 1;
+                    std::thread::sleep(Duration::from_millis(20 * attempt));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        process.spawn()
     }
 }
 
