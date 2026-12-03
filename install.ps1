@@ -4,6 +4,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $Repo = $env:GTS_REPO
 if (-not $Repo) { $Repo = "kar-kal/goodtime-spec" }
