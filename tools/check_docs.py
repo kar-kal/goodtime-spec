@@ -13,17 +13,19 @@ DOCS = ROOT / 'docs'
 INDEX = DOCS / 'README.md'
 MAX_README_LINES = 200
 REQUIRED = (
-    'architecture.md',
-    'usage.md',
-    'evidence.md',
-    'lifecycle.md',
-    'proof.md',
-    'host-protocol.md',
-    'OPERATIONS.md',
-    'THREAT_MODEL.md',
-    'ROADMAP.md',
-    'DECISION_REGISTER.md',
-    'DECISION_AUDIT.md',
+    'concepts/architecture.md',
+    'concepts/evidence.md',
+    'concepts/lifecycle.md',
+    'concepts/nexus.md',
+    'concepts/proof.md',
+    'concepts/host-protocol.md',
+    'guides/usage.md',
+    'guides/operations.md',
+    'security/threat-model.md',
+    'security/trust-anchors.md',
+    'roadmap.md',
+    'decisions/policy.md',
+    'decisions/register.md',
 )
 
 
@@ -60,11 +62,12 @@ def main() -> int:
             errors.append(f'docs/{name} is missing')
 
     index = INDEX.read_text(encoding='utf-8')
-    for path in sorted(DOCS.glob('*.md')):
-        if path.name == 'README.md':
+    for path in sorted(DOCS.rglob('*.md')):
+        relative = path.relative_to(DOCS).as_posix()
+        if relative == 'README.md' or relative.startswith('adr/'):
             continue
-        if f'({path.name})' not in index:
-            errors.append(f'docs/README.md does not list {path.name}')
+        if f'({relative})' not in index:
+            errors.append(f'docs/README.md does not list {relative}')
 
     for path in markdown_files():
         text = path.read_text(encoding='utf-8')

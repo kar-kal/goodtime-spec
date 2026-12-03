@@ -44,13 +44,14 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(text.count("actions/upload-artifact"), 1)
 
         steps = parse_steps(text)
-        self.assertEqual(len(steps), 13)
+        self.assertEqual(len(steps), 14)
         actions = [step.get("uses") for step in steps if step.get("uses")]
         self.assertEqual(
             actions,
             [
                 "actions/checkout@v4",
                 "dtolnay/rust-toolchain@stable",
+                "Swatinem/rust-cache@v2",
                 "actions/setup-python@v5",
                 "actions/setup-node@v4",
                 "sigstore/cosign-installer@v3",

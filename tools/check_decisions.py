@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ADR_DIR = ROOT / "docs" / "adr"
-REGISTER = ROOT / "docs" / "DECISION_REGISTER.md"
+REGISTER = ROOT / "docs" / "decisions" / "register.md"
 REQUIRED_META = ("Status", "Date", "Validation")
 REQUIRED_HEADINGS = (
     "## Context",
@@ -92,8 +92,11 @@ def register_entries() -> dict[str, str]:
     if not REGISTER.exists():
         return entries
     for row in table_rows(REGISTER.read_text(encoding="utf-8")):
-        if len(row) >= 4 and re.fullmatch(r"ADR-\d{4}", row[0]):
-            entries[row[0]] = row[3]
+        if len(row) < 4:
+            continue
+        match = re.search(r"ADR-\d{4}", row[0])
+        if match:
+            entries[match.group(0)] = row[-1]
     return entries
 
 
