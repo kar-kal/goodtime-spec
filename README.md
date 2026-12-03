@@ -3,9 +3,12 @@
 A native, event-sourced runtime for verifiable agent work.
 
 `goodtime-spec` combines workflow orchestration and software assurance in one
-Rust binary. A run is declared in Nexus; workflow facts and evidence observations
-are appended to a hash-chained event log. Delivery is derived from the current
-workspace tree, independent review, and the run's assurance profile.
+Rust workspace. The `gts` runtime owns all run-state changes; `gts-verify`,
+`gts-identity`, and `gts-worker` are small companion binaries for offline
+verification, signing, and remote execution. A run is declared in Nexus;
+workflow facts and evidence observations are appended to a hash-chained event
+log. Delivery is derived from the current workspace tree, independent review,
+and the run's assurance profile.
 
 ## Status
 

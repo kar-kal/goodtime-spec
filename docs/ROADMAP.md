@@ -4,7 +4,7 @@ The roadmap is a sequence of falsifiable gates, not a feature wish list.
 
 ## Gate 0 — Native foundation (passed)
 
-- Rust workspace and single binary.
+- Rust workspace and a single core runtime binary.
 - Nexus declarations and hash-chained facts.
 - Atomic store, recovery and optimistic concurrency.
 - Code + Docs vertical slice.
