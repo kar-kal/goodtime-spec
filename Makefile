@@ -1,4 +1,4 @@
-.PHONY: fmt fmt-check test clippy check release
+.PHONY: fmt fmt-check test clippy check release release-binary
 
 fmt:
 	cargo fmt --all
@@ -16,4 +16,7 @@ check:
 	./tools/verify.sh
 
 release:
+	python3 tools/release.py --output dist/release --full
+
+release-binary:
 	python3 tools/release.py --output dist/release
