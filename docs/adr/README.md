@@ -29,6 +29,7 @@ the canonical status index; `docs/architecture.md` is the current synthesis.
 | Transport and storage (removed) | 0108–0109 | TLS/mTLS control channel and remote artifact physical GC; superseded by 0111 |
 | Architecture | 0110–0111 | core/extension boundary and removal of the remote extension |
 | Distribution | 0112–0113 | manual releases, first-run acceptance, live adapter CI, and zero-config OpenCode install |
+| Robustness | 0114 | Proptest, load checks, and repository security scanning |
 
 ## Superseded decisions
 

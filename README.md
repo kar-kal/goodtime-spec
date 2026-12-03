@@ -105,7 +105,7 @@ exposes `tools.gts.*`; it does not own policy or evidence.
 Prebuilt, Sigstore-signed archives are attached to GitHub Releases:
 
 ```bash
-gh release download v0.1.3
+gh release download v0.1.4
 sha256sum -c SHA256SUMS
 cosign verify-blob --bundle <archive>.sigstore.json \
   --certificate-identity "https://github.com/kar-kal/goodtime-spec/.github/workflows/release.yml@refs/heads/main" \
