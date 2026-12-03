@@ -7,6 +7,7 @@ else
   PYTHON=python
 fi
 "$PYTHON" tools/check_decisions.py
+"$PYTHON" tools/check_docs.py
 
 if ! command -v npm >/dev/null 2>&1; then
   echo "npm is required to verify the OpenCode adapter" >&2
