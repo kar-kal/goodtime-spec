@@ -160,8 +160,8 @@ No command stores a second copy of a derived status.
 
 ## Current module layout
 
-The former monolithic `cli.rs`, `worker.rs`, and `evidence/lib.rs` are split by
-concern while preserving their public paths:
+Large runtime and application modules are split by concern while preserving
+their public paths.
 
 ```text
 gts-runtime/src/cli/
@@ -183,6 +183,27 @@ gts-evidence/src/
   lib.rs           tree anchors and public exports
   runner.rs        command execution, timeouts, process tracking
   assess.rs        test and semantic assessment
+
+gts-broker/src/
+  lib.rs           broker state and request entry
+  session.rs       session, wait, cancel, notify
+  approval.rs      approvals and capabilities
+  app.rs           app.invoke routing and authorization
+  args.rs          argument helpers
+  tests.rs         broker contract tests
+
+gts-identity/src/
+  lib.rs           schemas, errors, and helpers
+  checkpoint.rs    checkpoints and witnesses
+  review.rs        keys and review attestations
+  rotation.rs      authority rotation
+  worker.rs        worker grants and receipts
+  lease.rs         work leases and use proofs
+
+gts-kernel/src/
+  lib.rs           App type, errors, and shared helpers
+  app.rs           App use cases
+  tests.rs         kernel unit tests
 ```
 
 ## Boundaries
