@@ -17,7 +17,11 @@ review, gates, and the run's assurance profile.
 
 The runtime also exposes a framed stdio plugin host. `gts-broker` composes that
 host over `gts-kernel`; the OpenCode adapter and the agent skill are clients of
-the same CLI and plugin protocol.
+the same CLI and plugin protocol. The adapter is installed separately from the
+skill at `$PREFIX/share/goodtime-spec/opencode`, and the installer registers it
+in the global OpenCode config. It creates child sessions without a custom agent;
+role metadata, session permissions, broker actors, and attestations carry the
+review boundary.
 
 ## Layers
 
