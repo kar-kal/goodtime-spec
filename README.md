@@ -119,20 +119,8 @@ gts-verify dist/proof --root .
 
 ## Documentation
 
-| Document | Contents |
-|---|---|
-| [`docs/architecture.md`](docs/architecture.md) | layers, crates, transaction boundary, truth model |
-| [`docs/usage.md`](docs/usage.md) | policy, timeouts, evidence scope, state layout, diagnostics |
-| [`docs/evidence.md`](docs/evidence.md) | observations, freshness, semantic evidence, review |
-| [`docs/lifecycle.md`](docs/lifecycle.md) | capabilities, sessions, escalation, cycle renewal |
-| [`docs/host-protocol.md`](docs/host-protocol.md) | plugin host framing, capabilities, hooks |
-| [`docs/proof.md`](docs/proof.md) | artifacts, Merkle trees, bundles, signatures |
-| [`docs/OPERATIONS.md`](docs/OPERATIONS.md) | build, workers, backup, release process |
-| [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | assets, threats, residual risks |
-| [`docs/adr/`](docs/adr/) | decision records and validation evidence |
-| [`docs/ROADMAP.md`](docs/ROADMAP.md) | stage gates |
-
-Full command reference:
+Start at [`docs/README.md`](docs/README.md) for the document map and source of
+truth. Full CLI reference:
 [`skills/goodtime-spec/references/commands.md`](skills/goodtime-spec/references/commands.md).
 
 ## Development
