@@ -42,7 +42,7 @@ The v0.1.4 installer was tested only through the local archive branch:
    install, and the documented PowerShell Invoke-Expression remote path.
 5. Release artifacts include root install.sh and install.ps1 plus Sigstore
    bundles, so releases/latest/download/install.* resolves.
-6. Version 0.1.5 carries this installer change.
+6. Version 0.1.6 carries this installer change.
 
 ## Assumptions
 
