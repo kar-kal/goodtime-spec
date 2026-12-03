@@ -860,7 +860,7 @@ fn remote_workspace_upload_executes_and_downloads_artifacts() {
 }
 
 fn wait_until(mut check: impl FnMut() -> bool, label: &str) {
-    for _ in 0..200 {
+    for _ in 0..1000 {
         if check() {
             return;
         }

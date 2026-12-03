@@ -19,6 +19,7 @@ docs_checks() {
   "$PYTHON" tools/check_decisions.py
   "$PYTHON" tools/gen_decisions.py --check
   "$PYTHON" tools/check_docs.py
+  "$PYTHON" tools/check_adapter_tools.py
 }
 
 docs_checks
