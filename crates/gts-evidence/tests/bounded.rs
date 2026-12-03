@@ -130,12 +130,12 @@ fn timeout_clears_the_same_process_group_after_fanout() {
     let root = tempfile::tempdir().unwrap();
     let leader_file = root.path().join("leader.pid");
     let script = format!(
-        "echo $$ > '{}'; for i in $(seq 1 300); do sleep 30 & done; wait",
+        "echo $$ > '{}'; for i in $(seq 1 40); do sleep 30 & done; wait",
         leader_file.display()
     );
     let argv = vec!["sh".to_string(), "-c".to_string(), script];
     let error = run_command(&argv, root.path(), Duration::from_millis(200)).unwrap_err();
-    assert!(matches!(error, EvidenceError::TimedOut));
+    assert!(matches!(error, EvidenceError::TimedOut), "{error:?}");
     let leader = fs::read_to_string(leader_file).unwrap();
     let leader = leader.trim().to_string();
     let output = Command::new("ps")

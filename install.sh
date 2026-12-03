@@ -15,7 +15,7 @@ COSIGN_VERSION="${GTS_COSIGN_VERSION:-3.1.6}"
 COSIGN_BASE_URL="${GTS_COSIGN_BASE_URL:-https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}}"
 
 fetch() {
-  curl -fsSL --http1.1 --retry 3 --retry-delay 1 -o "$1" "$2"
+  curl -fsSL --http1.1 --retry 5 --retry-all-errors --retry-delay 2 -o "$1" "$2"
 }
 
 sha256_file() {
@@ -67,7 +67,7 @@ esac
 if [ -n "${GTS_VERSION:-}" ]; then
   TAG="$GTS_VERSION"
 else
-  TAG=$(curl -fsSL --http1.1 --retry 3 --retry-delay 1 "https://api.github.com/repos/$REPO/releases/latest" |
+  TAG=$(curl -fsSL --http1.1 --retry 5 --retry-all-errors --retry-delay 2 "https://api.github.com/repos/$REPO/releases/latest" |
     sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
 fi
 [ -n "$TAG" ] || {
