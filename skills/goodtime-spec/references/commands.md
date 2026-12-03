@@ -7,7 +7,7 @@ All mutating commands require `--actor <meta|object|review|operator> --actor-ses
 ## Install and independent verification
 
 - `install.sh` installs `gts`, `gts-verify`, `gts-identity`, `gts-worker`, the skill, and the OpenCode adapter.
-- `gts opencode install [--config <PATH>] [--adapter <PATH>] [--binary <PATH>] [--dry-run]` merges the plugin and review agent into `opencode.jsonc` and writes a `.bak` backup.
+- `gts opencode install [--global] [--config <PATH>] [--adapter <PATH>] [--binary <PATH>] [--dry-run]` merges only the plugin into the OpenCode config and writes a `.bak` backup. `--global` omits `workspace` so the adapter follows each session directory; no OpenCode agent is created.
 - `gts-verify <bundle-dir|archive> --root <workspace> [--checkpoint <json>] [--witness <json> ...] [--witness-threshold <n>]`
 - `gts-identity keygen --private <pk8.pem> --public <spki.pem>`
 - `gts-identity sign-review --key <pk8.pem> --claim <claim.json> --out <review.json>`

@@ -32,6 +32,7 @@ the canonical status index; `docs/architecture.md` is the current synthesis.
 | Robustness | 0114 | Proptest, load checks, and repository security scanning |
 | Maintainability | 0115 | CLI, worker, and evidence module boundaries |
 | Distribution | 0116 | one-command install bootstrap and clean-room acceptance |
+| Integration | 0117 | native child sessions and automatic plugin registration |
 
 ## Superseded decisions
 
