@@ -75,8 +75,12 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches.Groups[1].Value
-          $installer = Get-ChildItem dist/release -Recurse -Filter install.ps1 | Select-Object -First 1
-          if (-not $installer) { throw "install.ps1 not found" }
+          $package = Get-ChildItem dist/release -Recurse -Filter gts.exe |
+            Where-Object { Test-Path (Join-Path $_.Directory "..\install.ps1") } |
+            Select-Object -First 1 |
+            ForEach-Object { Split-Path -Parent (Split-Path -Parent $_.FullName) }
+          if (-not $package) { throw "release package not found" }
+          $installer = Get-Item (Join-Path $package "install.ps1")
           $prefix = Join-Path $env:RUNNER_TEMP "gts-ps-prefix"
           $skill = Join-Path $env:RUNNER_TEMP "gts-ps-skill"
           & $installer.FullName -Prefix $prefix -SkillDir $skill
