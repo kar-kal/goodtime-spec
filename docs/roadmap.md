@@ -228,7 +228,7 @@ integration are optional follow-ups rather than required gate items.
   matrix, `tools/reproducible.sh` with a repeatable release hash, and
   `deny.toml` plus `tools/dependency_audit.sh`.)
 - Write the threat model, operations guide, and ADR consolidation.
-  (Implemented: `docs/THREAT_MODEL.md`, `docs/OPERATIONS.md`, and
+  (Implemented: `docs/security/threat-model.md`, `docs/guides/operations.md`, and
   `docs/adr/README.md`.)
 - Keep release packaging manual-upload-only and evidence-backed.
   (Implemented: workflow test forbids publish/push/deploy; a real-binary
