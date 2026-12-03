@@ -30,6 +30,7 @@ the canonical status index; `docs/architecture.md` is the current synthesis.
 | Architecture | 0110–0111 | core/extension boundary and removal of the remote extension |
 | Distribution | 0112–0113 | manual releases, first-run acceptance, live adapter CI, and zero-config OpenCode install |
 | Robustness | 0114 | Proptest, load checks, and repository security scanning |
+| Maintainability | 0115 | CLI, worker, and evidence module boundaries |
 
 ## Superseded decisions
 
