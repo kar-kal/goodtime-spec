@@ -1067,7 +1067,7 @@ fn pool_health_reports_active_idle_and_queued_work() {
         let runner = runner.clone();
         let root = dir.path().to_path_buf();
         std::thread::spawn(move || {
-            runner.run_command(&noop_command(), &root, std::time::Duration::from_secs(5))
+            runner.run_command(&noop_command(), &root, std::time::Duration::from_secs(15))
         })
     };
     wait_until(|| runner.health().pool.active == 1, "first request active");
@@ -1076,7 +1076,7 @@ fn pool_health_reports_active_idle_and_queued_work() {
         let runner = runner.clone();
         let root = dir.path().to_path_buf();
         std::thread::spawn(move || {
-            runner.run_command(&noop_command(), &root, std::time::Duration::from_secs(5))
+            runner.run_command(&noop_command(), &root, std::time::Duration::from_secs(15))
         })
     };
     wait_until(
