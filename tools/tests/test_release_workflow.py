@@ -44,7 +44,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(text.count("actions/upload-artifact"), 1)
 
         steps = parse_steps(text)
-        self.assertEqual(len(steps), 11)
+        self.assertEqual(len(steps), 13)
         actions = [step.get("uses") for step in steps if step.get("uses")]
         self.assertEqual(
             actions,
@@ -63,6 +63,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 "Verify",
                 "Build release candidate",
                 "Install smoke",
+                "Remote install smoke",
+                "PowerShell install smoke",
                 "Install cosign",
                 "Sign release artifacts keyless",
                 "Verify keyless signatures",
@@ -87,6 +89,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(upload.get("uses"), "actions/upload-artifact@v4")
         self.assertEqual(upload.get("path"), "dist/release/**/*")
         self.assertEqual(upload.get("if-no-files-found"), "error")
+        remote = by_name["Remote install smoke"]
+        powershell = by_name["PowerShell install smoke"]
+        self.assertEqual(remote.get("shell"), "bash")
+        self.assertEqual(powershell.get("shell"), "powershell")
+        self.assertIn("GTS_BASE_URL", text)
+        self.assertIn("gts-remote-prefix", text)
+        self.assertIn("Invoke-Expression", text)
 
         normalized = re.sub(r"\s+", " ", text.lower())
         for forbidden in (

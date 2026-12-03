@@ -50,6 +50,55 @@ jobs:
           test -f "$RUNNER_TEMP/gts-skill/references/commands.md"
           test -f "$RUNNER_TEMP/gts-skill/opencode/src/index.ts"
           test -f "$RUNNER_TEMP/gts-skill/opencode/package.json"
+      - name: Remote install smoke
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          package=$(find dist/release -mindepth 2 -maxdepth 2 -type d | head -1)
+          base=$(python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).resolve().as_uri())' "$package")
+          remote=$(mktemp -d)
+          cp install.sh "$remote/install.sh"
+          GTS_VERSION="v$version" GTS_BASE_URL="$base" GTS_ALLOW_CHECKSUM_ONLY=1 \
+            PREFIX="$RUNNER_TEMP/gts-remote-prefix" \
+            AGENTS_SKILLS_DIR="$RUNNER_TEMP/gts-remote-skill" \
+            sh "$remote/install.sh"
+          for name in gts gts-verify gts-identity gts-worker; do
+            test -x "$RUNNER_TEMP/gts-remote-prefix/bin/$name"
+          done
+          test -f "$RUNNER_TEMP/gts-remote-skill/SKILL.md"
+          test -f "$RUNNER_TEMP/gts-remote-skill/opencode/package.json"
+      - name: PowerShell install smoke
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          $installer = Get-ChildItem dist/release -Recurse -Filter install.ps1 | Select-Object -First 1
+          if (-not $installer) { throw "install.ps1 not found" }
+          $prefix = Join-Path $env:RUNNER_TEMP "gts-ps-prefix"
+          $skill = Join-Path $env:RUNNER_TEMP "gts-ps-skill"
+          & $installer.FullName -Prefix $prefix -SkillDir $skill
+          & (Join-Path (Join-Path $prefix "bin") "gts.exe") --version
+
+          $port = 8765
+          $server = Start-Process -FilePath python -ArgumentList @("-m", "http.server", "$port", "--bind", "127.0.0.1", "--directory", $installer.Directory.FullName) -PassThru -WindowStyle Hidden
+          try {
+            Start-Sleep -Seconds 2
+            $remote = Join-Path $env:RUNNER_TEMP "gts-remote-install.ps1"
+            Copy-Item $installer.FullName $remote
+            $env:GTS_VERSION = "v$version"
+            $env:GTS_BASE_URL = "http://127.0.0.1:$port"
+            $env:GTS_ALLOW_CHECKSUM_ONLY = "1"
+            $env:GTS_PREFIX = Join-Path $env:RUNNER_TEMP "gts-iex-prefix"
+            $env:GTS_SKILL_DIR = Join-Path $env:RUNNER_TEMP "gts-iex-skill"
+            Invoke-Expression (Get-Content $remote -Raw)
+            & (Join-Path (Join-Path $env:GTS_PREFIX "bin") "gts.exe") --version
+            if (-not (Test-Path (Join-Path $env:GTS_SKILL_DIR "SKILL.md"))) { throw "skill not installed" }
+          } finally {
+            Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+          }
       - name: Install cosign
         uses: sigstore/cosign-installer@v3
       - name: Sign release artifacts keyless

@@ -9,6 +9,23 @@ IDENTITY="https://github.com/${REPO}/.github/workflows/release.yml@refs/heads/ma
 ISSUER="https://token.actions.githubusercontent.com"
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
+# Pinned cosign bootstrap. The installer needs cosign to verify the release
+# archive; these checksums bind the verifier itself to a known build.
+COSIGN_VERSION="${GTS_COSIGN_VERSION:-3.1.6}"
+COSIGN_BASE_URL="${GTS_COSIGN_BASE_URL:-https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}}"
+
+fetch() {
+  curl -fsSL --http1.1 --retry 3 --retry-delay 1 -o "$1" "$2"
+}
+
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{ print $1 }'
+  else
+    shasum -a 256 "$1" | awk '{ print $1 }'
+  fi
+}
+
 install_local() {
   BIN_DIR="$PREFIX/bin"
   mkdir -p "$BIN_DIR" "$(dirname "$SKILL_DIR")"
@@ -31,7 +48,8 @@ install_local() {
   esac
 }
 
-if [ -f "$SCRIPT_DIR/bin/gts" ] || [ -f "$SCRIPT_DIR/bin/gts.exe" ]; then
+if [ -f "$SCRIPT_DIR/install.sh" ] &&
+   { [ -f "$SCRIPT_DIR/bin/gts" ] || [ -f "$SCRIPT_DIR/bin/gts.exe" ]; }; then
   install_local
   exit 0
 fi
@@ -49,7 +67,7 @@ esac
 if [ -n "${GTS_VERSION:-}" ]; then
   TAG="$GTS_VERSION"
 else
-  TAG=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" |
+  TAG=$(curl -fsSL --http1.1 --retry 3 --retry-delay 1 "https://api.github.com/repos/$REPO/releases/latest" |
     sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
 fi
 [ -n "$TAG" ] || {
@@ -58,40 +76,63 @@ fi
 }
 VERSION=${TAG#v}
 ASSET="goodtime-spec-${VERSION}-${TARGET}.tar.gz"
-BASE="https://github.com/${REPO}/releases/download/${TAG}"
+BASE="${GTS_BASE_URL:-https://github.com/$REPO/releases/download/$TAG}"
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/gts-install.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
-curl -fsSL -o "$TMP/$ASSET" "$BASE/$ASSET"
-curl -fsSL -o "$TMP/SHA256SUMS" "$BASE/SHA256SUMS"
+fetch "$TMP/$ASSET" "$BASE/$ASSET"
+fetch "$TMP/SHA256SUMS" "$BASE/SHA256SUMS"
 EXPECTED=$(awk -v name="$ASSET" '$2 == name { print $1 }' "$TMP/SHA256SUMS")
 [ -n "$EXPECTED" ] || {
   echo "release checksum missing for $ASSET" >&2
   exit 1
 }
-if command -v sha256sum >/dev/null 2>&1; then
-  ACTUAL=$(sha256sum "$TMP/$ASSET" | awk '{ print $1 }')
-else
-  ACTUAL=$(shasum -a 256 "$TMP/$ASSET" | awk '{ print $1 }')
-fi
+ACTUAL=$(sha256_file "$TMP/$ASSET")
 [ "$EXPECTED" = "$ACTUAL" ] || {
   echo "checksum mismatch for $ASSET" >&2
   exit 1
 }
 
-if command -v cosign >/dev/null 2>&1; then
-  curl -fsSL -o "$TMP/$ASSET.sigstore.json" "$BASE/$ASSET.sigstore.json"
-  cosign verify-blob \
+COSIGN_BIN=""
+if [ "${GTS_ALLOW_CHECKSUM_ONLY:-0}" = "1" ]; then
+  echo "warning: Sigstore disabled; verified SHA-256 only" >&2
+elif command -v cosign >/dev/null 2>&1; then
+  COSIGN_BIN=cosign
+else
+  case "$(uname -s)/$(uname -m)" in
+    Darwin/arm64)
+      COSIGN_ASSET=cosign-darwin-arm64
+      COSIGN_SHA256=0ce6045c42e9f21427b3a8b70d54b130ca35cdd88a38358cc303fc6fec7366ba
+      ;;
+    Linux/x86_64|Linux/amd64)
+      COSIGN_ASSET=cosign-linux-amd64
+      COSIGN_SHA256=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+      ;;
+    *)
+      echo "cosign is required for signature verification" >&2
+      echo "install cosign or set GTS_ALLOW_CHECKSUM_ONLY=1" >&2
+      exit 1
+      ;;
+  esac
+  echo "cosign: provisioning ${COSIGN_VERSION}"
+  fetch "$TMP/$COSIGN_ASSET" "$COSIGN_BASE_URL/$COSIGN_ASSET"
+  COSIGN_ACTUAL=$(sha256_file "$TMP/$COSIGN_ASSET")
+  [ "$COSIGN_ACTUAL" = "$COSIGN_SHA256" ] || {
+    echo "cosign checksum mismatch" >&2
+    exit 1
+  }
+  chmod 755 "$TMP/$COSIGN_ASSET"
+  COSIGN_BIN="$TMP/$COSIGN_ASSET"
+fi
+
+if [ -n "$COSIGN_BIN" ]; then
+  fetch "$TMP/$ASSET.sigstore.json" "$BASE/$ASSET.sigstore.json"
+  "$COSIGN_BIN" verify-blob \
     --bundle "$TMP/$ASSET.sigstore.json" \
     --certificate-identity "$IDENTITY" \
     --certificate-oidc-issuer "$ISSUER" \
     "$TMP/$ASSET" >/dev/null
   echo "sigstore: verified"
-elif [ "${GTS_ALLOW_CHECKSUM_ONLY:-0}" = "1" ]; then
-  echo "warning: cosign not found; verified SHA-256 only" >&2
-else
-  echo "cosign is required for signature verification; install cosign or set GTS_ALLOW_CHECKSUM_ONLY=1" >&2
-  exit 1
 fi
 
 tar xzf "$TMP/$ASSET" -C "$TMP"

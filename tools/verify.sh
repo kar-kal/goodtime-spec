@@ -22,6 +22,7 @@ export GTS_BINARY
 "$PYTHON" tools/check_skill.py
 "$PYTHON" -m unittest discover -s tools/tests -p 'test_skill*.py'
 sh tools/first_run.sh
+"$PYTHON" tools/install_smoke.py
 npm --prefix adapters/opencode ci
 npm --prefix adapters/opencode run typecheck
 npm --prefix adapters/opencode test
