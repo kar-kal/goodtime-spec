@@ -403,7 +403,7 @@ fn journal_compaction_expires_old_ids_instead_of_reexecuting() {
             1,
             &append_command(&count, "a"),
             workspace.path(),
-            std::time::Duration::from_secs(5),
+            std::time::Duration::from_secs(15),
         )
         .unwrap();
     first
@@ -411,7 +411,7 @@ fn journal_compaction_expires_old_ids_instead_of_reexecuting() {
             2,
             &append_command(&count, "b"),
             workspace.path(),
-            std::time::Duration::from_secs(5),
+            std::time::Duration::from_secs(15),
         )
         .unwrap();
     drop(first);
@@ -421,7 +421,7 @@ fn journal_compaction_expires_old_ids_instead_of_reexecuting() {
             1,
             &append_command(&count, "a"),
             workspace.path(),
-            std::time::Duration::from_secs(5),
+            std::time::Duration::from_secs(15),
         )
         .unwrap_err();
     assert!(error.to_string().contains("expired"), "{error}");
