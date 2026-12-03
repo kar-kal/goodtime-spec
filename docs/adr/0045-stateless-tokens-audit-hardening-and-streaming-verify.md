@@ -6,8 +6,8 @@
 
 ## Context
 
-After Gate 6–8 and `ADR-0044`, four local architectural gaps remained in
-`DECISION_AUDIT.md`:
+After Gate 6–8 and `ADR-0044`, four local architectural gaps remained in the
+audit backlog at the time:
 1. `adapters/opencode` did not yet expose `worktree_sync` and `worktree_reconcile.strategy`.
 2. `gts-capability` relied solely on local `.goodtime/grants.json` without a stateless token path for remote/multi-host workers.
 3. Policy changes did not emit fact events, broad `--reinclude` patterns and crash-left `gc-*` trash lacked automated warnings/cleanup, and Ed25519 key revocation had no local revocation registry.

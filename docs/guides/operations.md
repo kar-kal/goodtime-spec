@@ -2,7 +2,7 @@
 
 - Status: current
 - Date: 2026-12-02
-- Related: `docs/architecture.md`, `docs/threat-model.md`, `docs/ROADMAP.md`
+- Related: `concepts/architecture.md`, `security/threat-model.md`, `roadmap.md`
 
 ## Prerequisites
 

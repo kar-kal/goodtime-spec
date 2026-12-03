@@ -2,7 +2,7 @@
 
 This guide covers runtime policy, test bounds, evidence scope, state layout, and
 diagnostics. For the full command surface, see
-[`skills/goodtime-spec/references/commands.md`](../skills/goodtime-spec/references/commands.md).
+[`skills/goodtime-spec/references/commands.md`](../../skills/goodtime-spec/references/commands.md).
 
 ## Execution policy
 
@@ -97,5 +97,5 @@ gts effect execute EFF-001 --digest <SHA256> --gate G-001 \
   --actor operator --actor-session operator-1
 ```
 
-See [`architecture.md`](architecture.md) for the evidence and execution model,
-and [`proof.md`](proof.md) for bundles and offline verification.
+See [`architecture.md`](../concepts/architecture.md) for the evidence and execution model,
+and [`proof.md`](../concepts/proof.md) for bundles and offline verification.

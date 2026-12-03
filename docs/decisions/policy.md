@@ -44,5 +44,5 @@ A failed gate blocks the dependent stage. Schedule pressure is not evidence.
 
 ## Decision register
 
-`docs/DECISION_REGISTER.md` is the index. ADRs own the reasoning; the register
+`register.md` is the index. ADRs own the reasoning; the register
 owns only status and evidence pointers.

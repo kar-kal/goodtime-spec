@@ -126,13 +126,14 @@ truth. Full CLI reference:
 ## Development
 
 ```bash
-./tools/verify.sh
+./tools/verify.sh          # full gate
+./tools/verify.sh --docs   # docs and decision contracts only
+./tools/verify.sh --quick  # Rust fmt, Clippy, and tests only
 npm --prefix adapters/opencode run test:live
 ```
 
-`verify.sh` runs formatting, Clippy, Rust tests, release tests, install smoke,
-and adapter tests. The live test starts a private OpenCode process with a local
-mock provider.
+The full gate also runs release tests, install smoke, and adapter tests. The
+live test starts a private OpenCode process with a local mock provider.
 
 ## Release
 
@@ -142,7 +143,7 @@ make release
 
 Builds four binaries, the skill, the OpenCode adapter, both installers, SBOM,
 manifest, and checksums. The GitHub release workflow is manual and signed with
-Sigstore; see [`docs/OPERATIONS.md`](docs/OPERATIONS.md).
+Sigstore; see [`docs/guides/operations.md`](docs/guides/operations.md).
 
 Reproducibility currently covers the `gts` binary via `tools/reproducible.sh`,
 not the full archive.

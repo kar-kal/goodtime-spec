@@ -2,7 +2,7 @@
 
 - Status: current
 - Date: 2026-12-02
-- Related: `docs/architecture.md`, `docs/operations.md`, ADR-0096
+- Related: `../concepts/architecture.md`, `../guides/operations.md`, ADR-0096
 
 ## Scope and method
 

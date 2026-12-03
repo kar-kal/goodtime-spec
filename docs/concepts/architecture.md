@@ -195,6 +195,6 @@ gts-evidence/src/
 - Remote execution is optional. The local CLI and embedded ports remain
   first-class without a broker or worker pool.
 
-See `THREAT_MODEL.md` for assets, threats, and residual risks,
-`OPERATIONS.md` for runbooks and release acceptance, and `DECISION_REGISTER.md`
+See `../security/threat-model.md` for assets, threats, and residual risks,
+`../guides/operations.md` for runbooks and release acceptance, and `../decisions/register.md`
 for the decision history.
