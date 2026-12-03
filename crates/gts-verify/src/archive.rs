@@ -589,6 +589,7 @@ impl Write for ZeroOnly {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     #[test]
     fn hashing_reader_verifies_streamed_bytes() {
@@ -678,5 +679,18 @@ mod tests {
         assert!(validate_relative_path(Path::new("state/run.nexus")).is_ok());
         assert!(validate_relative_path(Path::new("../escape")).is_err());
         assert!(validate_relative_path(Path::new("/absolute")).is_err());
+    }
+
+    proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(256))]
+        #[test]
+        fn arbitrary_paths_are_accepted_only_when_all_components_are_normal(
+            value in "([A-Za-z0-9_.-]{0,12}/?){0,6}"
+        ) {
+            let path = Path::new(&value);
+            let safe = !value.is_empty()
+                && path.components().all(|component| matches!(component, std::path::Component::Normal(_)));
+            prop_assert_eq!(validate_relative_path(path).is_ok(), safe);
+        }
     }
 }

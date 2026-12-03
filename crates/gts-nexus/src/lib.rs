@@ -606,3 +606,16 @@ delivery final_artifacts=grouping.py global_acceptance="all scenarios pass" non_
         assert!(error.to_string().contains("unknown declaration"));
     }
 }
+
+#[cfg(test)]
+mod fuzz_tests {
+    use super::parse;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn arbitrary_text_never_panics(value in ".{0,400}") {
+            let _ = parse(&value);
+        }
+    }
+}

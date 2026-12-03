@@ -36,6 +36,7 @@ thiserror.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 gts-kernel = { path = "../gts-kernel" }
 gts-workflow = { path = "../gts-workflow" }
 tempfile.workspace = true
