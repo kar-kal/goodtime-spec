@@ -4,7 +4,7 @@ use gts_model::{
     ActorIdentity, ActorRole, DEFAULT_EFFECT_TIMEOUT_SECS, DEFAULT_TEST_TIMEOUT_SECS,
     DeliveryDefinition, Event, Profile, RunKind, RunnerKind, SemanticDisposition, Verdict,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 #[derive(Debug, Parser)]
@@ -47,6 +47,10 @@ enum Command {
         profile: ProfileArg,
     },
     PluginHost,
+    Opencode {
+        #[command(subcommand)]
+        command: OpencodeCommand,
+    },
     Export {
         #[arg(long)]
         output: PathBuf,
@@ -269,6 +273,20 @@ enum Command {
         reason: String,
         #[command(flatten)]
         actor: ActorArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum OpencodeCommand {
+    Install {
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        adapter: Option<PathBuf>,
+        #[arg(long)]
+        binary: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -872,6 +890,9 @@ pub fn run() -> std::process::ExitCode {
 fn dispatch(cli: &Cli) -> Result<(), CliError> {
     if matches!(cli.command, Command::PluginHost) {
         return run_plugin_host(&cli.root);
+    }
+    if let Command::Opencode { command } = &cli.command {
+        return dispatch_opencode(command, &cli.root, cli.json);
     }
     if let Command::Authority { command } = &cli.command {
         return dispatch_authority(command, cli.json);
@@ -1959,8 +1980,42 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
             app.reopen_with_capability(&actor.identity(), actor.capability(), reason)
                 .map_err(map_app)?,
         )?,
-        Command::PluginHost | Command::Authority { .. } => {
+        Command::PluginHost | Command::Opencode { .. } | Command::Authority { .. } => {
             unreachable!("handled before application composition")
+        }
+    }
+    Ok(())
+}
+
+fn dispatch_opencode(command: &OpencodeCommand, root: &Path, json: bool) -> Result<(), CliError> {
+    match command {
+        OpencodeCommand::Install {
+            config,
+            adapter,
+            binary,
+            dry_run,
+        } => {
+            let report = crate::opencode::install(&crate::opencode::InstallOptions {
+                config: config.clone(),
+                adapter: adapter.clone(),
+                binary: binary.clone(),
+                workspace: root.to_path_buf(),
+                dry_run: *dry_run,
+            })
+            .map_err(|message| CliError { code: 1, message })?;
+            emit(
+                json,
+                &serde_json::json!({
+                    "ok": true,
+                    "dry_run": dry_run,
+                    "config": report.config.display().to_string(),
+                    "adapter": report.adapter.display().to_string(),
+                    "binary": report.binary.display().to_string(),
+                    "backup": report.backup.map(|path| path.display().to_string()),
+                    "created_plugin": report.created_plugin,
+                    "created_review_agent": report.created_review_agent,
+                }),
+            )?;
         }
     }
     Ok(())

@@ -30,7 +30,7 @@ jobs:
         run: ./tools/verify.sh
       - name: Build release candidate
         shell: bash
-        run: python3 tools/release.py --output dist/release --full
+        run: python3 tools/release.py --output dist/release --full && cp install.sh install.ps1 dist/release/
       - name: Install smoke
         shell: bash
         run: |

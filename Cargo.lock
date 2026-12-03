@@ -59,6 +59,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ar_archive_writer"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "523e5e187fff36fcb8d1d19ccf0ca4ca43ec3d158316057f66dc6f72716bc5ec"
+dependencies = [
+ "object",
+]
+
+[[package]]
 name = "base64ct"
 version = "1.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -86,6 +95,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
 dependencies = [
  "hybrid-array",
+]
+
+[[package]]
+name = "cc"
+version = "1.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "95e45cf2980b2d467be49a9ed942c9179b701063a7ca3d037de7ee9bd67f8d66"
+dependencies = [
+ "find-msvc-tools",
+ "shlex",
 ]
 
 [[package]]
@@ -314,6 +333,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "find-msvc-tools"
+version = "0.1.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
+
+[[package]]
 name = "flate2"
 version = "1.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -374,7 +399,7 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "goodtime-spec"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "ed25519-dalek",
  "gts-host-protocol",
@@ -389,7 +414,7 @@ dependencies = [
 
 [[package]]
 name = "gts-artifact"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "gts-model",
  "sha2 0.10.9",
@@ -399,7 +424,7 @@ dependencies = [
 
 [[package]]
 name = "gts-broker"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "gts-capability",
  "gts-host-protocol",
@@ -414,7 +439,7 @@ dependencies = [
 
 [[package]]
 name = "gts-capability"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "fs2",
  "getrandom 0.2.17",
@@ -428,7 +453,7 @@ dependencies = [
 
 [[package]]
 name = "gts-evidence"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "glob",
  "gts-artifact",
@@ -446,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "gts-host-protocol"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "gts-model",
  "serde",
@@ -456,7 +481,7 @@ dependencies = [
 
 [[package]]
 name = "gts-identity"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "clap",
  "ed25519-dalek",
@@ -473,7 +498,7 @@ dependencies = [
 
 [[package]]
 name = "gts-kernel"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -502,7 +527,7 @@ dependencies = [
 
 [[package]]
 name = "gts-model"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "gts-identity",
  "serde",
@@ -514,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "gts-nexus"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "gts-model",
  "serde",
@@ -524,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "gts-proof"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "ed25519-dalek",
  "gts-model",
@@ -536,7 +561,7 @@ dependencies = [
 
 [[package]]
 name = "gts-runtime"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "clap",
  "ed25519-dalek",
@@ -550,6 +575,7 @@ dependencies = [
  "gts-nexus",
  "gts-store",
  "gts-verify",
+ "json5",
  "libc",
  "serde",
  "serde_json",
@@ -560,7 +586,7 @@ dependencies = [
 
 [[package]]
 name = "gts-store"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "fs2",
  "gts-model",
@@ -574,7 +600,7 @@ dependencies = [
 
 [[package]]
 name = "gts-verify"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "clap",
  "ed25519-dalek",
@@ -600,7 +626,7 @@ dependencies = [
 
 [[package]]
 name = "gts-workflow"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "gts-model",
  "serde",
@@ -633,6 +659,17 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+[[package]]
+name = "json5"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96b0db21af676c1ce64250b5f40f3ce2cf27e4e47cb91ed91eb6fe9350b430c1"
+dependencies = [
+ "pest",
+ "pest_derive",
+ "serde",
+]
 
 [[package]]
 name = "libc"
@@ -669,6 +706,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441"
 
 [[package]]
+name = "object"
+version = "0.39.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -687,6 +733,59 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6305423e0e7738146434843d1694d621cce767262b2a86910beab705e4493d9"
 dependencies = [
  "base64ct",
+]
+
+[[package]]
+name = "pest"
+version = "2.9.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "44cf434b793f79ab490e99ae3b2f9acce4ef02cdac3eee541a69de78c1aadd7c"
+dependencies = [
+ "memchr",
+ "pest_stack_guard",
+ "ucd-trie",
+]
+
+[[package]]
+name = "pest_derive"
+version = "2.9.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "082f5f21b49230a02b9ee78a8a39d5771fd0ed6dc4d88ecc9fd583cb781e5751"
+dependencies = [
+ "pest",
+ "pest_generator",
+]
+
+[[package]]
+name = "pest_generator"
+version = "2.9.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5e4725db179c5bc5ea719d3312ce518f4b70d368139d630f4c9309d9117a3ac1"
+dependencies = [
+ "pest",
+ "pest_meta",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "pest_meta"
+version = "2.9.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8363b5d48f0960fc3db68b1c8aa0bdc1a370d465a8c74287172ed5093a4cf293"
+dependencies = [
+ "pest",
+]
+
+[[package]]
+name = "pest_stack_guard"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ac6154fd4418b8f0b82532c59c26f303f9ca59a64c883e8ce3971fd82733439"
+dependencies = [
+ "psm",
+ "stacker",
 ]
 
 [[package]]
@@ -712,6 +811,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "psm"
+version = "0.1.32"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4dcd034599e63b970727f70d79e02d62390a4a84f7c6b827c27c46d5ac3fa622"
+dependencies = [
+ "ar_archive_writer",
+ "cc",
 ]
 
 [[package]]
@@ -823,6 +932,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "shlex"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
 name = "signature"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -842,6 +957,19 @@ checksum = "7ef958a98b9d5da290cfc78946e9f3e61e1e62a18db0d92cac0b83cc161491a9"
 dependencies = [
  "base64ct",
  "der",
+]
+
+[[package]]
+name = "stacker"
+version = "0.1.25"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "707f49d46706bacf8a2b00d51dace3f9de527c13eec3778f570c411f89e69967"
+dependencies = [
+ "cc",
+ "cfg-if",
+ "libc",
+ "psm",
+ "windows-sys",
 ]
 
 [[package]]
@@ -957,6 +1085,12 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "ucd-trie"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f20bdbfc9915686faa18fb5bbe8b4552778505defbf9f12289beefbc44092a6"
 
 [[package]]
 name = "unicode-ident"

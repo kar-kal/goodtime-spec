@@ -79,7 +79,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(verify.get("shell"), "bash")
         self.assertEqual(
             build.get("run"),
-            "python3 tools/release.py --output dist/release --full",
+            "python3 tools/release.py --output dist/release --full && cp install.sh install.ps1 dist/release/",
         )
         self.assertEqual(build.get("shell"), "bash")
         self.assertIn("tools/sigstore_release.py sign", sign.get("run", ""))

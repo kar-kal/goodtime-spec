@@ -87,8 +87,11 @@ if command -v cosign >/dev/null 2>&1; then
     --certificate-oidc-issuer "$ISSUER" \
     "$TMP/$ASSET" >/dev/null
   echo "sigstore: verified"
-else
+elif [ "${GTS_ALLOW_CHECKSUM_ONLY:-0}" = "1" ]; then
   echo "warning: cosign not found; verified SHA-256 only" >&2
+else
+  echo "cosign is required for signature verification; install cosign or set GTS_ALLOW_CHECKSUM_ONLY=1" >&2
+  exit 1
 fi
 
 tar xzf "$TMP/$ASSET" -C "$TMP"

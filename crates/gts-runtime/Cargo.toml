@@ -24,6 +24,7 @@ gts-kernel = { path = "../gts-kernel" }
 gts-model = { path = "../gts-model" }
 gts-nexus = { path = "../gts-nexus" }
 gts-store = { path = "../gts-store" }
+json5.workspace = true
 getrandom.workspace = true
 libc.workspace = true
 sha2.workspace = true

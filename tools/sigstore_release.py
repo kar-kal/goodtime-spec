@@ -15,7 +15,12 @@ def artifacts(directory: Path) -> list[Path]:
         path
         for path in directory.rglob("*")
         if path.is_file()
-        and (path.name.endswith(".tar.gz") or path.suffix == ".zip")
+        and (
+            path.name.endswith(".tar.gz")
+            or path.suffix == ".zip"
+            or path.suffix == ".sh"
+            or path.suffix == ".ps1"
+        )
         and not path.name.endswith(".sigstore.json")
     )
 
