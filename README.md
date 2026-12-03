@@ -89,9 +89,15 @@ and verifies it with the standalone verifier.
 ### 3. OpenCode adapter
 
 The release installer also places the adapter under
-`~/.agents/skills/goodtime-spec/opencode`. Point `opencode.jsonc` at that
-absolute path (or at `adapters/opencode` in a source checkout) as shown in
-[`adapters/opencode/README.md`](adapters/opencode/README.md). The adapter
+`~/.agents/skills/goodtime-spec/opencode`. Register it in the project config with:
+
+```bash
+gts opencode install
+```
+
+This safely merges the plugin and `review` agent into `opencode.jsonc`, preserves
+other settings, and writes `opencode.jsonc.bak`. Use
+[`adapters/opencode/README.md`](adapters/opencode/README.md) for manual setup. The adapter
 exposes `tools.gts.*`; it does not own policy or evidence.
 
 ### Download a release
@@ -99,7 +105,7 @@ exposes `tools.gts.*`; it does not own policy or evidence.
 Prebuilt, Sigstore-signed archives are attached to GitHub Releases:
 
 ```bash
-gh release download v0.1.2
+gh release download v0.1.3
 sha256sum -c SHA256SUMS
 cosign verify-blob --bundle <archive>.sigstore.json \
   --certificate-identity "https://github.com/kar-kal/goodtime-spec/.github/workflows/release.yml@refs/heads/main" \

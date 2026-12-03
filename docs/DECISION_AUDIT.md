@@ -69,6 +69,8 @@ tests are the current evidence for the affected claims.
 | Durable grants cross the CLI/plugin-host process boundary | `capability_issued_by_plugin_host_is_consumed_by_a_separate_cli_process` | PASS |
 | Unused stateless HMAC authority is removed | `gts-capability` no longer exports `StatelessCapabilityAuthority` | PASS |
 | A new user can run the full product path | `sh tools/first_run.sh` | PASS |
+| OpenCode install merges the adapter without duplicating it | `updates_the_existing_plugin_without_duplicating_it`; `preserves_existing_config_and_adds_plugin_and_review_agent` | PASS |
+| Adapter and workspace versions match | `test_release_versions` | PASS |
 | The real OpenCode adapter process is exercised | `npm --prefix adapters/opencode run test:live`; `opencode-live` CI job | PASS |
 | The workspace has no remote extension dependencies | `cargo tree` has no PostgreSQL, rustls, or rcgen edge; no `gts-remote` member | PASS |
 | Plugin-host frames are bounded before allocation | `oversized_frame_is_rejected_before_unbounded_allocation` | PASS |
