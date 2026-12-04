@@ -6,8 +6,8 @@
 
 ## Scope and method
 
-This model covers the local authority, remote worker execution, evidence
-bundles, the verifier, and the release pipeline. It
+This model covers the local authority, evidence bundles, the verifier, and the
+release pipeline. It
 is threat-driven rather than exhaustive: each threat names the assets it
 affects, the trust boundary it crosses, the mitigation, and the residual risk.
 
@@ -16,30 +16,27 @@ affects, the trust boundary it crosses, the mitigation, and the residual risk.
 | Asset | Why it matters |
 |---|---|
 | Event log and `run.nexus` | Source of truth for workflow and evidence; hash-chained and tree-bound. |
-| Authority private key | Signs leases, grants, rotations, and review/worker trust. |
-| Worker private keys and grants | Authorize remote execution and bind receipts. |
+| Authority private key | Signs leases, rotations, and review trust. |
 | Evidence bundles | Carry state, events, workspace, artifacts, and signatures for offline verification. |
 | Capability tokens and approvals | Gate delivery, effects, leases, and artifact GC. |
-| Tenant/run roots | Isolate concurrent runs and tenants. |
-| Worker journal | Prevents duplicate side effects after crashes. |
+| Run roots | Isolate concurrent runs. |
 | Release binaries and SBOM | Supply-chain integrity and reproducibility. |
 
 ## Actors and trust boundaries
 
 - Owner/operator/meta/review/object principals, validated by `ActorIdentity`.
-- Workers, authenticated by token, signed response key, or enrolled grant.
-- Plugins and SDK clients, constrained by host capabilities.
+- Plugins, constrained by host capabilities.
 - External verifier, which trusts only bundle contents and supplied keys.
 - Release CI and the manual upload step.
 
-Boundaries: CLI/SDK to broker, broker to kernel, kernel to worker transport,
-bundle to verifier, and CI to release artifact.
+Boundaries: CLI to broker, broker to kernel, bundle to verifier, and CI to
+release artifact.
 
 ## Threats and mitigations
 
 ### T1. Authority key theft
 
-- Impact: forged leases, grants, rotations, and reviews.
+- Impact: forged leases, rotations, and reviews.
 - Mitigations: 0600 private-key creation, doctor permission warning, explicit
   rotation events, rotation-window checks, trust-anchor verification, and the
   documented hardware-key path.
@@ -57,39 +54,16 @@ bundle to verifier, and CI to release artifact.
 - Evidence: store/event validation suites, bundle verifier tests, capability
   tests.
 
-### T3. Worker request replay or duplicate side effects
+### T3. Cross-run access
 
-- Impact: commands or effects execute twice.
-- Mitigations: durable request journal, started markers, expired tombstones,
-  response replay, fsync-boundary fault matrix, process-group cleanup.
-- Residual: true device power loss is not tested; tombstone retention defines a
-  replay window.
-- Evidence: `journal_*` tests, `remote_worker_replays_a_request_id_without_reexecution`,
-  ADR-0085/0088.
-
-### T4. Unauthorized worker execution
-
-- Impact: untrusted code runs with authority data or produces evidence.
-- Mitigations: worker token, signed requests/responses, enrolled grants,
-  action/run/node scopes, revocation, control-channel versioning, TLS/mTLS
-  transport, receipts.
-- Residual: a compromised worker host can still return false outputs for its
-  authorized actions.
-- Evidence: `signed_worker_*`, `worker_grant_enforces_run_and_node_scope`,
-  `control_channel_*`, receipt verifier tests.
-
-### T5. Cross-tenant or cross-run access
-
-- Impact: one tenant reads or mutates another tenant's state, artifacts, or
-  evidence.
+- Impact: one run reads or mutates another run's state, artifacts, or evidence.
 - Mitigations: isolated `runs/<slug>` roots, shared authority only, slug/symlink
-  checks, tenant validation, per-run capabilities and event logs.
-- Residual: the local single-host mode is filesystem-only; production isolation
-  uses one non-root container per tenant with separate data mounts and internal
-  networks.
+  checks, per-run capabilities and event logs.
+- Residual: the local mode is filesystem-only; it is not a multi-tenant security
+  boundary.
 - Evidence: `multi_run_authority_*`, ADR-0090.
 
-### T5b. History rewrite after authority key theft
+### T4. History rewrite after authority key theft
 
 - Impact: attacker re-signs a different event chain and tree.
 - Mitigations: signed checkpoints, external anchors, and independent witness quorum.
@@ -98,18 +72,16 @@ bundle to verifier, and CI to release artifact.
 - Evidence: `checkpoint_binds_authority_and_history`, `checkpoint_anchors_bundle_history_and_tree`,
   ADR-0097.
 
-### T6. Bundle tampering or substitution
+### T5. Bundle tampering or substitution
 
 - Impact: verifier accepts altered state or wrongly attributes execution.
 - Mitigations: manifest hashes, Merkle root, event head, optional Ed25519
-  signature, worker receipts, grant trust anchors, no-follow reads, archive
-  limits, workspace/tree checks.
+  signature, no-follow reads, archive limits, workspace/tree checks.
 - Residual: an unsigned bundle is only as trustworthy as its delivery channel;
   verification without an authority key reports `authority_ok: None`.
-- Evidence: verifier suite, `untrusted_authority_fails_worker_grant_verification`,
-  `empty_workspace_bundles_verify_in_directory_and_archive_form`.
+- Evidence: verifier suite, `empty_workspace_bundles_verify_in_directory_and_archive_form`.
 
-### T7. SSO or hardware-provider compromise
+### T6. SSO or hardware-provider compromise
 
 - Impact: operator impersonation or signing outage.
 - Mitigations: SSO is limited to operator authentication/enrollment; evidence
@@ -119,7 +91,7 @@ bundle to verifier, and CI to release artifact.
   availability are untested.
 - Evidence: `docs/security/trust-anchors.md`, ADR-0092.
 
-### T8. Supply-chain compromise
+### T7. Supply-chain compromise
 
 - Impact: malicious dependency or release binary.
 - Mitigations: crates.io-only sources, license/bans/advisory policy, Windows
@@ -129,7 +101,7 @@ bundle to verifier, and CI to release artifact.
 - Evidence: `deny.toml`, `tools/dependency_audit.sh`, `tools/reproducible.sh`,
   `test_release.py`, `test_release_workflow.py`.
 
-### T9. Release artifact substitution or accidental publication
+### T8. Release artifact substitution or accidental publication
 
 - Impact: users run a binary not backed by reviewed evidence.
 - Mitigations: release workflow is `workflow_dispatch` only, `contents: read`,
@@ -140,46 +112,43 @@ bundle to verifier, and CI to release artifact.
 - Evidence: `test_workflow_is_manual_verify_then_package_upload_only`,
   `test_built_binary_release_package_is_evidence_backed`.
 
-### T10. Denial of service or storage exhaustion
+### T9. Denial of service or storage exhaustion
 
-- Impact: worker/journal/artifact or event growth blocks delivery.
-- Mitigations: bounded response sizes, pool limits, journal entry/byte limits,
-  expired-tombstone bounds, archive limits, artifact GC.
+- Impact: artifact or event growth blocks delivery.
+- Mitigations: archive limits, bounded evidence reads, artifact GC.
 - Residual: no disk quota or global rate limit; a local operator can still fill
   the disk.
-- Evidence: response/archive limit tests, journal retention tests, artifact GC
-  tests.
+- Evidence: archive limit tests, bounded evidence tests, artifact GC tests.
 
-### T11. Crash or power loss during writes
+### T10. Crash or power loss during writes
 
 - Impact: mixed state or duplicate side effects.
 - Mitigations: fsync/rename store commits, journal atomic writes, started
-  markers, recovery on load, process-crash and I/O-error fault matrices.
+  recovery on load, process-crash and I/O-error fault matrices.
 - Residual: real device power loss is unverified; filesystem behavior is
   assumed.
 - Evidence: `real_process_crash_matrix_recovers_committed_state`,
-  `checkpoint_io_faults_never_expose_mixed_state`,
-  `journal_fsync_fault_matrix_never_replays_side_effects`.
+  `checkpoint_io_faults_never_expose_mixed_state`.
 
-### T12. Plugin capability escalation
+### T11. Plugin capability escalation
 
 - Impact: a plugin invokes commands beyond its granted scope.
 - Mitigations: broker initialization capabilities, per-command capability
   checks, actor validation, session binding, operation-id replay defenses.
 - Residual: in-process transports share the authority process; transport
   authentication for non-local clients is not implemented.
-- Evidence: broker capability tests, `sdk_requires_the_worker_management_capability`.
+- Evidence: broker capability tests.
 
 ## Out of scope
 
 - Compromised hardware/firmware, side channels, and physical access.
 - SSO/HSM/TPM implementations and attestation.
-- Multi-tenant OS/network isolation and quotas.
+- Remote execution, SDK transport, multi-tenant isolation, and quotas.
 - Real power-loss hardware testing.
 
 ## Review triggers
 
-- A new transport, remote store backend, or multi-tenant service is reintroduced.
+- A new transport, remote execution backend, or multi-tenant service is reintroduced.
 - Hardware key or SSO integration.
 - Release publication automation.
 - Any incident that invalidates an assumption above.

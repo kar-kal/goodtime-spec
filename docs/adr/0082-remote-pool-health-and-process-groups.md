@@ -1,6 +1,6 @@
 # ADR-0082: Remote pool health, queued cancellation, and process-group cleanup
 
-- Status: accepted
+- Status: superseded by ADR-0121
 - Date: 2026-12-02
 - Validation: PASS
 

@@ -126,18 +126,15 @@ For checkpoints and witnesses, see `gts checkpoint create/verify/witness`.
 - Post-delivery changes or next milestone: `gts reopen`, `gts cycle close`, `gts cycle renew`
 - Policy, scope, and artifact GC: `gts policy set`, `gts scope set`, `gts artifact plan`, `gts artifact prune`
 
-## 5. Worker and Authority Commands
+## 5. Lease and Authority Commands
 
-Only use these when the run explicitly needs a worker or multi-run authority:
+Only use these when the run explicitly needs a lease or multi-run authority:
 
-- `gts worker enroll/revoke`
-- `gts workers`
 - `gts lease issue/rotate/revoke`
 - `gts authority create/list`
-- `gts journal --dir <DIR>`
 - `gts audit --output <PATH>`
 
-Keep worker private keys out of the workspace and never put them in a bundle.
+Keep lease private keys out of the workspace and never put them in a bundle.
 
 ## 6. Reference
 

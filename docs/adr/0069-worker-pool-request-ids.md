@@ -1,6 +1,6 @@
 # ADR-0069: Worker pool and request ids
 
-- Status: accepted
+- Status: superseded by ADR-0121
 - Date: 2026-12-01
 - Validation: PASS
 - Follow-up: ADR-0070 adds response caps and active cancellation.

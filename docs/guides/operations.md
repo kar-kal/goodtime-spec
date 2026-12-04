@@ -60,35 +60,13 @@ gts audit --output evidence/audit.json
 
 - `check` is the gate; do not deliver with failures.
 - `report --proof` summarizes requirements, tests, semantics, and effects.
-- `doctor` reports key hygiene, artifact trash, and worker health.
+- `doctor` reports key hygiene and artifact trash.
 - `audit` exports a compact, reproducible event/actor/artifact view.
-
-## Workers
-
-```bash
-gts worker enroll --principal worker@example --worker-key worker.spki.pem --out grant.json --actor meta --actor-session meta-1
-gts workers
-gts worker revoke --grant grant.json --reason compromised --actor meta --actor-session meta-1
-```
-
-Remote execution:
-
-```bash
-gts --worker-command gts-worker \
-    --worker-journal evidence/journal \
-    --worker-pool-size 4 \
-    --worker-authority-key authority.pk8.pem \
-    --worker-public-key worker.spki.pem \
-    observe TEST-001 --actor review --actor-session review-1
-```
-
-`gts journal --dir evidence/journal` reports responses, started markers,
-expired tombstones, limits, and temporary files.
 
 ## Multi-run authority
 
 ```bash
-gts authority create --authority-root /srv/authority --name "Tenant A" --kind code
+gts authority create --authority-root /srv/authority --name "Run A" --kind code
 gts authority list --authority-root /srv/authority
 ```
 
@@ -158,28 +136,10 @@ path is documentation.
 
 ```bash
 gts lease rotate --actor meta --actor-session meta-1
-gts worker revoke --grant grant.json --reason rotation --actor meta --actor-session meta-1
 ```
 
-Rotation records a new authority public key; old leases/grants remain valid only
-for their recorded issue window. Re-enroll workers after a rotation if their
-runner pins the current authority key. The registry (`gts workers`) shows active
-and revoked grants.
-
-## Tenant containers
-
-```bash
-cargo build --release -p goodtime-spec
-./deploy/tenant/check.sh
-# macOS native container alternative
-./deploy/tenant/check_apple.sh
-```
-
-Each tenant gets its own data directory, internal Docker network, read-only
-root filesystem, dropped capabilities, and non-root UID. `check.sh` verifies
-that tenant A cannot see tenant B's mount or DNS name. The check runs in CI;
-local macOS without Docker can run the native `container` variant; CI still
-uses Docker Compose.
+Rotation records a new authority public key; leases issued before the rotation
+remain valid for their recorded issue window.
 
 ## Backup and restore
 
@@ -192,9 +152,9 @@ uses Docker Compose.
 
 ## Incident response
 
-1. Stop delivery and remote workers.
+1. Stop delivery.
 2. Preserve the run root, journal, bundles, and logs.
-3. Revoke affected worker grants and rotate the authority key.
+3. Rotate the authority key if it may be compromised.
 4. Re-export and verify evidence; do not edit the event log.
 5. Record which threat-model assumption failed and add a regression test.
 
@@ -210,8 +170,8 @@ uses Docker Compose.
 6. Create a GitHub Release manually and attach the verified archives,
    `.sigstore.json` bundles, `SHA256SUMS`, `install.sh`, and `install.ps1`.
 7. Run the release smoke test: extract the archive, run `install.sh` into a
-   temporary prefix, and check `gts`, `gts-verify`, `gts-identity`,
-   `gts-worker`, and the installed skill.
+   temporary prefix, and check `gts`, `gts-verify`, `gts-identity`, and the
+   installed skill.
 
 The release workflow is `workflow_dispatch` only, has `contents: read`, and
 uploads workflow artifacts. It does not create tags, releases, or deployments;
@@ -241,7 +201,6 @@ path a new user follows.
 
 ```bash
 GTS_STORE_IO_FAULT=fsync cargo test -p gts-store --test faults
-GTS_JOURNAL_IO_FAULT=disk-full cargo test -p gts-runtime --test worker
 ```
 
 Modes: `disk-full`, `read-only`, `fsync`, `rename`, `dir-sync`. Injected failures
@@ -251,17 +210,13 @@ must never be acknowledged as successful commits.
 
 ```bash
 ./tools/powerloss_image.sh
-./tools/linux_vm_powerloss.sh
 python3 tools/cross_platform_hashes.py --output dist/hashes/macos.json
 ```
 
 The image check crashes the store after the journal write, force-detaches an
 APFS image, reattaches it, and accepts only the original state with zero events
 or the committed state with one event; a journal residue or mixed state fails.
-The Linux variant loop-mounts a host-formatted ext4 image inside Apple's
-native container VM, crashes after the journal write, kills the VM without
-unmounting, and reattaches the image in a fresh VM. It accepts only the original
-or committed state. Neither check is a physical host power cut. CI collects one
+Neither check is a physical host power cut. CI collects one
 hash artifact per platform, without claiming cross-platform binary equality.
 
 ## Known limitations
@@ -270,9 +225,8 @@ hash artifact per platform, without claiming cross-platform binary equality.
   are covered.
 - Hardware-backed keys and SSO are evaluated but not implemented; software
   Ed25519 keys remain the default.
-- Remote store, control-channel, and remote artifact adapters are not part of
-  the current tree; remote worker execution and signed grants remain.
-- Non-local SDK transport authentication is not implemented.
+- Remote worker execution, the typed SDK, and tenant containers are not part of
+  the current tree.
 - Windows runtime tests run in CI; local macOS testing compiles the Windows
   target but does not execute it.
 
@@ -282,9 +236,6 @@ hash artifact per platform, without claiming cross-platform binary equality.
 |---|---|
 | Gate failure | `gts check` / `gts next` |
 | Key or artifact warning | `gts doctor` |
-| Worker pool state | `gts doctor` with remote worker flags |
-| Journal growth or replay refusal | `gts journal --dir <path>` |
 | Audit snapshot | `gts audit --output <path>` |
-| Registry/revocation | `gts workers` |
 | Bundle integrity | `gts-verify <bundle> --root <root>` |
 | Dependency policy | `cargo deny check` |

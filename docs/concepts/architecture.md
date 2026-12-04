@@ -10,10 +10,9 @@ review, gates, and the run's assurance profile.
 
 | Binary | Role | Run state |
 |---|---|---|
-| `gts` | Core CLI: declarations, evidence, review, delivery, checkpoints, workers, OpenCode install | Reads and mutates through `gts-kernel` |
+| `gts` | Core CLI: declarations, evidence, review, delivery, checkpoints, OpenCode install | Reads and mutates through `gts-kernel` |
 | `gts-verify` | Standalone directory/compressed bundle verifier | Read-only |
 | `gts-identity` | Ed25519 key generation, review attestations, work leases, lease-use proofs | Writes keys and signed claims only |
-| `gts-worker` | Persistent remote test/command executor | Executes work; state lives in the event log |
 
 The runtime also exposes a framed stdio plugin host. `gts-broker` composes that
 host over `gts-kernel`; the OpenCode adapter and the agent skill are clients of
@@ -27,15 +26,14 @@ review boundary.
 
 ```text
 Interfaces
-  gts · gts-verify · gts-identity · gts-worker
+  gts · gts-verify · gts-identity
   plugin-host (stdio JSON-RPC) · OpenCode adapter · agent skill
 
 Runtime composition
   gts-runtime
     CLI arguments and command dispatch
     broker composition and plugin-host framing
-    pooled remote workers and durable journals
-    typed SDK and OpenCode installer
+    OpenCode installer
 
 Application
   gts-kernel
@@ -90,9 +88,7 @@ workspace, and no authority process.
   and state reads are replaceable kernel ports. Bundle entries stream from
   workspace and artifact sources with per-entry hash verification, and bundle
   output is delegated to a destination port.
-- `gts-runtime`: CLI dispatch, plugin-host framing, broker composition, remote
-  pooled persistent test/command workers, signed worker grants and receipts, a
-  durable idempotent journal, a versioned control channel, a typed SDK,
+- `gts-runtime`: CLI dispatch, plugin-host framing, broker composition,
   multi-run authority composition, and the OpenCode installer.
 - `gts-cli`: thin binary entry point into the runtime.
 
@@ -140,18 +136,15 @@ No command stores a second copy of a derived status.
 - Strict review quorum counts attested principals; the runtime and `gts-verify`
   both reject tampered or mismatched review claims.
 - Strict execution uses Ed25519 work leases issued by the local authority and
-  signed use proofs from the worker. Leases bind run, node, round, tree, session,
+  signed use proofs from the object session. Leases bind run, node, round, tree, session,
   actions, and expiry. `gts-verify --authority-key` pins the issuer offline.
 - The broker forwards `lease.issue`, `lease.revoke`, and optional `lease` /
-  `lease_use` start arguments without owning worker keys or bypassing
+  `lease_use` start arguments without owning session keys or bypassing
   application authorization.
 - Lease revocation is an event; `start` and `produce` fail closed after
   revocation, while `gts-verify` checks revocation ordering offline.
 - Authority rotation is a signed chain; historical lease issuers remain valid
   before their rotation, and `gts-verify` walks the chain from an initial key.
-- Worker grants are action-scoped and can be revoked live or pushed through the
-  versioned control channel. Signed receipts bind the grant, request, output,
-  and tree, and survive offline verification.
 - Capabilities are typed, single-use reservations. Failed commits restore them.
 - Signed checkpoints anchor the event prefix and tree outside the authority's
   sole control. `gts-verify --checkpoint` checks the prefix and, when the bundle
@@ -171,13 +164,6 @@ gts-runtime/src/cli/
   checkpoint.rs    checkpoint and witness commands
   entrypoints.rs   opencode, authority, and plugin-host entry points
   util.rs          output, JSON, and error helpers
-
-gts-runtime/src/worker/
-  protocol.rs      wire types and signing payloads
-  connection.rs    one worker process and bounded reads
-  pool.rs          idle/active pool state and cancellation
-  runner.rs        TestRunner implementation and request lifecycle
-  codec.rs         hex and response verification
 
 gts-evidence/src/
   lib.rs           tree anchors and public exports
@@ -229,8 +215,7 @@ gts-verify/src/
 - The default `gts` binary has no PostgreSQL, rustls, or rcgen dependency.
 - Local-first state lives under `.goodtime/`; `run.nexus` remains the declaration
   source.
-- Remote execution is optional. The local CLI and embedded ports remain
-  first-class without a broker or worker pool.
+- The local CLI and embedded ports remain first-class without a broker.
 
 See `../security/threat-model.md` for assets, threats, and residual risks,
 `../guides/operations.md` for runbooks and release acceptance, and `../decisions/register.md`

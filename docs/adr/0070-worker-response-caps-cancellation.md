@@ -1,6 +1,6 @@
 # ADR-0070: Worker response caps and active cancellation
 
-- Status: accepted
+- Status: superseded by ADR-0121
 - Date: 2026-12-01
 - Validation: PASS
 - Follow-up: ADR-0071 adds per-request cancellation and idempotent replay.

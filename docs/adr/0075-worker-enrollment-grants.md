@@ -1,6 +1,6 @@
 # ADR-0075: Worker enrollment grants and revocation
 
-- Status: accepted
+- Status: superseded by ADR-0121
 - Date: 2026-12-01
 - Validation: PASS
 - Follow-up: ADR-0076 adds action scopes and live revocation.

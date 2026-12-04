@@ -1,6 +1,6 @@
 # ADR-0068: Persistent worker connection and transport timeout
 
-- Status: accepted
+- Status: superseded by ADR-0121
 - Date: 2026-12-01
 - Validation: PASS
 - Follow-up: ADR-0069 adds a bounded worker pool and request ids.

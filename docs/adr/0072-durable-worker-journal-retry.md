@@ -1,6 +1,6 @@
 # ADR-0072: Durable worker journal and retry policy
 
-- Status: accepted
+- Status: superseded by ADR-0121
 - Date: 2026-12-01
 - Validation: PASS
 - Follow-up: ADR-0073 adds journal compaction and worker authentication.

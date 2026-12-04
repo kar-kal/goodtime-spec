@@ -1,6 +1,6 @@
 # ADR-0073: Journal compaction and worker authentication
 
-- Status: accepted
+- Status: superseded by ADR-0121
 - Date: 2026-12-01
 - Validation: PASS
 - Follow-up: ADR-0074 adds signed request and response identity.

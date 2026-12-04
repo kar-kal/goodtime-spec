@@ -7,9 +7,8 @@ Rust workspace. A run is declared in Nexus; workflow facts and evidence
 observations go to a hash-chained event log. Delivery is derived from the
 workspace tree, independent review, gates, and the run's assurance profile.
 
-The `gts` runtime owns all run-state changes. `gts-verify`, `gts-identity`, and
-`gts-worker` are companion binaries for offline verification, signing, and
-remote execution.
+The `gts` runtime owns all run-state changes. `gts-verify` and `gts-identity`
+are companion binaries for offline verification and signing.
 
 ## What it guarantees
 
@@ -31,7 +30,7 @@ curl -fsSL https://github.com/kar-kal/goodtime-spec/releases/latest/download/ins
 
 The installer:
 
-- installs `gts`, `gts-verify`, `gts-identity`, and `gts-worker` under `~/.local/bin`;
+- installs `gts`, `gts-verify`, and `gts-identity` under `~/.local/bin`;
 - installs the skill under `~/.agents/skills/goodtime-spec`;
 - installs the OpenCode adapter under `~/.local/share/goodtime-spec/opencode`;
 - registers the plugin in the global OpenCode config without creating agents;

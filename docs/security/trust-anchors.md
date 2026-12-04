@@ -58,15 +58,15 @@ offline verification, rotation, revocation, or tenant isolation.
    must still come from an authority-controlled key. Treating an SSO token as a
    signature would make offline verification depend on the identity provider.
 3. **Hardware protects signing, not verification.** Public keys, event hashes,
-   rotation records, and registry entries remain in bundles. Offline verifiers
+   rotation records remain in bundles. Offline verifiers
    do not need the HSM or the SSO provider.
 4. **Rotation and revocation already have a model.** Authority rotation events,
-   rotation-window checks, worker enrollment/revocation events, and the registry
-   report are the integration points for an external key handle. A provider
+   and rotation-window checks are the integration points for an external key
+   handle. A provider
    must publish the new public key in the same rotation record.
 5. **Multi-run sharing is a policy choice.** The current composition shares one
    authority key across isolated run roots. Hardware-backed deployments may
-   choose one key per tenant or one shared HSM key; both fit the existing
+   choose one key per deployment or one shared HSM key; both fit the existing
    `with_authority_paths` boundary only after a signing port exists.
 6. **Availability becomes a failure mode.** An unavailable HSM, KMS, or identity
    provider must fail closed. Approval and delivery cannot silently fall back to
@@ -107,10 +107,7 @@ offline verification, rotation, revocation, or tenant isolation.
 | Area | Evidence | Result |
 |---|---|---|
 | Authority rotation and old-key windows | `authority_rotation_preserves_old_leases_and_rejects_reissue_after_rotation` | PASS |
-| Trusted worker grants | `worker_grant_issuer_must_be_trusted`; `untrusted_authority_fails_worker_grant_verification` | PASS |
-| Registry rotation and revocation | `worker_registry_reports_trust_anchors_and_revocation` | PASS |
 | Multi-run shared anchor and isolation | `multi_run_authority_isolates_runs_and_shares_an_anchor` | PASS |
-| Remote store isolation and tamper rejection | `remote_store_isolates_tenants_and_rejects_stale_commits`; `remote_store_rejects_tampered_state` | PASS |
 | Software key permission hygiene | `doctor_warns_about_group_accessible_authority_key` | PASS |
 | Full suite | `./tools/verify.sh` | exit 0 |
 

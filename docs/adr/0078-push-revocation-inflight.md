@@ -1,6 +1,6 @@
 # ADR-0078: Push grant updates and in-flight cancellation
 
-- Status: accepted
+- Status: superseded by ADR-0121
 - Date: 2026-12-02
 - Validation: PASS
 

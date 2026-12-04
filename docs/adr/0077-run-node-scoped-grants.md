@@ -1,6 +1,6 @@
 # ADR-0077: Run/node-scoped worker grants
 
-- Status: accepted
+- Status: superseded by ADR-0121
 - Date: 2026-12-02
 - Validation: PASS
 - Follow-up: ADR-0078 adds push grant updates and in-flight cancellation.

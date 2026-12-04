@@ -1,6 +1,6 @@
 # ADR-0067: Remote command execution contract
 
-- Status: accepted
+- Status: superseded by ADR-0121
 - Date: 2026-12-01
 - Validation: PASS
 - Follow-up: ADR-0068 adds a persistent connection and transport timeout.

@@ -15,7 +15,7 @@ this map.
 | Nexus declaration format | `concepts/nexus.md` |
 | Proof bundles, Merkle roots, signatures | `concepts/proof.md` |
 | Plugin host framing and capabilities | `concepts/host-protocol.md` |
-| Build, workers, backup, release | `guides/operations.md` |
+| Build, backup, release | `guides/operations.md` |
 | Assets, threats, residual risks | `security/threat-model.md` |
 | Trust anchors and key posture | `security/trust-anchors.md` |
 | Stage gates and history | `roadmap.md` |

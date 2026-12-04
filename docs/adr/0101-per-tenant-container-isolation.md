@@ -1,6 +1,6 @@
 # ADR-0101: Per-tenant container isolation
 
-- Status: accepted
+- Status: superseded by ADR-0121
 - Date: 2026-12-02
 - Validation: PASS
 
