@@ -91,7 +91,7 @@ class ReleasePackagingTests(unittest.TestCase):
             root = Path(temp)
             binaries = root / "binaries"
             binaries.mkdir()
-            for name in ("gts", "gts-verify", "gts-identity", "gts-worker"):
+            for name in ("gts", "gts-verify", "gts-identity"):
                 (binaries / name).write_bytes(f"fake {name}\n".encode())
             output = root / "release"
             subprocess.run(
@@ -127,7 +127,7 @@ class ReleasePackagingTests(unittest.TestCase):
             archive_path = next(package.glob("*.tar.gz"))
             with tarfile.open(archive_path, "r:gz") as archive:
                 names = set(archive.getnames())
-            for name in ("bin/gts", "bin/gts-verify", "bin/gts-identity", "bin/gts-worker"):
+            for name in ("bin/gts", "bin/gts-verify", "bin/gts-identity"):
                 self.assertIn(name, names)
             self.assertIn("share/goodtime-spec/SKILL.md", names)
             self.assertIn("share/goodtime-spec/references/commands.md", names)

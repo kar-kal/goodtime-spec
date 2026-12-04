@@ -24,13 +24,6 @@ pub enum EventBody {
     AuthorityKeyRotated {
         rotation: gts_identity::AuthorityRotation,
     },
-    WorkerEnrolled {
-        grant: gts_identity::WorkerGrant,
-    },
-    WorkerRevoked {
-        grant_id: String,
-        reason: String,
-    },
     Review {
         node: String,
         round: u32,
@@ -160,8 +153,6 @@ pub enum EventBody {
         gate: String,
         exit_code: i32,
         output_sha256: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        worker_receipt: Option<gts_identity::WorkerReceipt>,
     },
     WorktreeAssigned {
         node: String,

@@ -14,8 +14,6 @@ pub const REVIEW_ATTESTATION_SCHEMA: &str = "goodtime-spec/review-attestation/v1
 pub const WORK_LEASE_SCHEMA: &str = "goodtime-spec/work-lease/v1";
 pub const WORK_LEASE_USE_SCHEMA: &str = "goodtime-spec/work-lease-use/v1";
 pub const AUTHORITY_ROTATION_SCHEMA: &str = "goodtime-spec/authority-rotation/v1";
-pub const WORKER_GRANT_SCHEMA: &str = "goodtime-spec/worker-grant/v1";
-pub const WORKER_RECEIPT_SCHEMA: &str = "goodtime-spec/worker-receipt/v1";
 pub const CHECKPOINT_SCHEMA: &str = "goodtime-spec/checkpoint/v1";
 pub const CHECKPOINT_WITNESS_SCHEMA: &str = "goodtime-spec/checkpoint-witness/v1";
 
@@ -33,13 +31,11 @@ mod checkpoint;
 mod lease;
 mod review;
 mod rotation;
-mod worker;
 
 pub use checkpoint::*;
 pub use lease::*;
 pub use review::*;
 pub use rotation::*;
-pub use worker::*;
 
 fn verify_signature(
     verifying: &VerifyingKey,

@@ -41,12 +41,12 @@ fn authority_commands_create_and_list_isolated_runs() {
             "--authority-root",
             authority,
             "--name",
-            "Tenant A",
+            "Run A",
             "--kind",
             "docs",
         ],
     );
-    assert_eq!(tenant_a["slug"], "tenant-a");
+    assert_eq!(tenant_a["slug"], "run-a");
     let tenant_b = run(
         &root,
         &[
@@ -56,12 +56,12 @@ fn authority_commands_create_and_list_isolated_runs() {
             "--authority-root",
             authority,
             "--name",
-            "Tenant B",
+            "Run B",
             "--kind",
             "docs",
         ],
     );
-    assert_eq!(tenant_b["slug"], "tenant-b");
+    assert_eq!(tenant_b["slug"], "run-b");
 
     let runs = run(
         &root,
@@ -69,8 +69,8 @@ fn authority_commands_create_and_list_isolated_runs() {
     );
     let runs = runs.as_array().unwrap();
     assert_eq!(runs.len(), 2);
-    assert_eq!(runs[0]["slug"], "tenant-a");
-    assert_eq!(runs[1]["slug"], "tenant-b");
+    assert_eq!(runs[0]["slug"], "run-a");
+    assert_eq!(runs[1]["slug"], "run-b");
     assert!(authority_root.join("authority.pk8.pem").is_file());
     assert!(authority_root.join("authority.spki.pem").is_file());
     let mode = std::fs::metadata(authority_root.join("authority.pk8.pem"))
@@ -81,12 +81,12 @@ fn authority_commands_create_and_list_isolated_runs() {
     assert_eq!(mode, 0o600);
     assert!(
         authority_root
-            .join("runs/tenant-a/.goodtime/run.nexus")
+            .join("runs/run-a/.goodtime/run.nexus")
             .is_file()
     );
     assert!(
         authority_root
-            .join("runs/tenant-b/.goodtime/run.nexus")
+            .join("runs/run-b/.goodtime/run.nexus")
             .is_file()
     );
 
@@ -99,7 +99,7 @@ fn authority_commands_create_and_list_isolated_runs() {
             "--authority-root",
             authority,
             "--name",
-            "Tenant A",
+            "Run A",
         ])
         .output()
         .unwrap();

@@ -132,66 +132,6 @@ fn authority_rotation_chains_previous_and_next_keys() {
 }
 
 #[test]
-fn worker_grant_binds_principal_key_and_expiry() {
-    let issuer = generate_keys().unwrap();
-    let worker = generate_keys().unwrap();
-    let issuer_key = signing_key_from_pem(&issuer.private_pem).unwrap();
-    let claim = WorkerGrantClaim {
-        grant_id: "grant-1".into(),
-        principal: "worker@example".into(),
-        actions: vec!["test".into(), "command".into()],
-        run_id: None,
-        node: None,
-        worker_public_key: worker.public_pem.clone(),
-        issued_at: "2026-12-01T00:00:00Z".into(),
-        expires_at: "2026-12-02T00:00:00Z".into(),
-        issuer: "authority@example".into(),
-    };
-    let grant = sign_worker_grant(&issuer_key, claim).unwrap();
-    verify_worker_grant(&grant).unwrap();
-    grant
-        .claim
-        .assert_active_at("2026-12-01T12:00:00Z")
-        .unwrap();
-    assert!(
-        grant
-            .claim
-            .assert_active_at("2026-12-03T00:00:00Z")
-            .is_err()
-    );
-    let mut tampered = grant.clone();
-    tampered.claim.worker_public_key = generate_keys().unwrap().public_pem;
-    assert!(verify_worker_grant(&tampered).is_err());
-}
-
-#[test]
-fn worker_grant_issuer_must_be_trusted() {
-    let issuer = generate_keys().unwrap();
-    let worker = generate_keys().unwrap();
-    let issuer_key = signing_key_from_pem(&issuer.private_pem).unwrap();
-    let grant = sign_worker_grant(
-        &issuer_key,
-        WorkerGrantClaim {
-            grant_id: "grant-trusted".into(),
-            principal: "worker@example".into(),
-            actions: vec!["command".into()],
-            run_id: None,
-            node: None,
-            worker_public_key: worker.public_pem.clone(),
-            issued_at: "2026-12-01T00:00:00Z".into(),
-            expires_at: "2099-12-01T00:00:00Z".into(),
-            issuer: "authority@example".into(),
-        },
-    )
-    .unwrap();
-    let trusted = verifying_key_from_pem(&issuer.public_pem).unwrap();
-    verify_worker_grant_trusted(&grant, &[trusted]).unwrap();
-    let foreign = verifying_key_from_pem(&generate_keys().unwrap().public_pem).unwrap();
-    let error = verify_worker_grant_trusted(&grant, &[foreign]).unwrap_err();
-    assert!(error.to_string().contains("not trusted"), "{error}");
-}
-
-#[test]
 fn checkpoint_binds_authority_and_history() {
     let authority = generate_keys().unwrap();
     let key = signing_key_from_pem(&authority.private_pem).unwrap();
@@ -230,38 +170,6 @@ fn checkpoint_binds_authority_and_history() {
     let mut wrong = witness.clone();
     wrong.claim.checkpoint_sha256 = "e".repeat(64);
     assert!(verify_checkpoint_witness(&wrong).is_err());
-}
-
-#[test]
-fn worker_receipt_binds_request_and_output() {
-    let worker = generate_keys().unwrap();
-    let worker_key = signing_key_from_pem(&worker.private_pem).unwrap();
-    let claim = WorkerReceiptClaim {
-        request_id: 7,
-        run_id: "001-demo".into(),
-        node: Some("N-001".into()),
-        action: "test".into(),
-        output_sha256: "1".repeat(64),
-        tree_sha256: Some("2".repeat(64)),
-        grant_id: Some("grant-1".into()),
-        issued_at: "2026-12-02T00:00:00Z".into(),
-        worker_public_key: worker.public_pem.clone(),
-    };
-    let receipt = sign_worker_receipt(&worker_key, claim).unwrap();
-    verify_worker_receipt(&receipt).unwrap();
-    receipt
-        .claim
-        .assert_binding(
-            "001-demo",
-            Some("N-001"),
-            "test",
-            &"1".repeat(64),
-            Some(&"2".repeat(64)),
-        )
-        .unwrap();
-    let mut tampered = receipt.clone();
-    tampered.claim.output_sha256 = "3".repeat(64);
-    assert!(verify_worker_receipt(&tampered).is_err());
 }
 
 #[test]

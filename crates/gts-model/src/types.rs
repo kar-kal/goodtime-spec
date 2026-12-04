@@ -111,8 +111,6 @@ pub struct SemanticRun {
     pub output_sha256: String,
     pub output_truncated: bool,
     pub at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub worker_receipt: Option<gts_identity::WorkerReceipt>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -257,8 +255,6 @@ pub struct ObservationData {
     pub commit: Option<String>,
     pub dirty: BTreeMap<String, String>,
     pub scenarios_sha256: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub worker_receipt: Option<gts_identity::WorkerReceipt>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -398,7 +398,7 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "gts-artifact"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "gts-model",
  "sha2 0.10.9",
@@ -408,7 +408,7 @@ dependencies = [
 
 [[package]]
 name = "gts-evidence"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "glob",
  "gts-artifact",
@@ -438,7 +438,7 @@ dependencies = [
 
 [[package]]
 name = "gts-identity"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "clap",
  "ed25519-dalek",
@@ -454,7 +454,7 @@ dependencies = [
 
 [[package]]
 name = "gts-model"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "gts-identity",
  "serde",
@@ -466,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "gts-nexus"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "gts-model",
  "serde",
@@ -476,7 +476,7 @@ dependencies = [
 
 [[package]]
 name = "gts-proof"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "ed25519-dalek",
  "gts-model",
@@ -488,7 +488,7 @@ dependencies = [
 
 [[package]]
 name = "gts-store"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "fs2",
  "gts-model",
@@ -502,7 +502,7 @@ dependencies = [
 
 [[package]]
 name = "gts-verify"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "clap",
  "ed25519-dalek",
@@ -526,7 +526,7 @@ dependencies = [
 
 [[package]]
 name = "gts-workflow"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "gts-model",
  "serde",

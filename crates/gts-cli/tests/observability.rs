@@ -1,4 +1,4 @@
-use gts_kernel::{App, WorkerGrantRequest};
+use gts_kernel::App;
 use gts_model::{ActorIdentity, ActorRole, Profile, RunKind};
 use serde_json::Value;
 use std::fs;
@@ -32,7 +32,7 @@ fn run(root: &Path, args: &[&str]) -> Value {
 }
 
 #[test]
-fn audit_and_journal_commands_export_observability() {
+fn audit_command_exports_observability() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("run");
     fs::create_dir_all(root.join("reviews")).unwrap();
@@ -63,24 +63,6 @@ fn audit_and_journal_commands_export_observability() {
     )
     .unwrap();
 
-    let worker = gts_identity::generate_keys().unwrap();
-    app.enroll_worker(
-        &meta,
-        WorkerGrantRequest {
-            principal: "worker@example".into(),
-            worker_public_key: worker.public_pem.clone(),
-            actions: vec!["command".into()],
-            run_id: None,
-            node: None,
-            ttl_seconds: 3600,
-        },
-    )
-    .unwrap();
-    let registry = run(&root, &["--json", "workers"]);
-    assert_eq!(registry["workers"][0]["principal"], "worker@example");
-    assert_eq!(registry["workers"][0]["status"], "active");
-    assert!(registry["authority"]["current_public_key"].is_string());
-
     let audit_path = root.join("evidence/audit.json");
     let summary = run(
         &root,
@@ -91,20 +73,4 @@ fn audit_and_journal_commands_export_observability() {
     assert_eq!(audit["run"], "001-obs");
     assert!(audit["events"].as_array().unwrap().len() >= 3);
     assert!(audit["actors"].get("meta:meta-1").is_some());
-
-    let journal = dir.path().join("journal");
-    fs::create_dir_all(&journal).unwrap();
-    fs::write(journal.join("1.response.json"), b"{}").unwrap();
-    fs::write(journal.join("2.started"), b"payload").unwrap();
-    fs::write(journal.join("3.expired"), b"payload").unwrap();
-    fs::write(journal.join(".4.tmp"), b"partial").unwrap();
-    let status = run(
-        &root,
-        &["--json", "journal", "--dir", journal.to_str().unwrap()],
-    );
-    assert_eq!(status["responses"], 1);
-    assert_eq!(status["started"], 1);
-    assert_eq!(status["expired"], 1);
-    assert_eq!(status["temporary"], 1);
-    assert_eq!(status["newest_response_id"], 1);
 }

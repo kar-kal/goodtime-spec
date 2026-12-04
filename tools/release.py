@@ -124,7 +124,7 @@ def build_binary() -> Path:
     return ROOT / "target" / "release" / name
 
 
-BINARY_NAMES = ("gts", "gts-verify", "gts-identity", "gts-worker")
+BINARY_NAMES = ("gts", "gts-verify", "gts-identity")
 
 
 def build_binaries() -> dict[str, Path]:
@@ -139,8 +139,6 @@ def build_binaries() -> dict[str, Path]:
             "gts-verify",
             "-p",
             "gts-identity",
-            "-p",
-            "gts-runtime",
         ],
         capture=False,
     )

@@ -76,8 +76,6 @@ pub struct AuditReport {
     pub actors: BTreeMap<String, usize>,
     pub artifacts: Vec<String>,
     pub invalid_artifacts: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub worker: Option<RunnerHealthReport>,
     pub warnings: Vec<String>,
 }
 
@@ -130,7 +128,6 @@ impl App {
             actors,
             artifacts: inventory.hashes.into_iter().collect(),
             invalid_artifacts: inventory.invalid_entries,
-            worker: self.test_runner.health(),
             warnings: check
                 .warnings
                 .into_iter()
@@ -739,12 +736,6 @@ impl App {
                 }
             }
         }
-        let worker = self.test_runner.health();
-        if let Some(health) = &worker {
-            if health.control_required && !health.control_connected {
-                warnings.push("worker control channel is disconnected".into());
-            }
-        }
         Ok(DoctorReport {
             ok: problems.is_empty(),
             problems,
@@ -755,7 +746,6 @@ impl App {
                 "tree_sha256": report.tree_sha256,
                 "policy": snapshot.graph.policy,
                 "scope": snapshot.graph.scope,
-                "worker": worker,
             }),
         })
     }

@@ -11,14 +11,13 @@ pub use diagnostics::{
 };
 pub use gts_identity::{
     Checkpoint, CheckpointClaim, ReviewAttestation, WorkLease, WorkLeaseExecution, WorkLeaseUse,
-    WorkerGrant,
 };
 pub use gts_verify::BundleVerification;
-pub use lease::{WorkLeaseRequest, WorkerGrantRequest};
+pub use lease::WorkLeaseRequest;
 pub use ports::{
     ArtifactPort, BundleDestinationPort, CheckFn, Clock, EvidencePort, FileStore, LocalArtifacts,
     LocalBundleDestination, LocalEvidence, LocalTestRunner, LocalTree, LocalWorkspace, ReferenceFn,
-    RunnerHealthReport, StorePort, SystemClock, TestRunner, TreePort, WorkspacePort,
+    StorePort, SystemClock, TestRunner, TreePort, WorkspacePort,
 };
 mod effect;
 mod evidence;
@@ -153,30 +152,6 @@ pub struct TrustAnchorReport {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WorkerRegistryEntry {
-    pub grant_id: String,
-    pub principal: String,
-    pub worker_public_key: String,
-    pub actions: Vec<String>,
-    pub run_id: Option<String>,
-    pub node: Option<String>,
-    pub issued_at: String,
-    pub expires_at: String,
-    pub status: String,
-    pub enrolled_seq: u64,
-    pub revoked_seq: Option<u64>,
-    pub revoked_reason: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WorkerRegistryReport {
-    pub run: String,
-    pub authority: TrustAnchorReport,
-    pub workers: Vec<WorkerRegistryEntry>,
-    pub active_grants: Vec<WorkerGrant>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ArchiveBinding {
     pub run_id: String,
     pub run_sha256: String,

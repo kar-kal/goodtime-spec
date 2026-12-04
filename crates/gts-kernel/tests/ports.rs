@@ -32,19 +32,6 @@ struct FakeRunner {
 }
 
 impl TestRunner for FakeRunner {
-    fn health(&self) -> Option<gts_kernel::RunnerHealthReport> {
-        Some(gts_kernel::RunnerHealthReport {
-            active_workers: 2,
-            idle_workers: 1,
-            max_workers: 4,
-            active_requests: 1,
-            queued_requests: 0,
-            control_required: true,
-            control_connected: false,
-            control_version: 7,
-        })
-    }
-
     fn run_test(
         &self,
         _root: &Path,
@@ -62,7 +49,6 @@ impl TestRunner for FakeRunner {
             commit: None,
             dirty: Default::default(),
             scenarios_sha256: None,
-            worker_receipt: None,
         })
     }
 
@@ -78,7 +64,6 @@ impl TestRunner for FakeRunner {
             stderr: Vec::new(),
             output_truncated: false,
             output_sha256: None,
-            worker_receipt: None,
         })
     }
 }
@@ -801,23 +786,4 @@ fn artifact_retention_reads_archives_through_the_store_port() {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(plan.retained_archived, vec![hash]);
     assert!(plan.candidates.is_empty());
-}
-
-#[test]
-fn doctor_exposes_runner_health_and_control_warnings() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = App::open(dir.path()).with_test_runner(Arc::new(FakeRunner {
-        calls: Arc::new(AtomicUsize::new(0)),
-    }));
-    app.init("worker health", RunKind::Docs, Profile::Standard)
-        .unwrap();
-    let report = app.doctor().unwrap();
-    assert_eq!(report.info["worker"]["active_workers"], 2);
-    assert_eq!(report.info["worker"]["control_version"], 7);
-    assert!(
-        report
-            .warnings
-            .iter()
-            .any(|warning| warning.contains("control channel is disconnected"))
-    );
 }

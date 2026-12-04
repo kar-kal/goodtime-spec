@@ -16,7 +16,6 @@ pub const CAP_HOST_NOTIFICATIONS: &str = "host.notifications";
 pub const CAP_HOST_APPROVALS: &str = "host.approvals";
 pub const CAP_HOST_WORKTREE: &str = "host.worktree";
 pub const CAP_HOST_CAPABILITIES: &str = "host.capabilities";
-pub const CAP_HOST_WORKERS: &str = "host.workers";
 pub const CAP_HOST_SANDBOX: &str = "host.sandbox";
 pub const CAP_HOST_COLLECTOR: &str = "host.collector";
 pub const CAP_APP_COMMANDS: &str = "app.commands";
@@ -137,7 +136,6 @@ impl Broker {
                     CAP_HOST_APPROVALS,
                     CAP_HOST_WORKTREE,
                     CAP_HOST_CAPABILITIES,
-                    CAP_HOST_WORKERS,
                     CAP_HOST_SANDBOX,
                     CAP_HOST_COLLECTOR,
                     CAP_APP_COMMANDS,

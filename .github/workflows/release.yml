@@ -53,9 +53,6 @@ jobs:
             [ -x "$exe" ] || exe="$BIN/$name.exe"
             "$exe" --help >/dev/null
           done
-          worker="$BIN/gts-worker"
-          [ -x "$worker" ] || worker="$BIN/gts-worker.exe"
-          "$worker" --help >/dev/null
           test -f "$RUNNER_TEMP/gts-skill/SKILL.md"
           test -f "$RUNNER_TEMP/gts-skill/references/commands.md"
           test ! -e "$RUNNER_TEMP/gts-skill/opencode"
@@ -82,7 +79,7 @@ jobs:
             PREFIX="$RUNNER_TEMP/gts-remote-prefix" \
             AGENTS_SKILLS_DIR="$RUNNER_TEMP/gts-remote-skill" \
             sh "$remote/install.sh"
-          for name in gts gts-verify gts-identity gts-worker; do
+          for name in gts gts-verify gts-identity; do
             test -x "$RUNNER_TEMP/gts-remote-prefix/bin/$name"
           done
           test -f "$RUNNER_TEMP/gts-remote-skill/SKILL.md"

@@ -1,4 +1,3 @@
-use gts_kernel::WorkerGrantRequest;
 use gts_model::{ActorIdentity, ActorRole, EventBody, Profile, RunKind};
 use gts_runtime::authority::MultiRunAuthority;
 
@@ -36,21 +35,6 @@ fn multi_run_authority_isolates_runs_and_shares_an_anchor() {
     let app_a = authority.open_run(&tenant_a.slug).unwrap();
     let meta = actor(ActorRole::Meta, "meta-1");
     app_a.add_requirement(&meta, "Tenant A only", "P1").unwrap();
-    let worker = gts_identity::generate_keys().unwrap();
-    app_a
-        .enroll_worker(
-            &meta,
-            WorkerGrantRequest {
-                principal: "worker-a@example".into(),
-                worker_public_key: worker.public_pem.clone(),
-                actions: vec!["command".into()],
-                run_id: None,
-                node: None,
-                ttl_seconds: 3600,
-            },
-        )
-        .unwrap();
-
     let app_b = authority.open_run(&tenant_b.slug).unwrap();
     let snapshot_a = app_a.snapshot().unwrap();
     let snapshot_b = app_b.snapshot().unwrap();

@@ -359,65 +359,6 @@ impl Verifier {
         } else {
             None
         };
-        let mut worker_grants: std::collections::BTreeMap<
-            String,
-            (gts_identity::WorkerGrant, u64, Option<u64>),
-        > = std::collections::BTreeMap::new();
-        for event in &events.events {
-            match &event.body {
-                gts_model::EventBody::WorkerEnrolled { grant } => {
-                    if let Err(error) = gts_identity::verify_worker_grant(grant) {
-                        problems.push(format!("worker grant invalid: {error}"));
-                        continue;
-                    }
-                    if let Some(keys) = trusted_keys.as_ref().or(self_authority.as_ref()) {
-                        let issuer =
-                            match gts_identity::verifying_key_from_pem(&grant.issuer_public_key) {
-                                Ok(issuer) => issuer,
-                                Err(error) => {
-                                    problems.push(format!("worker grant issuer invalid: {error}"));
-                                    continue;
-                                }
-                            };
-                        match grant_issuer_trusted(
-                            keys,
-                            &rotations,
-                            &issuer,
-                            &grant.claim.issued_at,
-                        ) {
-                            Ok(true) => {}
-                            Ok(false) => {
-                                if expected_authority.is_some() {
-                                    authority_ok = Some(false);
-                                }
-                                problems.push(format!(
-                                    "worker grant {} issuer is not trusted",
-                                    grant.claim.grant_id
-                                ));
-                                continue;
-                            }
-                            Err(error) => {
-                                problems.push(format!(
-                                    "worker grant {} issuer check failed: {error}",
-                                    grant.claim.grant_id
-                                ));
-                                continue;
-                            }
-                        }
-                    }
-                    worker_grants.insert(
-                        grant.claim.grant_id.clone(),
-                        (grant.clone(), event.seq, None),
-                    );
-                }
-                gts_model::EventBody::WorkerRevoked { grant_id, .. } => {
-                    if let Some((_, _, revoked)) = worker_grants.get_mut(grant_id) {
-                        *revoked = Some(event.seq);
-                    }
-                }
-                _ => {}
-            }
-        }
         for event in &events.events {
             if let gts_model::EventBody::Started {
                 node,
@@ -505,72 +446,6 @@ impl Verifier {
                         problems.push(format!("{node} work lease issuer check failed: {error}"));
                     }
                 }
-            }
-        }
-        for event in &events.events {
-            match &event.body {
-                gts_model::EventBody::Observation(data)
-                | gts_model::EventBody::RedObservation(data) => {
-                    let Some(receipt) = &data.worker_receipt else {
-                        continue;
-                    };
-                    let node = graph.test(&data.test).and_then(|test| test.node.as_deref());
-                    if let Err(error) = verify_receipt(
-                        receipt,
-                        ReceiptBinding {
-                            run_id: &graph.run.id,
-                            node,
-                            action: "test",
-                            output_sha256: &data.output_sha256,
-                            tree_sha256: Some(&data.tree_sha256),
-                            event_seq: event.seq,
-                        },
-                        &worker_grants,
-                    ) {
-                        problems.push(format!("{} worker receipt invalid: {error}", data.test));
-                    }
-                }
-                gts_model::EventBody::Semantic { run: Some(run), .. } => {
-                    let Some(receipt) = &run.worker_receipt else {
-                        continue;
-                    };
-                    if let Err(error) = verify_receipt(
-                        receipt,
-                        ReceiptBinding {
-                            run_id: &graph.run.id,
-                            node: None,
-                            action: "command",
-                            output_sha256: &run.output_sha256,
-                            tree_sha256: None,
-                            event_seq: event.seq,
-                        },
-                        &worker_grants,
-                    ) {
-                        problems.push(format!("semantic worker receipt invalid: {error}"));
-                    }
-                }
-                gts_model::EventBody::EffectExecuted {
-                    node,
-                    output_sha256,
-                    worker_receipt: Some(receipt),
-                    ..
-                } => {
-                    if let Err(error) = verify_receipt(
-                        receipt,
-                        ReceiptBinding {
-                            run_id: &graph.run.id,
-                            node: Some(node),
-                            action: "command",
-                            output_sha256,
-                            tree_sha256: None,
-                            event_seq: event.seq,
-                        },
-                        &worker_grants,
-                    ) {
-                        problems.push(format!("{node} effect worker receipt invalid: {error}"));
-                    }
-                }
-                _ => {}
             }
         }
         for event in &events.events {

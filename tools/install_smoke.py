@@ -22,7 +22,7 @@ def build_package(root: Path) -> Path:
     (package / "bin").mkdir(parents=True)
     (package / "share/goodtime-spec").mkdir(parents=True)
     (package / "share/goodtime-spec-opencode").mkdir(parents=True)
-    for name in ("gts", "gts-verify", "gts-identity", "gts-worker"):
+    for name in ("gts", "gts-verify", "gts-identity"):
         binary = package / "bin" / name
         binary.write_text(f'#!/bin/sh\necho "{name} {VERSION}"\n')
         binary.chmod(0o755)
@@ -81,7 +81,7 @@ def main() -> int:
             raise SystemExit(f"install smoke failed: {result.returncode}")
         prefix = root / "prefix"
         skill = root / "skill"
-        for name in ("gts", "gts-verify", "gts-identity", "gts-worker"):
+        for name in ("gts", "gts-verify", "gts-identity"):
             if not (prefix / "bin" / name).is_file():
                 raise SystemExit(f"install smoke: missing {name}")
         if not (skill / "SKILL.md").is_file():

@@ -15,22 +15,6 @@ pub(crate) struct Cli {
     pub(crate) json: bool,
     #[arg(long, global = true)]
     pub(crate) operation_id: Option<String>,
-    #[arg(long = "worker-command", global = true)]
-    pub(crate) worker_command: Option<PathBuf>,
-    #[arg(long = "worker-timeout-secs", global = true)]
-    pub(crate) worker_timeout_secs: Option<u64>,
-    #[arg(long = "worker-pool-size", global = true)]
-    pub(crate) worker_pool_size: Option<usize>,
-    #[arg(long = "worker-max-response-bytes", global = true)]
-    pub(crate) worker_max_response_bytes: Option<usize>,
-    #[arg(long = "worker-journal", global = true)]
-    pub(crate) worker_journal: Option<PathBuf>,
-    #[arg(long = "worker-retries", global = true)]
-    pub(crate) worker_retries: Option<usize>,
-    #[arg(long = "worker-authority-key", global = true)]
-    pub(crate) worker_authority_key: Option<PathBuf>,
-    #[arg(long = "worker-public-key", global = true)]
-    pub(crate) worker_public_key: Option<PathBuf>,
     #[command(subcommand)]
     pub(crate) command: Command,
 }
@@ -182,10 +166,6 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: LeaseCommand,
     },
-    Worker {
-        #[command(subcommand)]
-        command: WorkerCommand,
-    },
     Authority {
         #[command(subcommand)]
         command: AuthorityCommand,
@@ -248,10 +228,6 @@ pub(crate) enum Command {
     },
     Next,
     Doctor,
-    Journal {
-        #[arg(long)]
-        dir: Option<PathBuf>,
-    },
     Audit {
         #[arg(long)]
         output: Option<PathBuf>,
@@ -260,7 +236,6 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: CheckpointCommand,
     },
-    Workers,
     Status,
     DeliveryCheck,
     Deliver {
@@ -628,36 +603,6 @@ pub(crate) enum SemanticCommand {
         reason: String,
         #[arg(long)]
         reviewed_by: String,
-        #[command(flatten)]
-        actor: ActorArgs,
-    },
-}
-
-#[derive(Debug, Subcommand)]
-pub(crate) enum WorkerCommand {
-    Enroll {
-        #[arg(long)]
-        principal: String,
-        #[arg(long = "worker-key")]
-        worker_key: std::path::PathBuf,
-        #[arg(long, default_value = "test,command")]
-        actions: String,
-        #[arg(long = "run-id")]
-        run_id: Option<String>,
-        #[arg(long)]
-        node: Option<String>,
-        #[arg(long = "ttl-seconds", default_value = "86400")]
-        ttl_seconds: i64,
-        #[arg(long)]
-        out: std::path::PathBuf,
-        #[command(flatten)]
-        actor: ActorArgs,
-    },
-    Revoke {
-        #[arg(long)]
-        grant: std::path::PathBuf,
-        #[arg(long)]
-        reason: String,
         #[command(flatten)]
         actor: ActorArgs,
     },

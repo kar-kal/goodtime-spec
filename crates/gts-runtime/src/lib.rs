@@ -2,10 +2,7 @@
 
 pub mod authority;
 mod cli;
-pub mod journal;
 pub mod opencode;
-pub mod sdk;
-pub mod worker;
 pub use cli::run;
 
 use gts_broker::Broker;

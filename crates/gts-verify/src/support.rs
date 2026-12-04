@@ -141,32 +141,6 @@ pub(crate) fn verify_checkpoint_for_bundle(
     Ok(())
 }
 
-pub(crate) fn grant_issuer_trusted(
-    keys: &[ed25519_dalek::VerifyingKey],
-    rotations: &[gts_identity::AuthorityRotation],
-    issuer: &ed25519_dalek::VerifyingKey,
-    issued_at: &str,
-) -> Result<bool, String> {
-    if !keys.contains(issuer) {
-        return Ok(false);
-    }
-    if keys.last() == Some(issuer) {
-        return Ok(true);
-    }
-    let issued = OffsetDateTime::parse(issued_at, &Rfc3339)
-        .map_err(|error| format!("worker grant issued_at is invalid: {error}"))?;
-    for rotation in rotations {
-        let previous = gts_identity::verifying_key_from_pem(&rotation.previous_public_key)
-            .map_err(|error| error.to_string())?;
-        if previous == *issuer {
-            let rotated_at = OffsetDateTime::parse(&rotation.rotated_at, &Rfc3339)
-                .map_err(|error| format!("rotation time is invalid: {error}"))?;
-            return Ok(issued <= rotated_at);
-        }
-    }
-    Ok(false)
-}
-
 pub(crate) fn read_text(path: &Path, limit: u64) -> Result<String, VerifyError> {
     let bytes = read_regular_file(path, limit)?;
     String::from_utf8(bytes).map_err(|error| VerifyError::Invalid(error.to_string()))
@@ -230,68 +204,6 @@ pub(crate) fn key_inside_bundle(bundle: &Path, key: &Path) -> bool {
         (Ok(bundle), Ok(key)) => key.starts_with(bundle),
         _ => false,
     }
-}
-
-pub(crate) struct ReceiptBinding<'a> {
-    pub(crate) run_id: &'a str,
-    pub(crate) node: Option<&'a str>,
-    pub(crate) action: &'a str,
-    pub(crate) output_sha256: &'a str,
-    pub(crate) tree_sha256: Option<&'a str>,
-    pub(crate) event_seq: u64,
-}
-
-pub(crate) fn verify_receipt(
-    receipt: &gts_identity::WorkerReceipt,
-    binding: ReceiptBinding<'_>,
-    grants: &std::collections::BTreeMap<String, (gts_identity::WorkerGrant, u64, Option<u64>)>,
-) -> Result<(), String> {
-    gts_identity::verify_worker_receipt(receipt).map_err(|error| error.to_string())?;
-    receipt
-        .claim
-        .assert_binding(
-            binding.run_id,
-            binding.node,
-            binding.action,
-            binding.output_sha256,
-            binding.tree_sha256,
-        )
-        .map_err(|error| error.to_string())?;
-    if let Some(grant_id) = &receipt.claim.grant_id {
-        let (grant, enrolled, revoked) = grants
-            .get(grant_id)
-            .ok_or_else(|| format!("worker grant {grant_id} is missing"))?;
-        if *enrolled >= binding.event_seq {
-            return Err(format!(
-                "worker grant {grant_id} was enrolled after the evidence"
-            ));
-        }
-        if revoked.is_some_and(|revoked| revoked < binding.event_seq) {
-            return Err(format!(
-                "worker grant {grant_id} was revoked before the evidence"
-            ));
-        }
-        grant
-            .claim
-            .assert_active_at(&receipt.claim.issued_at)
-            .map_err(|error| error.to_string())?;
-        grant
-            .claim
-            .assert_action(binding.action)
-            .map_err(|error| error.to_string())?;
-        grant
-            .claim
-            .assert_scope(Some(binding.run_id), binding.node)
-            .map_err(|error| error.to_string())?;
-        let grant_key = gts_identity::verifying_key_from_pem(&grant.claim.worker_public_key)
-            .map_err(|error| error.to_string())?;
-        let receipt_key = gts_identity::verifying_key_from_pem(&receipt.claim.worker_public_key)
-            .map_err(|error| error.to_string())?;
-        if grant_key != receipt_key {
-            return Err("worker receipt key does not match its grant".into());
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn authority_issuer_allowed(

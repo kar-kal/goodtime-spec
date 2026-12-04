@@ -111,19 +111,6 @@ jobs:
           GTS_BINARY: ${{ github.workspace }}/target/debug/gts
         run: npm --prefix adapters/opencode run test:live
 
-  tenant-isolation:
-    needs: changes
-    if: needs.changes.outputs.code != 'false'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Build release binary
-        run: cargo build --release -p goodtime-spec
-      - name: Container tenant isolation
-        run: ./deploy/tenant/check.sh
-
   hardening:
     needs: changes
     if: needs.changes.outputs.code != 'false'
