@@ -132,6 +132,7 @@ truth. Full CLI reference:
 npm --prefix adapters/opencode run test:live
 ./tools/fuzz.sh nexus 1000
 ./tools/miri.sh
+./tools/sanitize.sh
 ```
 
 The full gate also runs release tests, install smoke, and adapter tests. The

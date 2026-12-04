@@ -203,6 +203,7 @@ gts-identity/src/
 gts-kernel/src/
   lib.rs           App type, errors, and shared helpers
   app.rs           App use cases
+  bundle_support.rs  bundle helpers and trusted file IO
   tests.rs         kernel unit tests
 
 gts-model/src/

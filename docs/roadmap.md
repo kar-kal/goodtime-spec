@@ -249,7 +249,7 @@ Each slice is one cycle:
 2. Implement the smallest complete change.
 3. Run `./tools/verify.sh`.
 4. Commit code and docs separately.
-5. Refresh Run 009 with a signed review and verify both bundles.
+5. Refresh Run 009 with a signed review and verify both bundles. Docs-only rounds may use `tools/refresh_run.py --docs-only`.
 6. Update this roadmap and report the exact evidence.
 
 Do not start a later gate while an earlier gate has a failing or unverified

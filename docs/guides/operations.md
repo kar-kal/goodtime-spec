@@ -20,6 +20,19 @@ cargo build --release -p goodtime-spec
 `verify.sh` runs decision checks, release packaging tests, skill/adapter tests,
 formatting, Clippy, and the full Rust suite.
 
+## Hardening checks
+
+```bash
+./tools/fuzz.sh nexus 1000
+./tools/fuzz.sh event_log 1000
+./tools/miri.sh
+./tools/sanitize.sh
+```
+
+These checks are opt-in locally and run in the CI `hardening` job. Miri and
+AddressSanitizer are scoped to `gts-model` and `gts-nexus`; filesystem, socket,
+and subprocess crates stay on their regression suites.
+
 ## Start a run
 
 ```bash
@@ -116,6 +129,27 @@ gts-verify dist/proof.tar.gz --root .
 
 The verifier should be run from outside the run root and, for trusted checks,
 with `--authority-key`. A signed bundle needs its public key outside the bundle.
+
+## Docs-only rounds
+
+Documentation-only changes still produce a signed delivery, but skip executable
+semantic evidence:
+
+```bash
+python3 tools/refresh_run.py --docs-only \
+  --review-key /secure/reviewer.pk8.pem \
+  --witness-key /secure/witness-a.pk8.pem \
+  --witness-key /secure/witness-b.pk8.pem \
+  --reason "docs: tighten the operations guide" \
+  --exempt-reason "docs-only round: executable evidence is unchanged"
+```
+
+The script reopens the run, records semantic exemptions, signs the review,
+checks, delivers, exports directory and archive bundles, creates a checkpoint,
+collects witnesses, and verifies both bundles from outside the run root. Use
+`--ephemeral-keys` only for local dry runs; an independent review needs keys
+held outside this repository. CI selects this docs-only path when every changed
+path is documentation.
 
 ## Key rotation and revocation
 
