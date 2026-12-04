@@ -130,10 +130,13 @@ truth. Full CLI reference:
 ./tools/verify.sh --docs   # docs and decision contracts only
 ./tools/verify.sh --quick  # Rust fmt, Clippy, and tests only
 npm --prefix adapters/opencode run test:live
+./tools/fuzz.sh nexus 1000
+./tools/miri.sh
 ```
 
 The full gate also runs release tests, install smoke, and adapter tests. The
-live test starts a private OpenCode process with a local mock provider.
+live test starts a private OpenCode process with a local mock provider. Fuzz
+and Miri are opt-in developer checks; they are not part of the default gate.
 
 ## Release
 

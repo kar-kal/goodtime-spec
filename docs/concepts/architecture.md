@@ -204,6 +204,17 @@ gts-kernel/src/
   lib.rs           App type, errors, and shared helpers
   app.rs           App use cases
   tests.rs         kernel unit tests
+
+gts-model/src/
+  types.rs         declarations and enums
+  events.rs        typed events and hash chain
+  graph.rs         RunGraph validation
+  util.rs          IDs, time, hashing
+
+gts-verify/src/
+  lib.rs           verifier entry points
+  support.rs       checkpoint, witness, receipt, file helpers
+  archive.rs       streaming archive validation
 ```
 
 ## Boundaries
