@@ -30,6 +30,7 @@ sha256_file() {
 install_local() {
   BIN_DIR="$PREFIX/bin"
   mkdir -p "$BIN_DIR" "$(dirname "$SKILL_DIR")" "$(dirname "$ADAPTER_DIR")"
+  rm -f "$BIN_DIR/gts-worker" "$BIN_DIR/gts-worker.exe"
   cp "$SCRIPT_DIR/bin/"* "$BIN_DIR/"
   chmod 755 "$BIN_DIR"/gts* 2>/dev/null || true
   rm -rf "$SKILL_DIR"

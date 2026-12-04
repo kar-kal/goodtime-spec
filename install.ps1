@@ -37,6 +37,7 @@ function Install-Local {
     param([string]$Root)
     $BinDir = Join-Path $Prefix "bin"
     New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
+    Remove-Item (Join-Path $BinDir "gts-worker.exe") -Force -ErrorAction SilentlyContinue
     Copy-Item (Join-Path (Join-Path $Root "bin") "*") $BinDir -Force
     $Parent = Split-Path -Parent $SkillDir
     New-Item -ItemType Directory -Force -Path $Parent | Out-Null
