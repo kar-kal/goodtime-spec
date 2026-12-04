@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Instant;
 
 pub struct RemoteTestRunner {
     pub(crate) command: Vec<String>,
@@ -16,6 +17,7 @@ pub struct RemoteTestRunner {
     pub(crate) control_version: AtomicU64,
     pub(crate) trust_required: AtomicBool,
     pub(crate) pool: WorkerPool,
+    pub(crate) signal: Arc<StateSignal>,
     pub(crate) next_id: AtomicU64,
     pub(crate) active: Mutex<HashMap<u64, ActiveRequest>>,
     pub(crate) queued: Mutex<std::collections::HashSet<u64>>,
@@ -24,6 +26,7 @@ pub struct RemoteTestRunner {
 
 impl RemoteTestRunner {
     pub fn new(command: Vec<String>) -> Self {
+        let signal = Arc::new(StateSignal::new());
         Self {
             command,
             timeout: DEFAULT_TIMEOUT,
@@ -39,7 +42,8 @@ impl RemoteTestRunner {
             control_connected: AtomicBool::new(false),
             control_version: AtomicU64::new(0),
             trust_required: AtomicBool::new(false),
-            pool: WorkerPool::new(DEFAULT_POOL_SIZE),
+            pool: WorkerPool::new(DEFAULT_POOL_SIZE, signal.clone()),
+            signal,
             next_id: AtomicU64::new(1),
             active: Mutex::new(HashMap::new()),
             queued: Mutex::new(std::collections::HashSet::new()),
@@ -53,7 +57,7 @@ impl RemoteTestRunner {
     }
 
     pub fn with_pool_size(mut self, size: usize) -> Self {
-        self.pool = WorkerPool::new(size);
+        self.pool = WorkerPool::new(size, self.signal.clone());
         self
     }
 
@@ -180,6 +184,7 @@ impl RemoteTestRunner {
         let runner = Arc::new(self);
         runner.control_required.store(true, Ordering::Relaxed);
         runner.control_connected.store(false, Ordering::Relaxed);
+        runner.signal.notify();
         let weak = Arc::downgrade(&runner);
         std::thread::spawn(move || {
             for update in updates {
@@ -212,6 +217,7 @@ impl RemoteTestRunner {
                         .control_version
                         .store(update.version, Ordering::Relaxed);
                     runner.control_connected.store(true, Ordering::Relaxed);
+                    runner.signal.notify();
                 } else {
                     runner.control_disconnect();
                 }
@@ -238,6 +244,7 @@ impl RemoteTestRunner {
 
     pub(crate) fn control_disconnect(&self) {
         self.control_connected.store(false, Ordering::Relaxed);
+        self.signal.notify();
         let _ = self.cancel_active();
     }
 
@@ -319,6 +326,27 @@ impl RemoteTestRunner {
         }
     }
 
+    pub fn wait_for_health(
+        &self,
+        predicate: impl Fn(&RunnerHealth) -> bool,
+        timeout: Duration,
+    ) -> bool {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let generation = self.signal.generation();
+            if predicate(&self.health()) {
+                return true;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            if !self.signal.wait_after(generation, remaining) {
+                return false;
+            }
+        }
+    }
+
     pub fn allocate_request_id(&self) -> u64 {
         self.next_id.fetch_add(1, Ordering::Relaxed)
     }
@@ -329,6 +357,9 @@ impl RemoteTestRunner {
             .lock()
             .ok()
             .and_then(|mut active| active.remove(&id));
+        if request.is_some() {
+            self.signal.notify();
+        }
         if let Some(request) = request {
             if let Ok(mut guard) = request.child.lock() {
                 if let Some(mut child) = guard.take() {
@@ -347,6 +378,7 @@ impl RemoteTestRunner {
             if let Ok(mut cancelled) = self.cancelled.lock() {
                 cancelled.insert(id);
             }
+            self.signal.notify();
             return true;
         }
         false
@@ -521,6 +553,7 @@ impl RemoteTestRunner {
             if let Ok(mut queued) = self.queued.lock() {
                 queued.insert(id);
             }
+            self.signal.notify();
             let mut lease = self.pool.acquire(
                 &self.command,
                 self.max_response_bytes,
@@ -538,9 +571,11 @@ impl RemoteTestRunner {
                     },
                 );
             }
+            self.signal.notify();
             if let Ok(mut queued) = self.queued.lock() {
                 queued.remove(&id);
             }
+            self.signal.notify();
             let cancelled = self
                 .cancelled
                 .lock()
@@ -550,6 +585,7 @@ impl RemoteTestRunner {
                 if let Ok(mut active) = self.active.lock() {
                     active.remove(&id);
                 }
+                self.signal.notify();
                 lease.discard();
                 return Err(EvidenceError::Runner("worker request was cancelled".into()));
             }
@@ -557,6 +593,7 @@ impl RemoteTestRunner {
             if let Ok(mut active) = self.active.lock() {
                 active.remove(&id);
             }
+            self.signal.notify();
             let response = match transport {
                 Ok(response) => response,
                 Err(error) => {

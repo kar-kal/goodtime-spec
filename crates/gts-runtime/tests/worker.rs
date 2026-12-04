@@ -228,13 +228,13 @@ fn remote_worker_cancel_active_stops_inflight_requests() {
     let handle = std::thread::spawn(move || {
         worker.run_command(&["true".into()], &root, std::time::Duration::from_secs(5))
     });
-    for _ in 0..100 {
-        if marker.exists() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert!(marker.exists(), "worker did not start");
+    assert!(
+        runner.wait_for_health(
+            |health| health.active_requests == 1,
+            std::time::Duration::from_secs(10)
+        ),
+        "worker did not start"
+    );
     assert!(runner.cancel_active() >= 1);
     assert!(handle.join().unwrap().is_err());
 }
@@ -278,13 +278,13 @@ fn remote_worker_can_cancel_one_request() {
             std::time::Duration::from_secs(5),
         )
     });
-    for _ in 0..100 {
-        if marker.exists() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert!(marker.exists(), "worker did not start");
+    assert!(
+        runner.wait_for_health(
+            |health| health.active_requests == 1,
+            std::time::Duration::from_secs(10)
+        ),
+        "worker did not start"
+    );
     assert!(runner.cancel(77));
     assert!(!runner.cancel(77));
     assert!(handle.join().unwrap().is_err());
@@ -859,6 +859,9 @@ fn remote_workspace_upload_executes_and_downloads_artifacts() {
     assert_eq!(files[0].bytes().unwrap(), b"hello");
 }
 
+// Process-table changes have no portable notification. This helper is used only
+// by the Unix descendant tests; Windows waits use WaitForSingleObject.
+#[cfg(unix)]
 fn wait_until(mut check: impl FnMut() -> bool, label: &str) {
     for _ in 0..1000 {
         if check() {
@@ -951,7 +954,13 @@ fn control_channel_disconnect_fails_closed() {
         .with_control_channel(updates);
     assert_eq!(control.push(vec![grant]).unwrap(), 1);
     control.disconnect();
-    wait_until(|| !runner.control_connected(), "control disconnect");
+    assert!(
+        runner.wait_for_health(
+            |health| !health.control_connected,
+            std::time::Duration::from_secs(10)
+        ),
+        "control disconnect"
+    );
     let error = runner
         .run_command(
             &["true".into()],
@@ -1070,7 +1079,13 @@ fn pool_health_reports_active_idle_and_queued_work() {
             runner.run_command(&noop_command(), &root, std::time::Duration::from_secs(15))
         })
     };
-    wait_until(|| runner.health().pool.active == 1, "first request active");
+    assert!(
+        runner.wait_for_health(
+            |health| health.pool.active == 1,
+            std::time::Duration::from_secs(10)
+        ),
+        "first request active"
+    );
 
     let second = {
         let runner = runner.clone();
@@ -1079,9 +1094,12 @@ fn pool_health_reports_active_idle_and_queued_work() {
             runner.run_command(&noop_command(), &root, std::time::Duration::from_secs(15))
         })
     };
-    wait_until(
-        || runner.health().queued_requests == 1,
-        "second request queued",
+    assert!(
+        runner.wait_for_health(
+            |health| health.queued_requests == 1 && health.pool.queued == 1,
+            std::time::Duration::from_secs(10)
+        ),
+        "second request queued"
     );
     let busy = runner.health();
     assert_eq!(busy.pool.active, 1);
@@ -1091,7 +1109,13 @@ fn pool_health_reports_active_idle_and_queued_work() {
 
     first.join().unwrap().unwrap();
     second.join().unwrap().unwrap();
-    wait_until(|| runner.health().pool.active == 0, "pool idle");
+    assert!(
+        runner.wait_for_health(
+            |health| health.pool.active == 0,
+            std::time::Duration::from_secs(10)
+        ),
+        "pool idle"
+    );
     let idle = runner.health();
     assert_eq!(idle.pool.active, 0);
     assert_eq!(idle.pool.idle, 1);
@@ -1112,7 +1136,13 @@ fn queued_request_can_be_cancelled_before_it_starts() {
             runner.run_command(&noop_command(), &root, std::time::Duration::from_secs(5))
         })
     };
-    wait_until(|| runner.health().pool.active == 1, "first request active");
+    assert!(
+        runner.wait_for_health(
+            |health| health.pool.active == 1,
+            std::time::Duration::from_secs(10)
+        ),
+        "first request active"
+    );
 
     let second = {
         let runner = runner.clone();
@@ -1126,9 +1156,12 @@ fn queued_request_can_be_cancelled_before_it_starts() {
             )
         })
     };
-    wait_until(
-        || runner.health().queued_requests == 1,
-        "second request queued",
+    assert!(
+        runner.wait_for_health(
+            |health| health.queued_requests == 1 && health.pool.queued == 1,
+            std::time::Duration::from_secs(10)
+        ),
+        "second request queued"
     );
     assert!(runner.cancel(77));
     assert!(!runner.cancel(77));

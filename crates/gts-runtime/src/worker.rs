@@ -28,7 +28,7 @@ mod runner;
 pub(crate) use codec::verify_worker_response;
 pub use codec::{hex_decode, hex_encode};
 pub(crate) use connection::{WorkerConnection, terminate_worker};
-pub(crate) use pool::{ActiveRequest, RequestRegistration, WorkerPool};
+pub(crate) use pool::{ActiveRequest, RequestRegistration, StateSignal, WorkerPool};
 pub use pool::{PoolHealth, RunnerHealth};
 pub(crate) use protocol::WorkspaceMode;
 pub use protocol::*;

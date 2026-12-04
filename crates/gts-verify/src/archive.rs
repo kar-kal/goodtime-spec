@@ -608,6 +608,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "archive writer uses open flags Miri does not support")]
     fn streamed_entries_preserve_bytes_and_verified_hashes() {
         use std::io::Cursor;
 

@@ -20,6 +20,7 @@ docs_checks() {
   "$PYTHON" tools/gen_decisions.py --check
   "$PYTHON" tools/check_docs.py
   "$PYTHON" tools/check_adapter_tools.py
+  "$PYTHON" tools/hardening_scope.py
 }
 
 docs_checks

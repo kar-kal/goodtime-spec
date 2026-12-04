@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PoolHealth {
@@ -25,13 +26,63 @@ pub(crate) struct PoolState {
     pub(crate) max: usize,
 }
 
+pub(crate) struct StateSignal {
+    generation: Mutex<u64>,
+    changed: Condvar,
+}
+
+impl StateSignal {
+    pub(crate) fn new() -> Self {
+        Self {
+            generation: Mutex::new(0),
+            changed: Condvar::new(),
+        }
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+            .lock()
+            .map(|generation| *generation)
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn notify(&self) {
+        if let Ok(mut generation) = self.generation.lock() {
+            *generation = generation.wrapping_add(1);
+            self.changed.notify_all();
+        }
+    }
+
+    pub(crate) fn wait_after(&self, generation: u64, timeout: Duration) -> bool {
+        let Ok(mut current) = self.generation.lock() else {
+            return false;
+        };
+        let deadline = Instant::now() + timeout;
+        while *current == generation {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            let Ok((next, wait)) = self.changed.wait_timeout(current, remaining) else {
+                return false;
+            };
+            current = next;
+            if wait.timed_out() && *current == generation {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 pub(crate) struct WorkerPool {
     pub(crate) state: Mutex<PoolState>,
     pub(crate) ready: Condvar,
+    pub(crate) signal: Arc<StateSignal>,
 }
 
 impl WorkerPool {
-    pub(crate) fn new(max: usize) -> Self {
+    pub(crate) fn new(max: usize, signal: Arc<StateSignal>) -> Self {
         Self {
             state: Mutex::new(PoolState {
                 idle: Vec::new(),
@@ -40,6 +91,7 @@ impl WorkerPool {
                 max: max.max(1),
             }),
             ready: Condvar::new(),
+            signal,
         }
     }
 
@@ -56,6 +108,7 @@ impl WorkerPool {
         loop {
             if let Some(connection) = state.idle.pop() {
                 state.active += 1;
+                self.signal.notify();
                 return Ok(WorkerLease {
                     pool: self,
                     connection: Some(connection),
@@ -63,6 +116,7 @@ impl WorkerPool {
             }
             if state.active < state.max {
                 state.active += 1;
+                self.signal.notify();
                 drop(state);
                 return match WorkerConnection::spawn(command, max_response_bytes, auth_token) {
                     Ok(connection) => Ok(WorkerLease {
@@ -74,16 +128,19 @@ impl WorkerPool {
                             state.active -= 1;
                         }
                         self.ready.notify_one();
+                        self.signal.notify();
                         Err(error)
                     }
                 };
             }
             state.queued += 1;
+            self.signal.notify();
             state = self
                 .ready
                 .wait(state)
                 .map_err(|_| EvidenceError::Runner("worker pool is poisoned".into()))?;
             state.queued = state.queued.saturating_sub(1);
+            self.signal.notify();
         }
     }
 
@@ -112,6 +169,7 @@ impl WorkerPool {
             }
         }
         self.ready.notify_one();
+        self.signal.notify();
     }
 }
 
@@ -152,11 +210,15 @@ pub(crate) struct RequestRegistration<'a> {
 
 impl Drop for RequestRegistration<'_> {
     fn drop(&mut self) {
+        let mut changed = false;
         if let Ok(mut queued) = self.runner.queued.lock() {
-            queued.remove(&self.id);
+            changed |= queued.remove(&self.id);
         }
         if let Ok(mut cancelled) = self.runner.cancelled.lock() {
-            cancelled.remove(&self.id);
+            changed |= cancelled.remove(&self.id);
+        }
+        if changed {
+            self.runner.signal.notify();
         }
     }
 }

@@ -11,4 +11,4 @@ RUSTFLAGS="${RUSTFLAGS:-} -Zsanitizer=address"
 ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=0}"
 export RUSTFLAGS ASAN_OPTIONS
 
-cargo +nightly test -p gts-model -p gts-nexus --lib --target "$HOST" "$@"
+cargo +nightly test --workspace --target "$HOST" "$@"

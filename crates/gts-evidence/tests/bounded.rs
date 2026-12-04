@@ -1,6 +1,7 @@
 use gts_evidence::{EvidenceError, run_command, run_test};
 use gts_model::{EvidenceScope, ExecutionPolicy, Run, RunGraph, RunKind, RunnerKind, TestDecl};
 use std::fs;
+#[cfg(unix)]
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -70,6 +71,31 @@ fn large_sparse_output_is_bounded_without_draining() {
 }
 
 #[cfg(windows)]
+fn wait_for_process_exit(pid: u32, timeout: Duration) -> bool {
+    use std::ffi::c_void;
+
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const WAIT_OBJECT_0: u32 = 0;
+
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+
+    unsafe {
+        let handle = OpenProcess(SYNCHRONIZE, 0, pid);
+        if handle.is_null() {
+            return true;
+        }
+        let millis = timeout.as_millis().min(u32::MAX as u128) as u32;
+        let result = WaitForSingleObject(handle, millis);
+        CloseHandle(handle);
+        result == WAIT_OBJECT_0
+    }
+}
+
+#[cfg(windows)]
 #[test]
 fn leader_exit_waits_for_windows_descendants() {
     let root = tempfile::tempdir().unwrap();
@@ -97,17 +123,11 @@ fn leader_exit_waits_for_windows_descendants() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(!pid.is_empty(), "leader did not report the child pid");
-    for _ in 0..100 {
-        let output = Command::new("tasklist")
-            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
-            .output()
-            .unwrap();
-        if !String::from_utf8_lossy(&output.stdout).contains(&format!("\"{pid}\"")) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    panic!("Windows descendant {pid} survived runner timeout");
+    let pid: u32 = pid.parse().expect("child pid");
+    assert!(
+        wait_for_process_exit(pid, Duration::from_secs(5)),
+        "Windows descendant {pid} survived runner timeout"
+    );
 }
 
 #[cfg(unix)]
