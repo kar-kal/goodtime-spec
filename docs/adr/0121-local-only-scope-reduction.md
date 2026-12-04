@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-04
-- Validation: OPEN
+- Validation: PASS
 
 ## Context
 
@@ -70,7 +70,7 @@ bundle format.
 | V-2 | The full suite passes | `./tools/verify.sh` | exit 0 | PASS |
 | V-3 | The installer and release package contain three binaries | release/install tests | `install smoke: ok`; release tests pass | PASS |
 | V-4 | New bundles verify | `gts-verify` on a fresh bundle | `tools/first_run.sh` | PASS |
-| V-5 | CI passes without tenant or worker jobs | CI | pending | OPEN |
+| V-5 | CI passes without tenant or worker jobs | CI | run 47326878693 | PASS |
 
 ## Revisit triggers
 

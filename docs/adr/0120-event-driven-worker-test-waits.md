@@ -1,6 +1,6 @@
 # ADR-0120: Event-driven worker test waits
 
-- Status: accepted
+- Status: superseded by ADR-0121
 - Date: 2026-12-04
 - Validation: PASS
 
