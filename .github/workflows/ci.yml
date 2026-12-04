@@ -141,7 +141,11 @@ jobs:
         run: ./tools/fuzz.sh nexus 1000
       - name: Fuzz event log JSON
         run: ./tools/fuzz.sh event_log 1000
-      - name: AddressSanitizer model and parser
+      - name: Fuzz archive parser
+        run: ./tools/fuzz.sh archive 1000
+      - name: Fuzz bundle manifest
+        run: ./tools/fuzz.sh bundle_manifest 1000
+      - name: AddressSanitizer full workspace
         run: ./tools/sanitize.sh
       - name: Miri model and parser
         run: ./tools/miri.sh

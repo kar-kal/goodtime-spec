@@ -9,5 +9,17 @@ fi
 TARGET=${1:-nexus}
 RUNS=${2:-1000}
 HOST=$(rustc -vV | sed -n 's/^host: //p')
+CORPUS="fuzz/corpus/$TARGET"
 
-cargo +nightly fuzz run --target "$HOST" "$TARGET" -- -runs="$RUNS"
+mkdir -p "$CORPUS"
+if [ -d "fuzz/seeds/$TARGET" ]; then
+  for seed in fuzz/seeds/"$TARGET"/*; do
+    [ -e "$seed" ] || continue
+    name=$(basename "$seed")
+    if [ ! -e "$CORPUS/$name" ]; then
+      cp "$seed" "$CORPUS/$name"
+    fi
+  done
+fi
+
+cargo +nightly fuzz run --target "$HOST" "$TARGET" "$CORPUS" -- -runs="$RUNS"

@@ -455,13 +455,17 @@ fn stream_sha256<R: Read>(mut reader: R, size: u64, name: &str) -> Result<String
 }
 
 pub fn stream_verify_archive(path: &Path) -> Result<StreamedBundle, String> {
+    let file = open_regular_file_nofollow(path)?;
+    stream_verify_archive_reader(file)
+}
+
+pub fn stream_verify_archive_reader(reader: impl Read) -> Result<StreamedBundle, String> {
     const MAX_STREAM_MANIFEST_BYTES: usize = 64 * 1024 * 1024;
     const MAX_STREAM_SIGNATURE_BYTES: usize = 64 * 1024;
     const MAX_STATE_BYTES: usize = 64 * 1024 * 1024;
     const MAX_EVENTS_BYTES: usize = 128 * 1024 * 1024;
 
-    let file = open_regular_file_nofollow(path)?;
-    let decoder = MultiGzDecoder::new(file);
+    let decoder = MultiGzDecoder::new(reader);
     let mut archive = Archive::new(decoder);
     let mut seen = BTreeSet::new();
     let mut total = 0_u64;

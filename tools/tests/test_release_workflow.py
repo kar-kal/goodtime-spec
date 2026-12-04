@@ -44,7 +44,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(text.count("actions/upload-artifact"), 1)
 
         steps = parse_steps(text)
-        self.assertEqual(len(steps), 14)
+        self.assertEqual(len(steps), 15)
         actions = [step.get("uses") for step in steps if step.get("uses")]
         self.assertEqual(
             actions,
@@ -61,6 +61,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(
             [step.get("name") for step in steps if step.get("name")],
             [
+                "Require main",
                 "Verify",
                 "Build release candidate",
                 "Install smoke",
@@ -72,6 +73,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 "Upload release candidate",
             ],
         )
+        self.assertIn("release must run from refs/heads/main", text)
+        self.assertIn("${{ github.ref }}", text)
         by_name = {step.get("name"): step for step in steps if step.get("name")}
         verify = by_name["Verify"]
         build = by_name["Build release candidate"]
