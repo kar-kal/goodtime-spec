@@ -39,8 +39,8 @@ bundle format.
 6. Keep work leases, review attestations, checkpoints, witnesses, signed
    bundles, local test execution, the broker, and the OpenCode adapter.
 7. Keep three binaries: `gts`, `gts-verify`, and `gts-identity`.
-8. Bump the workspace and adapter version to `0.2.0`. This is a breaking change
-   but is not published until a separate release decision.
+8. Bump the workspace and adapter version to `0.2.0` and publish it as
+   `v0.2.0`.
 
 ## Assumptions
 
@@ -70,7 +70,8 @@ bundle format.
 | V-2 | The full suite passes | `./tools/verify.sh` | exit 0 | PASS |
 | V-3 | The installer and release package contain three binaries | release/install tests | `install smoke: ok`; release tests pass | PASS |
 | V-4 | New bundles verify | `gts-verify` on a fresh bundle | `tools/first_run.sh` | PASS |
-| V-5 | CI passes without tenant or worker jobs | CI | run 47326878693 | PASS |
+| V-5 | CI passes without tenant or worker jobs | CI | runs 47326878693 and 47334225947 | PASS |
+| V-6 | Release assets contain three binaries and install | release workflow and local install | run 47331574653; `gts 0.2.0`; `Verified OK` | PASS |
 
 ## Revisit triggers
 
