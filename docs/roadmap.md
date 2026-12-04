@@ -206,7 +206,7 @@ evidence is explicitly out of scope for this gate and remains a revisit trigger.
   `runs/<slug>` roots. Remote store adapters were later removed by ADR-0111.)
 - Keep local single-run mode as the default.
 - Evaluate hardware-backed keys and platform SSO as optional trust anchors.
-  (Evaluated in `docs/TRUST_ANCHOR_EVALUATION.md` and ADR-0092: software
+  (Evaluated in `docs/security/trust-anchors.md` and ADR-0092: software
   Ed25519 remains the default; hardware requires an `AuthoritySigner` port and
   native Ed25519; SSO is operator authentication, not an evidence signer.)
 

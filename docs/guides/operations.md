@@ -25,6 +25,8 @@ formatting, Clippy, and the full Rust suite.
 ```bash
 ./tools/fuzz.sh nexus 1000
 ./tools/fuzz.sh event_log 1000
+./tools/fuzz.sh archive 1000
+./tools/fuzz.sh bundle_manifest 1000
 ./tools/miri.sh
 ./tools/sanitize.sh
 ```
@@ -199,6 +201,8 @@ uses Docker Compose.
 ## Release process
 
 1. Run `./tools/verify.sh` on the supported matrix.
+   Dispatch the release workflow from `main` only; the workflow rejects tag
+   refs because `install.sh` pins the `release.yml@refs/heads/main` identity.
 2. Run `./tools/reproducible.sh` and record both hashes.
 3. Build the candidate with `python3 tools/release.py --output dist/release`.
 4. Sign and verify artifacts with Sigstore keyless cosign in CI.

@@ -23,8 +23,10 @@ fast.
 
 ## Decision
 
-1. Add `fuzz/` with two libFuzzer targets: `nexus` parses arbitrary UTF-8
-   text, and `event_log` deserializes and validates an event log.
+1. Add `fuzz/` with four libFuzzer targets: `nexus` parses arbitrary UTF-8
+   text, `event_log` deserializes and validates an event log, `archive` streams
+   arbitrary archive bytes through the bundle verifier, and `bundle_manifest`
+   deserializes manifests and signatures.
 2. Add `tools/fuzz.sh <target> [runs]` as an opt-in local runner.
 3. Add `tools/miri.sh`, which runs library unit tests for every crate Miri can
    execute: artifact, capability, host protocol, identity, model, Nexus, proof,
@@ -40,7 +42,7 @@ fast.
    `gts-kernel` (semantic command execution), `gts-store` (directory fsync is
    rejected on Linux), and `goodtime-spec` (binary crate with no library test
    target).
-7. Add a `hardening` CI job that runs both fuzz targets for 1,000 runs, the
+7. Add a `hardening` CI job that runs all four fuzz targets for 1,000 runs, the
    Miri matrix, and full-workspace ASan on Linux. The default `verify.sh` gate
    remains fast; `verify.sh` only checks the coverage classification.
 
@@ -80,6 +82,8 @@ fast.
 | V-5 | CI runs the hardening checks | Workflow inspection | `hardening` job in `.github/workflows/ci.yml` | PASS |
 | V-6 | Every crate has a Miri classification | Coverage check | `tools/hardening_scope.py` reports 10 covered, 5 excluded | PASS |
 | V-7 | Hardware crypto does not block Miri | Feature flags | `gts-identity` passed 9 tests with `-sha2` | PASS |
+| V-8 | Arbitrary archive bytes do not crash the streaming verifier | libFuzzer | `tools/fuzz.sh archive 1000` completed without a crash | PASS |
+| V-9 | Arbitrary manifest/signature JSON does not crash deserialization | libFuzzer | `tools/fuzz.sh bundle_manifest 1000` completed without a crash | PASS |
 
 ## Revisit triggers
 

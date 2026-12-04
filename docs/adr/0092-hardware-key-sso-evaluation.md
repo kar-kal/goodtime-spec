@@ -24,7 +24,7 @@ authentication, not the evidence format.
 
 ## Decision
 
-1. Accept the trust-anchor evaluation in `docs/TRUST_ANCHOR_EVALUATION.md`.
+1. Accept the trust-anchor evaluation in `docs/security/trust-anchors.md`.
 2. Keep software Ed25519 keys as the default and preserve all event and bundle
    formats.
 3. Treat hardware-backed keys and platform SSO as optional, deferred trust

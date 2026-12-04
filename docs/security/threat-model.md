@@ -117,7 +117,7 @@ bundle to verifier, and CI to release artifact.
   `AuthoritySigner` port; fail closed on provider errors.
 - Residual: no SSO/HSM integration is shipped; token replay and provider
   availability are untested.
-- Evidence: `docs/TRUST_ANCHOR_EVALUATION.md`, ADR-0092.
+- Evidence: `docs/security/trust-anchors.md`, ADR-0092.
 
 ### T8. Supply-chain compromise
 

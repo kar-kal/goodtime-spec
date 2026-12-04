@@ -131,6 +131,8 @@ truth. Full CLI reference:
 ./tools/verify.sh --quick  # Rust fmt, Clippy, and tests only
 npm --prefix adapters/opencode run test:live
 ./tools/fuzz.sh nexus 1000
+./tools/fuzz.sh archive 1000
+./tools/fuzz.sh bundle_manifest 1000
 ./tools/miri.sh
 ./tools/sanitize.sh
 ```
