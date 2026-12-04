@@ -138,9 +138,9 @@ jobs:
       - name: Install Miri
         run: rustup component add miri --toolchain nightly
       - name: Fuzz Nexus parser
-        run: cargo +nightly fuzz run nexus -- -runs=1000
+        run: ./tools/fuzz.sh nexus 1000
       - name: Fuzz event log JSON
-        run: cargo +nightly fuzz run event_log -- -runs=1000
+        run: ./tools/fuzz.sh event_log 1000
       - name: AddressSanitizer model and parser
         run: ./tools/sanitize.sh
       - name: Miri model and parser
