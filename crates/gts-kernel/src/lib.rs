@@ -1,9 +1,10 @@
 //! Application policy: every mutation crosses one validated transaction boundary.
 
 mod bundle;
+mod bundle_support;
 mod declarations;
 mod diagnostics;
-pub use bundle::archive_binding_from_texts;
+pub use bundle_support::archive_binding_from_texts;
 pub use diagnostics::{
     AuditEventEntry, AuditReport, ProofEffectEntry, ProofExemptionEntry, ProofNodeEntry,
     ProofReport, ProofRequirementEntry,

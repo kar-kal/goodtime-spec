@@ -102,8 +102,8 @@ impl StorePort for FileStore {
         self.inner.commit_artifact_gc(
             request,
             Box::new(move |root: &Path, events: &EventLog| {
-                let archives =
-                    crate::bundle::archive_bindings(root).map_err(|error| error.to_string())?;
+                let archives = crate::bundle_support::archive_bindings(root)
+                    .map_err(|error| error.to_string())?;
                 referenced(&archives, events)
             }),
         )
@@ -114,7 +114,7 @@ impl StorePort for FileStore {
     }
 
     fn archive_bindings(&self) -> Result<Vec<crate::ArchiveBinding>, StoreError> {
-        crate::bundle::archive_bindings(&self.root)
+        crate::bundle_support::archive_bindings(&self.root)
             .map_err(|error| StoreError::Io(error.to_string()))
     }
 
@@ -380,7 +380,7 @@ impl BundleDestinationPort for LocalBundleDestination {
                         .map_err(|error| crate::AppError::Io(format!("{}: {error}", entry.path)))?;
                 }
                 BundleEntrySource::File(source) => {
-                    let mut source = crate::bundle::open_regular_file_nofollow(source)
+                    let mut source = crate::bundle_support::open_regular_file_nofollow(source)
                         .map_err(|error| crate::AppError::Io(format!("{}: {error}", entry.path)))?;
                     let mut target = std::fs::OpenOptions::new()
                         .write(true)

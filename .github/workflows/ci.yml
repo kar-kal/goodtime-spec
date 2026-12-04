@@ -2,7 +2,45 @@ name: CI
 on: [push, pull_request, workflow_dispatch]
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: classify
+        env:
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          range=""
+          if [ -n "$BASE" ]; then
+            range="$BASE...HEAD"
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            range="$BEFORE...HEAD"
+          fi
+          if [ -z "$range" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "$range" -- | grep -qvE '^(docs/|reviews/|.*\.md$|LICENSE$)'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  docs:
+    needs: changes
+    if: needs.changes.outputs.code == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Documentation gate
+        run: ./tools/verify.sh --docs
+
   test:
+    needs: changes
+    if: needs.changes.outputs.code != 'false'
     strategy:
       fail-fast: false
       matrix:
@@ -38,6 +76,8 @@ jobs:
           if-no-files-found: error
 
   powerloss-image:
+    needs: changes
+    if: needs.changes.outputs.code != 'false'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -46,6 +86,8 @@ jobs:
         run: ./tools/powerloss_image.sh
 
   opencode-live:
+    needs: changes
+    if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -70,6 +112,8 @@ jobs:
         run: npm --prefix adapters/opencode run test:live
 
   tenant-isolation:
+    needs: changes
+    if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -80,7 +124,31 @@ jobs:
       - name: Container tenant isolation
         run: ./deploy/tenant/check.sh
 
+  hardening:
+    needs: changes
+    if: needs.changes.outputs.code != 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - name: Install Miri
+        run: rustup component add miri --toolchain nightly
+      - name: Fuzz Nexus parser
+        run: cargo +nightly fuzz run nexus -- -runs=1000
+      - name: Fuzz event log JSON
+        run: cargo +nightly fuzz run event_log -- -runs=1000
+      - name: AddressSanitizer model and parser
+        run: ./tools/sanitize.sh
+      - name: Miri model and parser
+        run: ./tools/miri.sh
+
   supply-chain:
+    needs: changes
+    if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
