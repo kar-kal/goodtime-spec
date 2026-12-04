@@ -10,3 +10,7 @@ __pycache__/
 .DS_Store
 deploy/tenant/gts
 deploy/tenant/data/
+
+/fuzz/target/
+/fuzz/corpus/
+/fuzz/artifacts/

@@ -1,0 +1,28 @@
+[package]
+name = "gts-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+gts-nexus = { path = "../crates/gts-nexus" }
+gts-model = { path = "../crates/gts-model" }
+serde_json = "1"
+
+[[bin]]
+name = "nexus"
+path = "fuzz_targets/nexus.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "event_log"
+path = "fuzz_targets/event_log.rs"
+test = false
+doc = false
+
+[workspace]
