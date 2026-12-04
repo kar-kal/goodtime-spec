@@ -203,6 +203,10 @@ gts-identity/src/
 gts-kernel/src/
   lib.rs           App type, errors, and shared helpers
   app.rs           App use cases
+  bundle/mod.rs    bundle module root
+  bundle/export.rs export, signing, verification, federation
+  bundle/retention.rs  retention planning, GC, trash cleanup
+  bundle/keys.rs   public-key revocation
   bundle_support.rs  bundle helpers and trusted file IO
   tests.rs         kernel unit tests
 
