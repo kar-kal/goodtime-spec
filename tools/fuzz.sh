@@ -8,4 +8,6 @@ fi
 
 TARGET=${1:-nexus}
 RUNS=${2:-1000}
-cargo +nightly fuzz run "$TARGET" -- -runs="$RUNS"
+HOST=$(rustc -vV | sed -n 's/^host: //p')
+
+cargo +nightly fuzz run --target "$HOST" "$TARGET" -- -runs="$RUNS"
