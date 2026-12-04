@@ -22,7 +22,6 @@ MIRI = [
     "gts-nexus",
     "gts-proof",
     "gts-runtime",
-    "gts-store",
     "gts-verify",
     "gts-workflow",
 ]
@@ -34,6 +33,7 @@ MIRI_EXCLUDED = {
     "gts-broker": "lib tests spawn worker processes; Miri has no posix_spawn",
     "gts-evidence": "lib tests invoke git and capture a real workspace",
     "gts-kernel": "lib tests execute semantic commands",
+    "gts-store": "lib test fsyncs a directory, which Miri rejects on Linux",
     "goodtime-spec": "binary crate; it has no library test target",
 }
 
