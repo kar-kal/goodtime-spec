@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-04
-- Validation: OPEN
+- Validation: PASS
 
 ## Context
 
@@ -57,7 +57,7 @@ also slower and less deterministic than notifications.
 | ID | Claim | Check | Evidence | Result |
 |---|---|---|---|---|
 | V-1 | Worker tests pass with condition-variable waits | `cargo test -p gts-runtime --test worker` | 41 passed, 0 failed | PASS |
-| V-2 | Windows CI passes the same tests | CI matrix | `test (windows-latest, stable)` in the final CI run | OPEN |
+| V-2 | Windows CI passes the same tests | CI matrix | `test (windows-latest, stable)` success in CI run 47305628717 | PASS |
 | V-3 | No cross-platform test polls a marker file for startup | Source inspection | `wait_for_health` calls replace the 10 ms loops | PASS |
 
 ## Revisit triggers

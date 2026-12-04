@@ -31,8 +31,8 @@ formatting, Clippy, and the full Rust suite.
 
 These checks are opt-in locally and run in the CI `hardening` job.
 AddressSanitizer covers the complete workspace, including integration tests.
-Miri covers 11 crates; `tools/hardening_scope.py` fails if any crate is
-unclassified. The four Miri exclusions are documented in ADR-0118.
+Miri covers 10 crates; `tools/hardening_scope.py` fails if any crate is
+unclassified. The five Miri exclusions are documented in ADR-0118.
 
 ## Start a run
 
